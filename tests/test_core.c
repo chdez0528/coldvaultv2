@@ -858,7 +858,8 @@ static void test_interactive_setup_and_blind_pin(void)
         mock_se050_derive, mock_atecc_derive,
         mock_counter_read, mock_counter_inc,
         mock_se_wipe, mock_uid, mock_uptime, &trng,
-        mock_nvs_load, mock_nvs_save, mock_nvs_erase, NULL
+        mock_nvs_load, mock_nvs_save, mock_nvs_erase, NULL,
+        NULL
     };
     CHECK(cv_vault_init(&vhal) == CV_VAULT_OK);
 
