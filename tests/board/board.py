@@ -243,6 +243,8 @@ class Board:
         l['cmd'], l['buf'] = 0, bytearray()
 
     # ------------------------------------------------------------ person and computer
+    def lcd_on(self): return self.pins.get(('B', 0)) == 1
+    def usb_joined(self): return not self.usb.r.get(0x804, 2) & 2
     def run(self, ms):
         for _ in range(ms): self.step()
     def until(self, f, ms=60000, what=''):
@@ -327,6 +329,7 @@ class Usb:
             if v & 1 << 30: v &= ~(1 << 31)                       # disable
             elif old & 1 << 31: v |= 1 << 31
             v &= ~(3 << 26 | 1 << 30)
+        if o == 0x804 and v & 2 and self.mounted: r = self.r; self.clear(); self.r = r; self.out, self.inn = [], []
         self.r[o] = v
     # one bus event per call
     SETUP = [('reset',), ('in', '8006000100004000'), ('out0', '0005070000000000'), ('in', '8006000100001200'), ('in', '8006000200000900'),

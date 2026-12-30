@@ -4,8 +4,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from board import *
 D = sys.argv[1]; only = sys.argv[2:]
 def f(n): return os.path.join(D, n)
-IMG = open(f('coldvault-1.0.0-factory.bin'), 'rb').read()
-CVF = open(f('coldvault-1.0.0.cvf'), 'rb').read()
+IMG = open(f('coldvault-1.1.0-factory.bin'), 'rb').read()
+CVF = open(f('coldvault-1.1.0.cvf'), 'rb').read()
 def new(image=IMG, **k): return Board(image, f('boot.elf'), f('app.elf'), **k)
 L, OK, R = 1, 2, 3
 
@@ -86,7 +86,7 @@ def t_known_wallet_and_signing():
     b = new(); factory(b); restore(b, ABANDON, '8642')
     b.until(lambda: b.usb.mounted, 5000, 'USB to enumerate')
     assert b.usb.desc['8006000100001200'][8:12] == struct.pack('<HH', 0x1209, 0xC01D)
-    c, r = b.ask(1); assert c == 0x8001 and r[0] == 2 and r[1] & 0x87 == 6 and r[3:6] == b'\1\0\0', (c, r)
+    c, r = b.ask(1); assert c == 0x8001 and r[0] == 2 and r[1] & 0x87 == 6 and r[3:6] == b'\1\1\0', (c, r)
     c, r = b.ask(0x10, b'\0\2\0' + PATH_ETH); assert (c, r) == (0x8010, b'0x9858EfFD232B4033E47d90003D41EC34EcaEda94'), (c, r)
     c, r = b.ask(0x10, b'\0\3\0' + PATH_SOL); assert (c, r) == (0x8010, b'HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk'), (c, r)
     # send 0.01 ETH on Sepolia; every page must be seen before the hold counts
@@ -101,9 +101,77 @@ def t_known_wallet_and_signing():
     open(f('sig.txt'), 'w').write(raw.hex() + ' ' + sig.hex() + '\n')
     b.want('Signed'); b.press(OK)
     c, r = b.ask(0x20, b'\0\2' + PATH_ETH + raw[:-1] + b'\xc1'); assert c == 0xFFFF
-    c, r = b.ask(0x20, b'\0\1' + struct.pack('>B5I', 5, 0x80000054, 0x80000000, 0x80000000, 0, 0) + bytes(200)); assert c == 0xFFFF, 'Bitcoin must refuse'
+    bitcoin(b)
     print('   restored a published test wallet: addresses match, transaction signed over USB')
     return b
+
+PATH_BTC = struct.pack('>B3I', 3, 0x80000054, 0x80000000, 0x80000000)
+def dsha(d): return hashlib.sha256(hashlib.sha256(d).digest()).digest()
+def h160(d): return hashlib.new('ripemd160', hashlib.sha256(d).digest()).digest()
+def prev(b, tx, vout, first):
+    r = None
+    for i in range(0, len(tx), 700):
+        fl = (1 | (4 if first else 0) if i == 0 else 0) | (2 if i + 700 >= len(tx) else 0)
+        r = b.ask(0x21, bytes([fl]) + struct.pack('>I', vout) + tx[i:i + 700])
+    return r
+def bitcoin(b):
+    """Two inputs, change, and every signature checked by an independent library."""
+    from cryptography.hazmat.primitives.asymmetric import ec, utils
+    from cryptography.hazmat.primitives import hashes
+    c, r = b.ask(0x10, b'\0\1\0' + struct.pack('>B5I', 5, 0x80000054, 0x80000000, 0x80000000, 0, 0)); assert r == b'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu', r
+    c, r = b.ask(0x11, b'\0\1'); assert c == 0x8011 and r[:33].hex() == '02707a62fdacc26ea9b63b1c197906f56ee0180d0bcf1966e1a2da34f5f3a09a9b' and r[33:].hex() == '4a53a0ab21b9dc95869c4e92a161194e03c0ef3ff5014ac692f433c4765490fc'
+    out = lambda v, s: struct.pack('<Q', v) + bytes([len(s)]) + s
+    amounts = [3000000, 7000000]
+    big = struct.pack('<I', 2) + b'\x01' + bytes(36) + b'\xfd\x00\x10' + bytes(4096) + b'\xff' * 4 + b'\x02' + out(amounts[0], b'\0\x14' + bytes(20)) + out(amounts[1], b'\0\x14' + bytes(20)) + bytes(4)
+    pts = [dsha(big) + struct.pack('<I', i) for i in range(2)]
+    pay = b'\0\x14' + bytes.fromhex('751e76e8199196d454941c45d1b3a323f1433bd6')
+    req = b'\x01\x02' + pts[0] + b'\0' + struct.pack('<I', 0) + pts[1] + b'\1' + struct.pack('<I', 0) + b'\x02' + struct.pack('<Q', 8000000) + b'\0' + bytes([len(pay)]) + pay + struct.pack('<Q', 1998000) + b'\1' + struct.pack('<I', 0)
+    ask = b'\0\1' + PATH_BTC + req
+    c, r = b.ask(0x20, ask); assert c == 0xFFFF, 'signed amounts nobody proved'
+    assert prev(b, big, 0, True)[0] == 0x8021 and prev(b, big, 1, False)[0] == 0x8021
+    b.send(0x20, ask); b.want('0.08000000 BTC'); b.press(R); b.want('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'.lower()); b.press(R); b.want('Bitcoin'); b.press(R); b.want('0.00002000 BTC')
+    b.press(OK, 1800); c, sig = b.recv(); assert c == 0x8020 and len(sig) == 194, (c, len(sig))
+    change = b'\0\x14' + h160(bytes.fromhex('03025324888e429ab8e3dbaf1f7802648b9cd01e9b418485c5fa4c1b9b5700e1a6'))
+    outs = out(8000000, pay) + out(1998000, change); seq = b'\xfd\xff\xff\xff'
+    for i in range(2):
+        pub, rs = sig[97 * i:97 * i + 33], sig[97 * i + 33:97 * i + 97]
+        m = struct.pack('<I', 2) + dsha(b''.join(pts)) + dsha(seq * 2) + pts[i] + b'\x19\x76\xa9\x14' + h160(pub) + b'\x88\xac' + struct.pack('<Q', amounts[i]) + seq + dsha(outs) + struct.pack('<II', 0, 1)
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256K1(), pub).verify(utils.encode_dss_signature(int.from_bytes(rs[:32], 'big'), int.from_bytes(rs[32:], 'big')), dsha(m), ec.ECDSA(utils.Prehashed(hashes.SHA256())))
+    assert sig[:33].hex() == '0330d54fd0dd420a6e5f8d3624f5f3482cae350f79d5f0753bf5beef9c2d91af3c'
+    b.want('Signed'); b.press(OK); print('   Bitcoin: account, change and both signatures check out independently; unproven amounts refused')
+
+def t_tokens(b):
+    """1000 USDT on BNB Smart Chain has 18 decimals there, not 6."""
+    to = bytes.fromhex('d8da6bf26964af9d7eed9e03e53415d37aa96045'); usdt = bytes.fromhex('55d398326f99059ff775485246999027b3197955')
+    data = bytes.fromhex('a9059cbb') + bytes(12) + to + (1000 * 10**18).to_bytes(32, 'big')
+    body = b'\x38\x05\x84' + bytes.fromhex('3b9aca00') + b'\x84' + bytes.fromhex('3b9aca00') + b'\x82\xea\x60\x94' + usdt + b'\x80\xb8\x44' + data + b'\xc0'
+    b.send(0x20, b'\0\2' + PATH_ETH + b'\x02\xf8' + bytes([len(body)]) + body)
+    b.want('1000.0 USDT'); b.press(R); b.press(R); b.want('BNB Smart Chain'); b.press(R); b.press(R); b.want('0.00006 BNB'); b.press(L, 1100); assert b.recv()[0] == 0xFFFF; b.want('Rejected'); b.press(OK)
+    print('   token table: right amount, network and fee coin on BNB Smart Chain')
+
+def t_identity(b):
+    from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.exceptions import InvalidSignature
+    sh = lambda *a: hashlib.sha256(b''.join(a)).digest()
+    def ask():
+        n = os.urandom(32); c, r = b.ask(0x12, n); assert c == 0x8012 and len(r) > 138, (c, r)
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), r[8:73]).verify(r[138:], b'ColdVault genuine check v1' + r[:8] + n, ec.ECDSA(hashes.SHA256())); return r
+    r = ask(); assert r[73] == 0
+    k = ed25519.Ed25519PrivateKey.from_private_bytes(sh(b'ColdVault development certificate key, public on purpose'))
+    assert b.ask(0x13, ed25519.Ed25519PrivateKey.generate().sign(sh(b'ColdVault device v1', r[:73])))[0] == 0xFFFF, 'certificate from a stranger'
+    cert = k.sign(sh(b'ColdVault device v1', r[:73])); c, m = b.ask(0x13, cert); assert c == 0x8013, (c, m)
+    assert b.ask(0x13, cert)[0] == 0xFFFF, 'certified twice'
+    q = ask(); assert q[73] == 1 and q[74:138] == cert and q[8:73] == r[8:73]
+    o = b.se.obj['44000001']; assert not any(p & (SE050.DELETE | 0x00100000 | 0x00080000) for _, p in o['policy']), 'the identity key could be replaced'
+    print('   identity: proven with the chip\'s own key, certified once, strangers refused')
+
+def t_off(b):
+    sleeps = len(b.trace)
+    b.press(R, 2200); b.run(400); assert not b.lcd_on() and not b.usb_joined(), 'still on'
+    b.press(OK, 1700); b.press(L, 1100); b.press(R, 600); b.run(200); assert not b.lcd_on(), 'a short press must not switch it on'
+    b.press(R, 2300); b.want('Enter PIN', 5000); assert b.lcd_on() and b.usb_joined()
+    unlock(b, '8642'); b.want('Ready', 60000); print('   holding the right button switches off and on, and locks')
 
 def t_eight_wrong(b):
     b.press(R); b.press(OK); u, s = [k for k, o in b.se.obj.items() if o['kind'] == 'pin'][0], [k for k, o in b.se.obj.items() if o['kind'] == 'file'][0]
@@ -135,5 +203,6 @@ if __name__ == '__main__':
     print('1 first start'); b, w = t_first_day()
     print('2 restart'); t_restart_and_lock(b)
     print('3 signing'); b = t_known_wallet_and_signing()
-    print('4 wrong PINs'); t_eight_wrong(b)
-    print('5 flash rollback'); t_flash_rollback()
+    print('4 identity, tokens, power'); t_identity(b); t_tokens(b); t_off(b)
+    print('5 wrong PINs'); t_eight_wrong(b)
+    print('6 flash rollback'); t_flash_rollback()

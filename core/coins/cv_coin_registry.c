@@ -516,7 +516,9 @@ static bool format_token(const char *dec, const cv_token_t *t, char *out, size_t
     memset(padded, '0', zeros);
     memcpy(padded + zeros, dec, n + 1U);
     n += zeros;
-    int w = snprintf(out, max, "%.*s.%s %s", (int)(n - d), padded, padded + n - d, t->symbol);
+    size_t point = n - d;
+    while (n > point + 1U && padded[n - 1U] == '0') { padded[--n] = '\0'; }   /* 1000.0, not 18 zeros */
+    int w = snprintf(out, max, "%.*s.%s %s", (int)point, padded, (d > 0U) ? padded + point : "0", t->symbol);
     return w > 0 && (size_t)w < max;
 }
 

@@ -4,6 +4,8 @@ cryptoauthlib), not from the firmware. A model cannot prove the real chip agrees
 import hashlib, os, struct
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.cmac import CMAC
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, utils
 
 def ecb(k, d):
     c = Cipher(algorithms.AES(k), modes.ECB()).encryptor(); return c.update(d) + c.finalize()
@@ -26,7 +28,7 @@ def tlvs(d):
 
 class SE050:
     FACTORY = [bytes.fromhex(x) for x in ('852B5962E9CCE5D0BE746B833BCC6287', 'DB0AA319A408696C8E107AB4E3C26B47', '4C2F75C6A278A4AEE5C9AF7C50EEA80C')]
-    READ, DELETE = 0x00200000, 0x00040000
+    READ, DELETE, SIGN = 0x00200000, 0x00040000, 0x10000000
     def __init__(self):
         self.keys, self.obj, self.log, self.dead, self.cut_after_putkey = list(self.FACTORY), {}, [], False, None
         self.reset()
@@ -118,7 +120,12 @@ class SE050:
             if oid in self.obj: return no
             pol = [(p[1:5].hex(), int.from_bytes(p[5:9], 'big')) for p in (T[0x11][i:i + 9] for i in range(0, len(T[0x11]), 9))]
             pol = [(0 if a == '00000000' else a, r) for a, r in pol]
-            if p1 == 7:
+            if p1 == 0x61:
+                assert T[0x42] == b'\x03' and 0x43 not in T and 0x44 not in T
+                k = ec.generate_private_key(ec.SECP256R1())
+                self.obj[oid] = {'kind': 'ec', 'k': k, 'v': k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint), 'policy': pol}
+                if getattr(self, 'cut_after_identity', None): self.cut_after_identity()
+            elif p1 == 7:
                 assert ins == 0x41 and 4 <= len(T[0x42]) <= 16
                 self.obj[oid] = {'kind': 'pin', 'v': T[0x42], 'max': int.from_bytes(T[0x12], 'big'), 'bad': 0, 'policy': pol}
             else:
@@ -144,6 +151,11 @@ class SE050:
             o = self.obj.get(oid)
             if not o or not self.allowed(o, self.READ, who): return no
             return b'\x41\x82' + struct.pack('>H', len(o['v'])) + o['v'] + ok
+        if (ins, p1, p2) == (3, 0x0C, 9):
+            o = self.obj.get(oid)
+            if not o or o['kind'] != 'ec' or not self.allowed(o, self.SIGN, who): return no
+            assert T[0x42] == b'\x21' and len(T[0x43]) == 32
+            s = o['k'].sign(T[0x43], ec.ECDSA(utils.Prehashed(hashes.SHA256()))); return b'\x41' + bytes([len(s)]) + s + ok
         if (ins, p2) == (4, 0x28):
             o = self.obj.get(oid)
             if not o or not self.allowed(o, self.DELETE, who): return no
