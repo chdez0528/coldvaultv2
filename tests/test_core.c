@@ -1016,7 +1016,7 @@ static void test_regressions(void)
 
     /* The vault must not start without storage */
     cv_vault_hal_t h = { mock_se050_derive, mock_atecc_derive, mock_counter_read, mock_counter_inc,
-                         mock_se_wipe, mock_uid, mock_uptime, &trng, NULL, NULL, NULL, NULL, NULL, NULL };
+                         mock_se_wipe, mock_uid, mock_uptime, &trng, NULL, NULL, NULL, NULL, NULL };
     CHECK(cv_vault_init(&h) == CV_VAULT_ERR_INVALID_ARG);
 }
 
