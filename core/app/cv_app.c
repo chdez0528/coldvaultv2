@@ -816,7 +816,7 @@ static void host_message(const cv_wire_msg_t *m)
     }
     if (m->cmd_id != CV_APP_ADDRESS && m->cmd_id != CV_APP_SIGN && m->cmd_id != CV_APP_ACCOUNT && m->cmd_id != CV_APP_PREV) { refuse(-1, "Unknown command"); return; }
     if (A.fsm.state != CV_STATE_IDLE || !A.fsm.seed_loaded || A.scr == S_ERASE || A.scr == S_UPDATE || A.scr == S_ADDRESS ||
-        (A.scr >= S_BT && A.scr <= S_BT_FORGET)) {
+        (A.scr > S_BT && A.scr <= S_BT_FORGET)) {
         refuse(-5, unlocked ? "The device is busy" : "Unlock the device first");
         return;
     }

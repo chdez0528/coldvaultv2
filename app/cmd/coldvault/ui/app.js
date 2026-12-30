@@ -25,11 +25,12 @@ function device() {
   if (u && u.stage === 'ask') return ['Update\nfirmware?', 'Hold OK on the device to restart it for the update.', true];
   if (u && u.stage === 'confirm') return ['Install\n' + u.version + '?', 'Hold OK on the device to install.', true];
   if (u && ['sending', 'installing'].includes(u.stage)) return ['Updating', 'Keep the cable in.', false];
+  if (S.pairing && S.pairing.stage === 'code') return ['Same code\nas here?', 'Hold OK on the device if both codes match.', true];
   if (S.waiting === 'sign') return ['Check and\nhold OK', 'Compare every line on the device with this screen. Hold OK to approve.', true];
   if (S.waiting === 'address') return ['Compare the\naddress', 'Press OK on the device if both addresses match.', true];
   if (!S.connected) return ['Not\nconnected', S.problem ? cap(S.problem) : 'Plug in your ColdVault.', false];
   if (d.updater) return ['Update\nscreen', 'Choose a firmware file in Settings.', true];
-  const what = d.simulated ? 'Simulator, firmware ' + d.firmware : 'Firmware ' + d.firmware;
+  const what = (d.simulated ? 'Simulator, firmware ' : 'Firmware ') + d.firmware + (S.wireless ? ', by Bluetooth' : '');
   if (!d.initialized) return ['Set up\non device', what, true];
   if (!d.unlocked) return ['Enter PIN\non device', what, true];
   return ['Ready', what, false];
@@ -38,12 +39,15 @@ function device() {
 const screens = {
   connect: () => [h('h1', {}, 'Connect your ColdVault'), h('p', {}, 'Plug it into this computer with a USB cable. It appears here by itself.'),
     h('h2', {}, 'No hardware yet?'), h('p', {}, 'The simulator runs the same firmware on your screen, with test coins.'),
-    h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, () => api('simulator')) }, 'Open the simulator'))],
+    h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, () => api('simulator')) }, 'Open the simulator')),
+    h('h2', {}, 'Without a cable'), S.paired ? h('p', {}, 'This app connects by itself when Bluetooth is on in your ColdVault: unlock it, then choose Bluetooth and Turn on.')
+      : h('p', {}, 'Unlock your ColdVault, choose Bluetooth, then Pair an app. After that, start here.'),
+    !S.paired && h('div.foot', {}, h('button.btn', { onclick: e => act(e, pair) }, 'Pair by Bluetooth'))],
   setup: () => [h('h1', {}, 'Set up your wallet on the device'), h('p', {}, 'Everything secret happens there. This app never sees your words or your PIN.'),
     h('ol', {}, ...['Choose New wallet, or Restore wallet if you already have your words.', 'Write the 24 words on paper, in order. Do not photograph them.', 'Pick the right word three times to prove your copy is good.', 'Choose a PIN of 4 to 50 digits. Longer is safer, 6 or more is a good start. Eight wrong tries erase the device.'].map(t => h('li', {}, t)))],
   unlock: () => [h('h1', {}, 'Unlock your ColdVault'), h('p', {}, 'Enter your PIN on the device. Left and right change the digit, OK adds it, and holding OK finishes.')],
 
-  wallet: () => [h('h1', {}, 'Wallet'), net(), h('div', {}, S.assets.map(a => h('div.row', {},
+  wallet: () => [h('h1', {}, 'Wallet'), ['fake', 'uncertified'].includes(S.genuine) && h('p.err.alarm', { role: 'alert' }, GENUINE[S.genuine][1]), net(), h('div', {}, order(S.assets).map(a => h('div.row', {},
       h('div', {}, h('div.name', {}, a.name), a.error && h('div.err', {}, cap(a.error))),
       h('div.bal', {}, a.balance || '…', ' ', h('small', {}, a.symbol)),
       h('div.acts', {}, h('button.btn', { onclick: () => go({ name: 'receive', id: a.id }) }, 'Receive'),
@@ -55,7 +59,9 @@ const screens = {
   receive: () => {
     const a = asset(view.id), img = h('img', { alt: 'QR code of the address' }), note = h('div', { role: 'status' });
     fetch('/api/qr', { method: 'POST', headers: { 'X-ColdVault': token }, body: JSON.stringify({ Text: a.address }) }).then(r => r.text()).then(t => img.src = 'data:image/svg+xml,' + encodeURIComponent(t));
-    return [h('h1', {}, 'Receive ' + a.symbol), h('p', {}, `Send only ${a.symbol} on ${a.coin === 'eth' ? asset('eth').name : asset('sol').name} to this address.`),
+    return [h('h1', {}, 'Receive ' + a.symbol), h('p', {}, `Send only ${a.symbol} on ${a.network} to this address.`),
+      a.coin === 'eth' && h('p.soft', {}, 'The same address works on every Ethereum-style network shown here. Other tokens appear by themselves once they arrive, if ColdVault knows them.'),
+      a.coin === 'btc' && h('p.soft', {}, 'You get a new address after each payment. Older ones keep working.'),
       h('div.recv', {}, img, h('div', {}, h('div.addr', {}, a.address), h('div.foot', {},
         h('button.btn.main', { onclick: e => act(e, async () => { await api('verify', { Asset: a.id }); note.replaceChildren(h('p.ok', {}, 'The device shows the same address.')); }) }, 'Check on the device'),
         h('button.btn', { onclick: async e => { await navigator.clipboard.writeText(a.address); e.target.textContent = 'Copied'; } }, 'Copy')), note)),
@@ -65,7 +71,7 @@ const screens = {
   send: () => {
     const a = asset(view.id), to = h('input', { id: 'to', spellcheck: false, autocomplete: 'off', value: view.to || '' }), amt = h('input', { id: 'amt', inputMode: 'decimal', autocomplete: 'off', value: view.amount || '' });
     const f = async e => { const q = await api('prepare', { Asset: a.id, To: to.value, Amount: amt.value.trim() === 'Everything' ? 'max' : amt.value }); go({ name: 'review', q, id: a.id, to: to.value, amount: amt.value }); };
-    return [h('h1', {}, 'Send ' + a.symbol), h('p.soft', {}, `You have ${a.balance} ${a.symbol} on ${a.name}.`),
+    return [h('h1', {}, 'Send ' + a.symbol), h('p.soft', {}, `You have ${a.balance} ${a.symbol} on ${a.network}.`),
       h('label', { htmlFor: 'to' }, 'To address'), to, h('label', { htmlFor: 'amt' }, 'Amount in ' + a.symbol),
       h('div.amt', {}, amt, h('button.btn', { onclick: () => amt.value = 'Everything' }, 'All')),
       h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, f) }, 'Review'), back())];
@@ -81,7 +87,7 @@ const screens = {
   signing: () => [h('h1', {}, 'Check your ColdVault'), h('p', {}, 'Approve only if the device shows exactly this:'),
     h('dl', {}, h('dt', {}, 'Amount'), h('dd.big', {}, view.q.amount + ' ' + view.q.symbol), h('dt', {}, 'To'), h('dd.addr', {}, view.q.to)),
     h('div.foot', {}, h('button.btn', { onclick: () => api('cancel') }, 'Cancel payment'))],
-  sent: () => [h('h1', {}, 'Payment sent'), h('p', {}, `${view.e.amount} ${view.e.symbol} is on its way. It usually confirms within a minute.`), h('p.addr', {}, view.e.hash),
+  sent: () => [h('h1', {}, 'Payment sent'), h('p', {}, `${view.e.amount} ${view.e.symbol} is on its way. ${view.e.coin === 'btc' ? 'Bitcoin usually confirms within an hour.' : 'It usually confirms within a minute.'}`), h('p.addr', {}, view.e.hash),
     h('div.foot', {}, h('button.btn.main', { onclick: () => go({ name: 'wallet' }) }, 'Done'), h('button.link', { onclick: () => api('explorer', { Hash: view.e.hash }) }, 'See it on the public explorer'))],
   nope: () => [h('h1', {}, 'Not sent'), h('p.err', {}, cap(view.msg)), h('div.foot', {}, h('button.btn.main', { onclick: () => go({ name: 'wallet' }) }, 'Back to wallet'))],
 
@@ -97,7 +103,28 @@ const screens = {
       h('p.soft', {}, 'Choose a firmware file from the maker, ending in .cvf. The device checks its signature and refuses anything else. Your wallet stays on the device, but have your written words at hand.'),
       h('input', { type: 'file', accept: '.cvf', id: 'fw', 'aria-label': 'Firmware file' }),
       h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, update) }, 'Update firmware'))) : h('p.soft', {}, S.connected ? 'The simulator is updated together with this app.' : 'Connect your ColdVault to update it.'),
-    h('h2', {}, 'Privacy'), h('p', {}, 'To show balances, this app asks public servers run by PublicNode and the Solana Foundation. They can see your addresses and your internet address, but never your words, PIN or keys.')],
+    h('h2', {}, 'Genuine check'), S.genuine ? h('p.' + GENUINE[S.genuine][0], {}, GENUINE[S.genuine][1]) : h('p.soft', {}, S.connected && S.device.simulated ? 'A simulator has no security chip to check.' : 'Runs by itself when you connect your ColdVault.'),
+    h('h2', {}, 'Bluetooth'), S.paired ? h('div', {}, h('p', {}, S.wireless ? 'Connected without a cable.' : 'This computer is paired with a ColdVault.'), h('p.soft', {}, 'To remove it, forget it here and choose Forget all on the device.'),
+      h('div.foot', {}, h('button.btn', { onclick: e => act(e, async () => { await api('unpair'); await tick(); }) }, 'Forget this device')))
+      : h('div', {}, h('p.soft', {}, 'On the device: unlock it, choose Bluetooth, then Pair an app. Everything is encrypted between this app and the main chip.'), h('div.foot', {}, h('button.btn', { onclick: e => act(e, pair) }, 'Pair by Bluetooth'))),
+    h('h2', {}, 'Privacy'), h('p', {}, 'To show balances, this app asks public servers run by PublicNode, the Solana Foundation and Blockstream. They can see your addresses and your internet address, but never your words, PIN or keys.')],
+};
+const pair = async () => { await api('pair'); await tick(); };
+screens.pairing = () => {
+  const p = S.pairing, close = () => act({ target: {} }, async () => { await api('pairclosed'); await tick(); });
+  return [h('h1', {}, { search: 'Looking for your ColdVault', code: 'Compare the code', done: 'Paired', failed: 'Not paired' }[p.stage]),
+    p.stage === 'search' && h('p', { role: 'status' }, 'Keep the device close, with Pair an app open on it.'),
+    p.stage === 'code' && h('p', {}, 'Your ColdVault must show exactly this number. If it does, hold OK on it. If not, hold its left button: someone nearby is interfering.'),
+    p.stage === 'code' && h('p.code', { role: 'status' }, p.code.slice(0, 3) + ' ' + p.code.slice(3)),
+    p.stage === 'done' && h('p', {}, 'This computer can now connect without a cable. You still approve every payment on the device.'),
+    p.stage === 'failed' && h('p.err', {}, cap(p.error)),
+    ['done', 'failed'].includes(p.stage) && h('div.foot', {}, h('button.btn.main', { onclick: close }, 'Close'))];
+};
+const GENUINE = {
+  genuine: ['ok', 'This is a genuine ColdVault. Its security chip proved it.'],
+  development: ['soft', 'Development device. Its certificate was made with the public test key, so it proves nothing.'],
+  uncertified: ['err', 'This device was never certified by the maker. Do not put money on it.'],
+  fake: ['err', 'This device could not prove that it is a real ColdVault. Do not type your words into it and do not send money to it.'],
 };
 async function update() {
   const f = document.querySelector('#fw').files[0];
@@ -114,6 +141,8 @@ screens.update = () => {
     ['sending', 'installing'].includes(u.stage) && h('progress', { max: 100, value: u.percent, 'aria-label': 'Update progress' }),
     ['done', 'failed'].includes(u.stage) && h('div.foot', {}, h('button.btn.main', { onclick: finish }, 'Close'))];
 };
+// Bitcoin first, then what holds money, then the rest.
+const order = l => [...l].sort((a, b) => (b.id === 'btc') - (a.id === 'btc') || (['eth', 'sol'].includes(b.id)) - (['eth', 'sol'].includes(a.id)) || (+b.balance > 0) - (+a.balance > 0));
 const net = () => h('p.net', {}, S.test ? h('b', {}, 'Test networks. These coins have no value. ') : null, h('button.link', { onclick: e => { api('refresh'); e.target.textContent = 'Updating…'; } }, 'Update balances'));
 const back = () => h('button.btn', { onclick: () => go({ name: 'wallet' }) }, 'Back');
 
@@ -136,8 +165,9 @@ function paint() {
   if (view.id && !asset(view.id) && !free) { view = { name: 'wallet' }; name = ready ? 'wallet' : name; }
   // Redraw only when something on this screen changed, so typing is never lost.
   if (S.update) name = 'update';
+  else if (S.pairing) name = 'pairing';
   else if (S.connected && S.device.updater && name !== 'activity') { view = { name: 'settings' }; name = 'settings'; }
-  const live = { update: S.update, wallet: S.assets, activity: S.activity, settings: [S.network, S.connected, S.device && S.device.updater, S.device && S.device.firmware] }[name];
+  const live = { update: S.update, pairing: S.pairing, connect: S.paired, wallet: [S.assets, S.genuine], activity: S.activity, settings: [S.network, S.genuine, S.paired, S.wireless, S.connected, S.device && S.device.updater, S.device && S.device.firmware] }[name];
   const key = JSON.stringify([name, view, live, S.test]);
   document.querySelectorAll('nav button').forEach(b => b.toggleAttribute('aria-current', b.dataset.v === (['activity', 'settings'].includes(view.name) ? view.name : 'wallet')));
   if (key === drawn) return;

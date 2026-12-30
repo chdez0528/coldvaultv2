@@ -23,6 +23,10 @@ const (
 	Update   = 0x003F // app: restart into the update screen
 	Begin    = 0x0040 // update screen: header, then chunks, then commit
 	Chunk    = 0x0041
+	Pair1    = 0x0070 // by Bluetooth only, see device/secure.go
+	Pair2    = 0x0071
+	Resume   = 0x0072
+	Air      = 0x0073
 	Commit   = 0x0042
 	Error    = 0xFFFF
 	Reply    = 0x8000

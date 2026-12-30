@@ -43,3 +43,6 @@ ol{padding-left:1.3em;max-width:60ch}li{margin:8px 0;padding-left:4px}
 .pending{color:#7a5608}.confirmed{color:var(--moss)}.failed{color:var(--rust)}
 @media(max-width:760px){body{grid-template-columns:1fr}aside{height:auto;position:static}#unit{max-width:200px}main{padding:28px 22px}.recv{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.code { font-size: 44px; font-weight: 600; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+.alarm { border: 2px solid currentColor; border-radius: 8px; padding: 12px 14px; }

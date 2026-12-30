@@ -158,12 +158,17 @@ type State struct {
 	Waiting   string         `json:"waiting"` // what the device is asking: "", address, sign
 	Updated   time.Time      `json:"updated"`
 	Update    *Progress      `json:"update,omitempty"`
-	Genuine   string         `json:"genuine"` // genuine, development, uncertified, fake, or empty
+	Pairing   *PairState     `json:"pairing,omitempty"`
+	Paired    bool           `json:"paired"`   // this computer knows a device by Bluetooth
+	Wireless  bool           `json:"wireless"` // connected by Bluetooth now
+	Genuine   string         `json:"genuine"`  // genuine, development, uncertified, fake, or empty
 }
 
 type Service struct {
 	Main, Testing *Net
 	Dial          func() (*device.Device, error)
+	DialAir       func(*device.Pairing) (*device.Device, error)
+	PairAir       func(dir string, show func(string)) (*device.Device, *device.Pairing, error)
 	dir           string
 
 	mu      sync.Mutex
@@ -182,11 +187,13 @@ type Service struct {
 	solPath []uint32
 	btc     *chain.BtcAccount
 	genuine string
+	paired  *device.Pairing
+	pairing *PairState
 	held    map[string]*big.Int // token balances found, by asset ID
 }
 
 func New(dir string) *Service {
-	s := &Service{Main: Mainnet(), Testing: Testnet(), Dial: device.OpenDefault, dir: dir, live: true,
+	s := &Service{Main: Mainnet(), Testing: Testnet(), Dial: device.OpenDefault, DialAir: device.OpenPaired, PairAir: device.Pair, paired: device.LoadPairing(dir), dir: dir, live: true,
 		refresh: make(chan struct{}, 1),
 		ethPath: []uint32{44 | device.H, 60 | device.H, device.H, 0, 0},
 		solPath: []uint32{44 | device.H, 501 | device.H, device.H, device.H}}
@@ -213,7 +220,8 @@ func (s *Service) State() State {
 	defer s.mu.Unlock()
 	n := s.net()
 	r := State{Connected: s.dev != nil && s.st != nil, Problem: s.problem, Device: s.st, Network: n.Name, Test: n.Test,
-		Assets: append([]Asset{}, s.assets...), Activity: []Entry{}, Waiting: s.waiting, Updated: s.updated, Update: s.update, Genuine: s.genuine}
+		Assets: append([]Asset{}, s.assets...), Activity: []Entry{}, Waiting: s.waiting, Updated: s.updated, Update: s.update, Genuine: s.genuine,
+		Pairing: s.pairing, Paired: s.paired.Known(), Wireless: s.dev != nil && s.dev.Wireless()}
 	for i := len(s.entries) - 1; i >= 0; i-- {
 		if e := s.entries[i]; e.Net == n.Name && s.mine(e.From) {
 			r.Activity = append(r.Activity, e)
@@ -269,9 +277,17 @@ func (s *Service) poll() {
 		d = nil
 	}
 	if d == nil {
-		n, err := s.Dial()
+		n, err := s.Dial() // the cable goes first
 		if err != nil {
-			return
+			s.mu.Lock()
+			p, busy := s.paired, s.pairing != nil && s.pairing.running()
+			s.mu.Unlock()
+			if !p.Known() || busy {
+				return
+			}
+			if n, err = s.DialAir(p); err != nil {
+				return
+			}
 		}
 		d = n
 		s.mu.Lock()

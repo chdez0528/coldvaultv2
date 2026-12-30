@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strconv"
 	"sync"
 
 	"coldvault/app/internal/wire"
@@ -35,7 +36,13 @@ func (p *Port) Plug(addr string) error {
 		return errors.New("another ColdVault simulator is already running")
 	}
 	q := make(chan wire.Packet, 64)
-	dev, err := Boot(p.dir, func(k wire.Packet) {
+	air := ""
+	if h, n, err := net.SplitHostPort(addr); err == nil {
+		if i, err := strconv.Atoi(n); err == nil {
+			air = net.JoinHostPort(h, strconv.Itoa(i-1))
+		}
+	}
+	dev, err := boot(p.dir, air, func(k wire.Packet) {
 		select {
 		case q <- k:
 		default: // no host is reading
@@ -109,5 +116,5 @@ func (p *Port) Unplug() {
 // Forget deletes the simulated device's storage, as if it were a new unit.
 func (p *Port) Forget() error {
 	p.Unplug()
-	return errors.Join(os.RemoveAll(file(p.dir, 0)), os.RemoveAll(file(p.dir, 1)))
+	return errors.Join(os.RemoveAll(file(p.dir, 0)), os.RemoveAll(file(p.dir, 1)), os.RemoveAll(file(p.dir, 2)))
 }

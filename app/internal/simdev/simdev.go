@@ -22,7 +22,10 @@ import (
 //go:embed device.wasm
 var code []byte
 
-const Addr = "127.0.0.1:47990"
+const (
+	Addr    = "127.0.0.1:47990"
+	AirAddr = "127.0.0.1:47989" // stands in for Bluetooth while the device has it on
+)
 
 type Device struct {
 	mu     sync.Mutex
@@ -34,6 +37,7 @@ type Device struct {
 	frame  []byte
 	seq    uint64
 	out    func(wire.Packet)
+	air    airPort
 	stop   chan struct{}
 	err    error
 }
@@ -41,12 +45,13 @@ type Device struct {
 func file(dir string, id int32) string { return filepath.Join(dir, fmt.Sprintf("slot%d.bin", id)) }
 
 // Boot powers on a device whose storage lives in dir.
-func Boot(dir string, out func(wire.Packet)) (*Device, error) {
+func Boot(dir string, out func(wire.Packet)) (*Device, error) { return boot(dir, "", out) }
+func boot(dir, air string, out func(wire.Packet)) (*Device, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	ctx := context.Background()
-	d := &Device{dir: dir, rt: wazero.NewRuntime(ctx), start: time.Now(), out: out, stop: make(chan struct{})}
+	d := &Device{air: airPort{addr: air}, dir: dir, rt: wazero.NewRuntime(ctx), start: time.Now(), out: out, stop: make(chan struct{})}
 	_, err := d.rt.NewHostModuleBuilder("env").
 		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, p, n int32) int32 {
 		b := make([]byte, n)
@@ -86,7 +91,14 @@ func Boot(dir string, out func(wire.Packet)) (*Device, error) {
 		if b, ok := m.Memory().Read(uint32(p), wire.Size); ok {
 			d.out(wire.Packet(b))
 		}
-	}).Export("packet").Instantiate(ctx)
+	}).Export("packet").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, on int32) { go d.radio(on != 0) }).Export("radio").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, p int32) {
+		if b, ok := m.Memory().Read(uint32(p), wire.Size); ok {
+			d.air.send(wire.Packet(b))
+		}
+	}).Export("air").
+		NewFunctionBuilder().WithFunc(func(context.Context) { go d.air.drop() }).Export("drop").Instantiate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +179,7 @@ func (d *Device) Frame() ([]byte, uint64, error) {
 
 func (d *Device) Off() {
 	close(d.stop)
+	d.radio(false)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.err = errors.New("powered off")

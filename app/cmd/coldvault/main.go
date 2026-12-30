@@ -42,10 +42,13 @@ func main() {
 	done := func(err error) (any, error) { return M{"ok": err == nil}, err }
 	files, _ := fs.Sub(ui, "ui")
 	url, err := shell.Serve(*addr, files, map[string]shell.Handler{
-		"GET /api/state":    func(*http.Request) (any, error) { return s.State(), nil },
-		"POST /api/refresh": func(*http.Request) (any, error) { s.Refresh(); return done(nil) },
-		"POST /api/lock":    func(*http.Request) (any, error) { return done(s.Lock()) },
-		"POST /api/cancel":  func(*http.Request) (any, error) { s.Cancel(); return done(nil) },
+		"GET /api/state":       func(*http.Request) (any, error) { return s.State(), nil },
+		"POST /api/refresh":    func(*http.Request) (any, error) { s.Refresh(); return done(nil) },
+		"POST /api/pair":       func(*http.Request) (any, error) { return done(s.Pair()) },
+		"POST /api/pairclosed": func(*http.Request) (any, error) { s.PairClosed(); return done(nil) },
+		"POST /api/unpair":     func(*http.Request) (any, error) { s.Unpair(); return done(nil) },
+		"POST /api/lock":       func(*http.Request) (any, error) { return done(s.Lock()) },
+		"POST /api/cancel":     func(*http.Request) (any, error) { s.Cancel(); return done(nil) },
 		"POST /api/update": func(r *http.Request) (any, error) {
 			img, err := io.ReadAll(r.Body)
 			if err != nil {

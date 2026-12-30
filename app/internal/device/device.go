@@ -64,6 +64,7 @@ type Device struct {
 	msgs chan wire.Msg
 	dead chan struct{}
 	once sync.Once
+	sec  *channel // set when connected by Bluetooth
 }
 
 // Open prefers a real device and falls back to a running simulator.
@@ -80,8 +81,9 @@ func Open(simAddr string) (*Device, error) {
 
 func OpenDefault() (*Device, error) { return Open(simdev.Addr) }
 
-func start(l link) *Device {
-	d := &Device{l: l, msgs: make(chan wire.Msg, 16), dead: make(chan struct{})}
+func start(l link) *Device { return startWith(l, nil) }
+func startWith(l link, sec *channel) *Device {
+	d := &Device{sec: sec, l: l, msgs: make(chan wire.Msg, 16), dead: make(chan struct{})}
 	go func() {
 		var r wire.Reader
 		for {
@@ -91,6 +93,12 @@ func start(l link) *Device {
 				return
 			}
 			if m, err := r.Feed(p); err == nil && m != nil {
+				if sec != nil {
+					if m, err = sec.open(*m); err != nil {
+						d.Close()
+						return
+					}
+				}
 				select {
 				case d.msgs <- *m:
 				case <-d.dead:
@@ -112,13 +120,19 @@ func (d *Device) Dead() bool {
 	}
 }
 
+// Wireless tells whether this connection is by Bluetooth.
+func (d *Device) Wireless() bool { return d.sec != nil }
+
 func (d *Device) send(m wire.Msg) error {
+	d.wr.Lock()
+	defer d.wr.Unlock()
+	if d.sec != nil {
+		m = d.sec.seal(m)
+	}
 	pk, err := wire.Encode(m)
 	if err != nil {
 		return err
 	}
-	d.wr.Lock()
-	defer d.wr.Unlock()
 	for _, p := range pk {
 		if err := d.l.Send(p); err != nil {
 			d.Close()
