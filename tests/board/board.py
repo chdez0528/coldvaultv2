@@ -4,9 +4,11 @@ from unicorn import *
 from unicorn.arm_const import *
 from unicorn.unicorn_py3.unicorn import uclib
 from chips import SE050, ATECC
+from radio import Radio
 
 RCC, PWR, FLASHR, RNG, I2C1, I2C2, SPI1, ICACHE, EXTI, OTG, CRS = (0x46020C00, 0x46020800, 0x40022000, 0x420C0800, 0x40005400,
     0x40005800, 0x40013000, 0x40030400, 0x46022000, 0x42040000, 0x40006000)
+USART2, GPIOH = 0x40004400, 0x42021C00
 GPIO = {0x42020000 + 0x400 * i: 'ABCDEFGH'[i] for i in range(8)}
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -32,11 +34,12 @@ class Board:
         self.sym = {'boot': symbols(boot_elf), 'app': symbols(app_elf)}
         self.fast, self.ram, self.trace, self.ms_total = fast_lcd, None, [], 0
         self.usb_rx, self.cut_at_write, self.writes, self.host = [], None, 0, None
-        self.stops = 0
+        self.stops = 0; self.nrf = Radio()
         self.power_on()
 
     # ------------------------------------------------------------ lifecycle
     def power_on(self, keep_ram=False):
+        self.pins = {}; self.nrf.set_power(False)
         self.uc = u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         u.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M33)
         ram = self.ram if keep_ram and self.ram else os.urandom(0xC0000)
@@ -72,7 +75,9 @@ class Board:
         if self.tick and 'tick' not in self.pend: self.pend.append('tick')
         self.usb.poll()
         if self.usb.irq() and 73 in self.nvic and 'usb' not in self.pend: self.pend.append('usb')
-        for _ in range(8):
+        self.nrf.ms(self.regs.get(USART2, 0) & 1)
+        for _ in range(80):
+            if 62 in self.nvic and 62 not in self.pend and 62 not in self.active and self.uart_irq(): self.pend.append(62)
             if self.pend and not self.active and not (u.reg_read(UC_ARM_REG_PRIMASK) & 1): self._enter(self.pend.pop(0))
             self.exc_exit = False
             LEFT.value = 1 << 30 if self.active else BLOCKS_PER_MS
@@ -170,6 +175,8 @@ class Board:
                 r = i['rx'][0]; i['rx'] = i['rx'][1:]
                 if not i['rx']: i['isr'] = (i['isr'] & ~4) | 0x20
         elif a == SPI1 + 0x14: r = 0x1002
+        elif a == USART2 + 0x1C: r = 0xC0 | (0x20 if self.nrf.rx else 0)
+        elif a == USART2 + 0x24: r = self.nrf.rx.pop(0) if self.nrf.rx else 0
         elif OTG <= a < OTG + 0x20000: return self.usb.read(a - OTG)
         elif a == 0xE0001004: self.cyc = r = (getattr(self, 'cyc', 0) + 40000) & 0xFFFFFFFF
         elif a == 0xE000E010: r |= 0
@@ -177,6 +184,7 @@ class Board:
     def _wr(self, u, off, size, v, base):
         a = base + off; pg = a & ~0x3FF; v &= 0xFFFFFFFF
         if a == SPI1 + 0x20: self._spi(v & 0xFF); return
+        if a == USART2 + 0x28: self.nrf.from_main(v & 0xFF); return
         if OTG <= a < OTG + 0x20000: self.usb.write(a - OTG, v); return
         if pg in GPIO and a & 0x3FF == 0x18: self._bsrr(GPIO[pg], v); return
         self.regs[a & ~3] = v
@@ -188,6 +196,7 @@ class Board:
         elif 0xE000E100 <= a < 0xE000E140: self.nvic |= {(a - 0xE000E100) * 8 + i for i in range(32) if v >> i & 1}
         elif 0xE000E180 <= a < 0xE000E1C0: self.nvic -= {(a - 0xE000E180) * 8 + i for i in range(32) if v >> i & 1}
         elif a == 0xE000ED10 and v & 4: self.stops += 1
+    def uart_irq(self): c = self.regs.get(USART2, 0); return c & 1 and (c & 0x20 and self.nrf.rx or c & 0x80)
     def _flash_reg(self, o, v):
         if o == 8: self.keyseq = (getattr(self, 'keyseq', []) + [v])[-2:]; self.locked = self.locked and self.keyseq != [0x45670123, 0xCDEF89AB]
         if o == 0x10: self.okey = (getattr(self, 'okey', []) + [v])[-2:]; self.optlocked = self.optlocked and self.okey != [0x08192A3B, 0x4C5D6E7F]
@@ -220,17 +229,25 @@ class Board:
         elif o == 0x1C: i['isr'] &= ~(v & 0x3F38) | 1
         elif o == 0: i['isr'] = 1 if not v & 1 else i['isr']
     def gpio_in(self, p):
-        if p == 'H': return 8 if 1 in self.keys else 0
+        if p == 'H': return (8 if 1 in self.keys else 0) | self.nrf.dio()
         if p == 'B': return (0 if 2 in self.keys else 0x10) | (0 if 3 in self.keys else 0x20)
         return 0x200 if p == 'A' and self.vbus else 0
     pins = {}
     def _bsrr(self, p, v):
+        if p == 'H':
+            if v & 1: self.pins['H', 0] = 1
+            elif v >> 16 & 1: self.pins['H', 0] = 0
+            if v & 2 and self.pins.get(('H', 1)) == 0: self.nrf.rise(self.pins.get(('H', 0), 1) if self.regs.get(GPIOH, 0) & 3 == 1 else None)
+            if v & 2: self.pins['H', 1] = 1
+            elif v >> 17 & 1: self.pins['H', 1] = 0
+            return
         for n in range(16):
             if v >> n & 1: self.pins[p, n] = 1
             elif v >> (n + 16) & 1: self.pins[p, n] = 0
         if p == 'B' and v & 1 << 31: self.se.reset()
         if p == 'A':
             if v & 1 << 4: self._lcd_end()
+            if v & (2 | 2 << 16): self.nrf.set_power(self.pins['A', 1])
     # ST7789: enough to rebuild the picture from the bytes on the wire
     def _spi(self, b):
         l = self.lcd
