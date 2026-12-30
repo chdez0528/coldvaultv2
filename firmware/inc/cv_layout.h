@@ -8,6 +8,7 @@
 #define FL_VAULT       0x080F0000U   /* encrypted wallet, two pages in turn */
 #define FL_DEVICE      0x080F4000U   /* per-device chip keys, two pages in turn */
 #define FL_FLOOR       0x080F8000U   /* lowest version the bootloader accepts */
+#define FL_RADIO       0x080FA000U   /* paired apps, two pages in turn */
 #define FL_STAGE       0x08100000U   /* update waiting to be installed */
 #define FL_END         0x08200000U
 

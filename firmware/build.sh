@@ -38,10 +38,13 @@ done
 cc b firmware/boot/main.c $OWN -DCV_BOOT
 rm "$O/a/image.o"
 cc a "$GENUINE" $OWN
-for f in firmware/app/*.c firmware/port/*.c core/app/cv_app.c core/crypto/*.c core/storage/*.c core/coins/*.c core/state_machine/*.c core/ui_flow/*.c; do cc a "$f" $OWN; done
+SRC="$S" firmware/radio/build.sh "$O/radio"
+cc a "$O/radio/radio_image.c" $OWN
+for f in firmware/app/*.c firmware/port/*.c core/app/cv_app.c core/app/cv_ble.c core/crypto/*.c core/storage/*.c core/coins/*.c core/state_machine/*.c core/ui_flow/*.c; do cc a "$f" $OWN; done
 for f in core/trezor_crypto/src/*.c third_party/se05x/apdu/*.c third_party/se05x/apdu/scp03/*.c third_party/se05x/t1oi2c/*.c; do cc a "$f" -w; done
 for f in aes cipher cipher_wrap cmac constant_time gcm hkdf md pkcs5 ripemd160 sha512; do cc a "$S/mbedtls/library/$f.c" -w -I"$S/mbedtls/library"; done
 sod a crypto_sign/ed25519/ref10/keypair
+for f in crypto_scalarmult/curve25519/scalarmult_curve25519 crypto_scalarmult/curve25519/ref10/x25519_ref10; do sod a $f; done
 for f in secp256k1 precomputed_ecmult precomputed_ecmult_gen; do
   cc a "$S/secp256k1/src/$f.c" -w -O2 -DUSE_FORCE_WIDEMUL_INT64=1 -DENABLE_MODULE_RECOVERY=1 -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_SCHNORRSIG=1 -DECMULT_WINDOW_SIZE=4 -DCOMB_BLOCKS=11 -DCOMB_TEETH=6; done
 

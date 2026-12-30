@@ -20,13 +20,12 @@ static struct {
 } B;
 static uint8_t g_plain[CV_WIRE_MAX_PAYLOAD_LEN];
 static uint8_t g_cipher[CV_WIRE_MAX_PAYLOAD_LEN];
-static uint8_t g_pk[40U * CV_WIRE_PKT_SIZE];
 
 static void raw(uint16_t cmd, const uint8_t *d, size_t n)
 {
     size_t c = 0U;
-    if (n > CV_WIRE_MAX_PAYLOAD_LEN || cv_wire_encode_packets(cmd, 0U, d, (uint16_t)n, g_pk, 40U, &c) != CV_WIRE_OK) { return; }
-    for (size_t i = 0U; i < c; i++) { B.io->send(g_pk + (i * CV_WIRE_PKT_SIZE)); }
+    if (n > CV_WIRE_MAX_PAYLOAD_LEN || cv_wire_encode_packets(cmd, 0U, d, (uint16_t)n, B.io->packets, 40U, &c) != CV_WIRE_OK) { return; }
+    for (size_t i = 0U; i < c; i++) { B.io->send(B.io->packets + (i * CV_WIRE_PKT_SIZE)); }
 }
 void cv_ble_reset(void)
 {
@@ -146,7 +145,7 @@ static void data(const uint8_t *d, size_t n)
     memset(&m, 0, sizeof(m));
     m.cmd_id = (uint16_t)(((uint16_t)g_plain[0] << 8) | g_plain[1]);
     m.payload_len = (uint16_t)(len - 2U);
-    memcpy(m.payload, g_plain + 2, len - 2U);
+    m.payload = g_plain + 2;
     B.io->message(&m);
 }
 void cv_ble_reply(uint16_t cmd, const uint8_t *d, size_t n)

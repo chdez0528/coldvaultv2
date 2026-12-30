@@ -6,6 +6,7 @@
 #include "cv_gfx.h"
 #include "cv_hal.h"
 #include "cv_layout.h"
+#include "cv_radio.h"
 #include "cv_wallet_fsm.h"
 #include "mbedtls/sha256.h"
 #include <sodium/crypto_sign_ed25519.h>
@@ -102,6 +103,8 @@ static int certify(const uint8_t cert[64])
     cv_secure_zeroize(&d, sizeof(d));
     return rc;
 }
+static int pairs_load(void *o, size_t n) { return store_load(STORE_RADIO, o, n); }
+static int pairs_save(const void *i, size_t n) { return store_save(STORE_RADIO, i, n); }
 static cv_app_platform_t g_pf = {
     .vault = &g_hal, .send_packet = usb_send, .simulated = false,
 #ifdef CV_RELEASE
@@ -109,6 +112,7 @@ static cv_app_platform_t g_pf = {
 #else
     .notice = "DEVELOPMENT BUILD. Not locked, not for real money.",
 #endif
+    .radio = radio_power, .radio_send = radio_send, .radio_drop = radio_drop, .pairs_load = pairs_load, .pairs_save = pairs_save,
     .enter_update = enter_update, .identity = identity, .certify = certify
 };
 
@@ -223,6 +227,7 @@ int main(void)
     bool screen_on = true, swallow = false, off = false;
     for (;;) {
         usb_poll();
+        radio_poll();
         uint32_t now = sys_ms();
         if (now - tick >= 10U) {
             tick = now;
@@ -257,7 +262,7 @@ int main(void)
             lcd_show(cv_fb);
         }
         if (screen_on && cv_app_can_sleep() && sys_ms() - awake >= SCREEN_OFF_MS) { lcd_power(false); screen_on = false; }
-        if (!screen_on && (off || !usb_power_present()) && cv_app_can_sleep() && buttons_read() == 0U) {
+        if (!screen_on && (off || !usb_power_present()) && cv_app_can_sleep() && !cv_app_radio_on() && buttons_read() == 0U) {
             se050_sleep();
             sys_stop_until_key(off);
         }

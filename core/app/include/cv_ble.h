@@ -39,6 +39,7 @@ typedef struct {
     int (*save)(const void *in, size_t n);
     void (*message)(const cv_wire_msg_t *m);    /* a decrypted, authenticated message */
     void (*code)(const char six[7]);    /* show this, then call cv_ble_confirm */
+    uint8_t *packets;                   /* room for 40 packets on their way out */
 } cv_ble_io_t;
 
 int  cv_ble_init(const cv_ble_io_t *io);        /* makes the key on first use */

@@ -4,6 +4,7 @@ int main(void);
 void SysTick_Handler(void);
 void OTG_FS_IRQHandler(void);
 void EXTI_IRQHandler(void);
+void USART2_IRQHandler(void);
 
 /* Any fault or unexpected interrupt: radio off, RAM wiped, restart. */
 __attribute__((naked, noreturn, used)) static void fault(void)
@@ -57,6 +58,12 @@ const struct { void *sp; void (*v[15U + NIRQ])(void); } g_vectors = {
       [15 ... 15 + EXTI2_IRQn] = fault,
       V(EXTI3_IRQn) = EXTI_IRQHandler, V(EXTI4_IRQn) = EXTI_IRQHandler, V(EXTI5_IRQn) = EXTI_IRQHandler,
       [15 + EXTI6_IRQn ... 15 + EXTI8_IRQn] = fault, V(EXTI9_IRQn) = EXTI_IRQHandler,
-      [15 + EXTI10_IRQn ... 15 + OTG_FS_IRQn - 1] = fault, V(OTG_FS_IRQn) = OTG_FS_IRQHandler,
+      [15 + EXTI10_IRQn ... 15 + USART2_IRQn - 1] = fault,
+#ifdef CV_BOOT
+      V(USART2_IRQn) = fault,                          /* the bootloader never talks to the radio */
+#else
+      V(USART2_IRQn) = USART2_IRQHandler,
+#endif
+      [15 + USART2_IRQn + 1 ... 15 + OTG_FS_IRQn - 1] = fault, V(OTG_FS_IRQn) = OTG_FS_IRQHandler,
       [15 + OTG_FS_IRQn + 1 ... 14U + NIRQ] = fault }
 };

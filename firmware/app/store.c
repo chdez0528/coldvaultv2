@@ -16,7 +16,7 @@ typedef struct { uint32_t magic, seq, len, erased; uint8_t check[16]; uint8_t da
 _Static_assert(sizeof(slot_t) == SLOT, "slot");
 static _Alignas(16) slot_t g_buf;
 
-static uint32_t base(int w) { return (w == STORE_VAULT) ? FL_VAULT : FL_DEVICE; }
+static uint32_t base(int w) { return (w == STORE_VAULT) ? FL_VAULT : ((w == STORE_DEVICE) ? FL_DEVICE : FL_RADIO); }
 static const slot_t *at(int w, unsigned i) { return (const slot_t *)(base(w) + (i * SLOT)); }
 static bool blank(const slot_t *s)
 {

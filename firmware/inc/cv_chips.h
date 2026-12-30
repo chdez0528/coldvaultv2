@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 /* store.c: power-cut safe records. 0 OK, 1 nothing stored, -1 damaged or failed. */
-enum { STORE_VAULT, STORE_DEVICE };
+enum { STORE_VAULT, STORE_DEVICE, STORE_RADIO };
 int  store_load(int which, void *out, size_t len);
 int  store_save(int which, const void *in, size_t len);
 int  store_erase(int which);

@@ -9,6 +9,15 @@
 #define WR_LO FL_VAULT
 #define WR_HI FL_FLOOR
 #endif
+static bool mine(uint32_t a, size_t n)
+{
+    if (a >= WR_LO && a < WR_HI && n <= WR_HI - a) { return true; }
+#ifdef CV_BOOT
+    return false;
+#else
+    return a >= FL_RADIO && a < FL_RADIO + (2U * FL_PAGE) && n <= FL_RADIO + (2U * FL_PAGE) - a;
+#endif
+}
 #define ERRS (FLASH_NSSR_OPERR | FLASH_NSSR_PROGERR | FLASH_NSSR_WRPERR | FLASH_NSSR_PGAERR | \
               FLASH_NSSR_SIZERR | FLASH_NSSR_PGSERR | FLASH_NSSR_OPTWERR)
 
@@ -32,7 +41,7 @@ static void lock(void)
 }
 int flash_erase_page(uint32_t a)
 {
-    if (a < WR_LO || a >= WR_HI || (a % FL_PAGE) != 0U) { return -1; }
+    if (!mine(a, FL_PAGE) || (a % FL_PAGE) != 0U) { return -1; }
     uint32_t page = (a - FL_BOOT) / FL_PAGE;
     unlock();
     int rc = wait();
@@ -49,7 +58,7 @@ int flash_erase_page(uint32_t a)
 }
 int flash_write(uint32_t a, const void *data, size_t n)
 {
-    if (a < WR_LO || a >= WR_HI || n > WR_HI - a || ((a | n) % 16U) != 0U) { return -1; }
+    if (!mine(a, n) || ((a | n) % 16U) != 0U) { return -1; }
     unlock();
     int rc = wait();
     for (size_t i = 0U; rc == 0 && i < n; i += 16U) {

@@ -37,6 +37,12 @@ typedef struct {
     bool simulated;
     const char *notice;             /* shown on the first screen, or NULL */
     void (*enter_update)(void);     /* restart into the update screen, or NULL */
+    /* Bluetooth, or all NULL. radio(on) powers the chip; cv_app_radio_event reports back. */
+    void (*radio)(bool on);
+    void (*radio_send)(const uint8_t pkt[64]);
+    void (*radio_drop)(void);
+    int (*pairs_load)(void *out, size_t n);
+    int (*pairs_save)(const void *in, size_t n);
     int (*identity)(const uint8_t nonce[32], uint8_t out[CV_IDENTITY_MAX], size_t *n);   /* or NULL */
     int (*certify)(const uint8_t certificate[64]);                                      /* or NULL */
 } cv_app_platform_t;
@@ -47,6 +53,10 @@ void cv_app_tick(void);
 void cv_app_rx(const uint8_t pkt[64]);
 const uint16_t *cv_app_framebuffer(void); /* RGB565 */
 bool cv_app_take_dirty(void);
+typedef enum { CV_RADIO_OFF, CV_RADIO_STARTING, CV_RADIO_LOADING, CV_RADIO_VISIBLE, CV_RADIO_CONNECTED, CV_RADIO_NO_POWER, CV_RADIO_FAILED } cv_radio_t;
+void cv_app_radio_event(cv_radio_t state);
+void cv_app_radio_rx(const uint8_t pkt[64]);
+bool cv_app_radio_on(void);
 bool cv_app_is_off(void);                 /* switched off: dark, locked, only the on button counts */
 bool cv_app_can_sleep(void);              /* nothing secret or pending in RAM */
 #endif

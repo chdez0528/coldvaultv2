@@ -1,6 +1,7 @@
 #include "cv_app.h"
 #include <stdio.h>
 #include <string.h>
+#include "cv_ble.h"
 #include "cv_board.h"
 #include "cv_btc.h"
 #include "cv_coin_registry.h"
@@ -18,11 +19,13 @@
 #define BLACK 0x0000U
 #define BACK_HOLD_MS 900U
 #define OFF_HOLD_MS  2000U          /* right button, off and on */
+#define RADIO_IDLE_MS 600000U       /* nobody connected: save the battery */
 #define SETUP_TIMEOUT_MS 900000U    /* words must not stay on a forgotten screen */
 
 typedef enum {
     S_HALT, S_WELCOME, S_INTRO, S_WORD, S_VERIFY, S_COUNT, S_TYPE, S_PIN, S_HOME, S_ERASE,
-    S_REVIEW, S_ADDRESS, S_NOTE, S_WIPED, S_DAMAGED, S_UPDATE, S_OFF
+    S_REVIEW, S_ADDRESS, S_NOTE, S_WIPED, S_DAMAGED, S_UPDATE, S_OFF,
+    S_BT, S_BT_PAIR, S_BT_CODE, S_BT_FORGET
 } scr_t;
 typedef enum { D_NONE, D_PIN } deferred_t;
 
@@ -51,6 +54,10 @@ static struct {
     unsigned defer_ticks;
     /* host */
     uint16_t pending;
+    bool link, owner;               /* false USB, true radio: of this message, of the open request */
+    cv_radio_t radio;
+    uint64_t radio_since;
+    char code[7];
     cv_tx_request_t req;
     char address[96];
     const cv_coin_adapter_t *coin;
@@ -62,35 +69,42 @@ static uint64_t now(void) { return A.pf->vault->get_uptime_ms(); }
 static void to(scr_t s) { A.scr = s; A.dirty = true; }
 
 /* ---------------------------------------------------------------- replies */
-static void reply(uint16_t cmd, const uint8_t *d, size_t n)
+static uint8_t g_packets[40U * CV_WIRE_PKT_SIZE];      /* the longest answer is 20 Bitcoin signatures */
+static void begin(uint16_t cmd) { A.pending = cmd; A.owner = A.link; }
+static void reply_on(bool radio, uint16_t cmd, const uint8_t *d, size_t n)
 {
-    static uint8_t pk[40U * CV_WIRE_PKT_SIZE];     /* the longest is 20 Bitcoin signatures */
+    if (radio) { cv_ble_reply(cmd, d, n); return; }
+    uint8_t *pk = g_packets;
     size_t cnt = 0U;
     if (cv_wire_encode_packets(cmd, 0U, d, (uint16_t)n, pk, 40U, &cnt) != CV_WIRE_OK) { return; }
     for (size_t i = 0U; i < cnt; i++) { A.pf->send_packet(pk + (i * CV_WIRE_PKT_SIZE)); }
 }
-static void fail(int code, const char *why)
+static void reply(uint16_t cmd, const uint8_t *d, size_t n) { reply_on(A.link, cmd, d, n); }
+static void fail_on(bool radio, int code, const char *why)
 {
     uint8_t b[96];
     size_t n = strlen(why);
     if (n > sizeof(b) - 1U) { n = sizeof(b) - 1U; }
     b[0] = (uint8_t)code;
     memcpy(b + 1, why, n);
+    reply_on(radio, CV_APP_ERROR, b, n + 1U);
+}
+static void fail(int code, const char *why)
+{
+    bool to_radio = (A.pending != 0U) ? A.owner : A.link;
     A.pending = 0U;
-    reply(CV_APP_ERROR, b, n + 1U);
+    fail_on(to_radio, code, why);
 }
 /* Turns down a new message without touching the request already on screen. */
 static void refuse(int code, const char *why)
 {
-    uint16_t keep = A.pending;
-    fail(code, why);
-    A.pending = keep;
+    fail_on(A.link, code, why);
 }
 static void done(const uint8_t *d, size_t n)
 {
     uint16_t c = A.pending;
     A.pending = 0U;
-    if (c != 0U) { reply((uint16_t)(c | 0x8000U), d, n); }
+    if (c != 0U) { reply_on(A.owner, (uint16_t)(c | 0x8000U), d, n); }
 }
 static void on_sig(uint16_t coin, const uint8_t *sig, size_t n) { (void)coin; done(sig, n); }
 static void on_err(int code, const char *why) { if (A.pending != 0U) { fail(code, why); } }
@@ -291,16 +305,42 @@ static void draw(void)
             break;
         }
         case S_HOME: {
-            static const char *const m[3] = { "Ready", "Lock now", "Erase device" };
+            static const char *const m[4] = { "Ready", "Lock now", "Bluetooth", "Erase device" };
             frame("ColdVault", AMBER, "<", (A.sel == 0U) ? NULL : "OK", ">");
             if (A.sel == 0U) {
                 cv_gfx_center(92, 4, "Ready", GREEN);
                 cv_gfx_center(146, 1, "Use the ColdVault app to send", GREY);
                 cv_gfx_center(160, 1, "and receive", GREY);
                 cv_gfx_center(190, 1, "Hold > to switch off", GREY);
-            } else { menu(m, 3U); }
+            } else { menu(m, 4U); }
+            if (A.sel == 0U && A.radio == CV_RADIO_CONNECTED) { cv_gfx_center(206, 1, "Bluetooth connected", GREEN); }
+            else if (A.sel == 0U && A.radio != CV_RADIO_OFF) { cv_gfx_center(206, 1, "Bluetooth on", GREY); }
             break;
         }
+        case S_BT: {
+            static const char *const state[7] = { "Off", "Starting", "Preparing, keep the power on", "On, not connected", "Connected", "Slide the Bluetooth switch on", "The radio does not answer" };
+            const char *m[3] = { (A.radio == CV_RADIO_OFF || A.radio >= CV_RADIO_NO_POWER) ? "Turn on" : "Turn off", "Pair an app", "Forget all" };
+            frame("Bluetooth", AMBER, "hold < back", "OK", ">");
+            cv_gfx_center(44, 1, state[A.radio], (A.radio == CV_RADIO_CONNECTED) ? GREEN : ((A.radio >= CV_RADIO_NO_POWER) ? RED : GREY));
+            menu(m, 3U);
+            snprintf(t, sizeof(t), "Paired apps: %u", cv_ble_peers());
+            cv_gfx_center(196, 1, t, GREY);
+            break;
+        }
+        case S_BT_PAIR:
+            frame("Pair an app", AMBER, "hold < cancel", NULL, NULL);
+            (void)cv_gfx_wrap(18, 60, 2, 208, (A.radio == CV_RADIO_STARTING || A.radio == CV_RADIO_LOADING) ? "Preparing. Keep the power on." : "In the ColdVault app, choose Pair by Bluetooth.", WHITE);
+            break;
+        case S_BT_CODE:
+            frame("Same code?", AMBER, "hold < differs", "hold OK same", NULL);
+            cv_gfx_center(56, 1, "The app must show exactly this", GREY);
+            cv_gfx_center(92, 5, A.code, WHITE);
+            (void)cv_gfx_wrap(18, 150, 2, 208, "If it differs, someone is listening in.", RED);
+            break;
+        case S_BT_FORGET:
+            frame("Forget all?", AMBER, "hold < back", "hold OK yes", NULL);
+            (void)cv_gfx_wrap(18, 60, 2, 208, "Every paired app must be paired again.", WHITE);
+            break;
         case S_ERASE:
             frame("Erase device?", RED, "hold < back", NULL, "hold OK erase");
             (void)cv_gfx_wrap(18, 56, 2, 208, "This removes the wallet. Only your written words can bring it back.", WHITE);
@@ -473,6 +513,14 @@ static void type_undo(void)
     if (sp != NULL) { *sp = '\0'; } else { A.phrase[0] = '\0'; }
     A.words_done--;
 }
+static void radio(bool on)
+{
+    if (A.pf->radio == NULL) { return; }
+    if (!on) { cv_ble_allow_pairing(false); cv_ble_reset(); }
+    A.radio = on ? CV_RADIO_STARTING : CV_RADIO_OFF;
+    A.radio_since = now();
+    A.pf->radio(on);
+}
 static void erase(void)
 {
     cv_fsm_lock_and_wipe_ram(&A.fsm);
@@ -480,6 +528,7 @@ static void erase(void)
     cv_fsm_init(&A.fsm, &g_cb);
     event(ok ? CV_EVT_BOOT_OK : CV_EVT_BOOT_FAIL, 0U);
     A.pin_msg[0] = '\0';
+    if (A.pf->radio != NULL) { if (A.radio != CV_RADIO_OFF) { radio(false); } (void)cv_ble_forget(); }
     enter_state();
 }
 
@@ -490,6 +539,7 @@ static bool may_switch_off(void)
 }
 static void switch_off(void)
 {
+    if (A.radio != CV_RADIO_OFF) { radio(false); }
     if (A.pending != 0U) { fail(-4, "Switched off"); }
     cv_memzero(A.pin, sizeof(A.pin));
     A.pin_len = 0U;
@@ -558,9 +608,21 @@ static void press(cv_key_t k)        /* short press */
             if (A.pin_len < sizeof(A.pin)) { A.pin[A.pin_len++] = (uint8_t)A.digit; A.pin_msg[0] = '\0'; new_digit(); }
             break;
         case S_HOME:
-            if (!ok) { A.sel = (A.sel + 3U + (unsigned)step) % 3U; }
+            if (!ok) { A.sel = (A.sel + 4U + (unsigned)step) % 4U; }
             else if (A.sel == 1U) { event(CV_EVT_LOCK_NOW, 0U); enter_state(); }
-            else if (A.sel == 2U) { to(S_ERASE); }
+            else if (A.sel == 2U) { A.sel = 0U; if (A.pf->radio != NULL) { to(S_BT); } else { note("Bluetooth", "Not available here.", AMBER, S_HOME); } }
+            else if (A.sel == 3U) { to(S_ERASE); }
+            break;
+        case S_BT:
+            if (!ok) { A.sel = (A.sel + 3U + (unsigned)step) % 3U; break; }
+            if (A.sel == 0U) { radio(A.radio == CV_RADIO_OFF || A.radio >= CV_RADIO_NO_POWER); break; }
+            if (A.sel == 2U) { to(S_BT_FORGET); break; }
+            cv_ble_reset();
+            if (A.radio == CV_RADIO_CONNECTED) { A.pf->radio_drop(); }
+            if (A.radio == CV_RADIO_OFF || A.radio >= CV_RADIO_NO_POWER) { radio(true); }
+            cv_ble_allow_pairing(true);
+            A.last_key = now();
+            to(S_BT_PAIR);
             break;
         case S_REVIEW:
             if (step != 0) { event((step > 0) ? CV_EVT_BTN_DOWN : CV_EVT_BTN_UP, 0U); }
@@ -585,7 +647,10 @@ static void hold(cv_key_t k, uint32_t ms)
             case S_UPDATE: enter_state(); break;
             case S_TYPE: type_undo(); break;
             case S_PIN: if (A.pin_len > 0U) { A.pin[--A.pin_len] = 0U; } break;
-            case S_ERASE: A.sel = 0U; to(S_HOME); break;
+            case S_ERASE: case S_BT: A.sel = 0U; to(S_HOME); break;
+            case S_BT_PAIR: cv_ble_allow_pairing(false); A.sel = 1U; to(S_BT); break;
+            case S_BT_CODE: cv_ble_confirm(false); note("Not paired", "Try again somewhere else. Someone nearby may be interfering.", RED, S_BT); break;
+            case S_BT_FORGET: A.sel = 2U; to(S_BT); break;
             case S_REVIEW: event(CV_EVT_BTN_CANCEL, 0U); note("Rejected", "Nothing was signed.", AMBER, S_HOME); break;
             case S_ADDRESS: fail(-4, "The address did not match on the device"); enter_state(); break;
             default: break;
@@ -596,6 +661,13 @@ static void hold(cv_key_t k, uint32_t ms)
                 if (A.pin_len >= 4U && A.wait_until <= now()) { A.deferred = D_PIN; A.defer_ticks = 0U; }
                 break;
             case S_ERASE: case S_DAMAGED: erase(); break;
+            case S_BT_CODE:
+                cv_ble_confirm(true);
+                A.sel = 0U;
+                if (cv_ble_ready()) { note("Paired", "This app can now connect without a cable. You still approve every payment here.", GREEN, S_HOME); }
+                else { note("Not paired", "The connection was lost. Try again.", RED, S_BT); }
+                break;
+            case S_BT_FORGET: (void)cv_ble_forget(); A.sel = 0U; to(S_BT); break;
             case S_UPDATE: cv_fsm_lock_and_wipe_ram(&A.fsm); A.pf->enter_update(); break;
             case S_WIPED: event(CV_EVT_BTN_CONFIRM_HOLD, ms); enter_state(); break;
             case S_REVIEW: {
@@ -642,7 +714,7 @@ static void host_address(const uint8_t *d, size_t n)
     if (!ok) { fail(-1, "Could not derive the address"); return; }
     A.fsm.last_activity_ms = now();
     A.coin = coin;
-    A.pending = CV_APP_ADDRESS;
+    begin(CV_APP_ADDRESS);
     if (d[2] != 0U) { to(S_ADDRESS); } else { done((const uint8_t *)A.address, strlen(A.address)); }
 }
 static void host_account(const uint8_t *d, size_t n)
@@ -655,7 +727,7 @@ static void host_account(const uint8_t *d, size_t n)
     bool ok = cv_hd_derive_path(A.fsm.session_seed, coin->curve, path, 3U, &k) == CV_CRYPTO_OK && cv_btc_account(&k, out) == CV_COIN_OK;
     cv_hd_key_zeroize(&k);
     if (!ok) { fail(-1, "Could not derive the account"); return; }
-    A.pending = CV_APP_ACCOUNT;
+    begin(CV_APP_ACCOUNT);
     done(out, sizeof(out));
 }
 static void host_prev(const uint8_t *d, size_t n)
@@ -664,7 +736,7 @@ static void host_prev(const uint8_t *d, size_t n)
         fail(-1, "Unreadable previous transaction");
         return;
     }
-    A.pending = CV_APP_PREV;
+    begin(CV_APP_PREV);
     done(NULL, 0U);
 }
 static void host_sign(const uint8_t *d, size_t n)
@@ -682,7 +754,7 @@ static void host_sign(const uint8_t *d, size_t n)
     e.type = CV_EVT_HOST_TX_REQUEST;
     e.now_ms = now();
     e.data.tx_req = &A.req;
-    A.pending = CV_APP_SIGN;                /* on_err answers if the parse fails */
+    begin(CV_APP_SIGN);                /* on_err answers if the parse fails */
     cv_fsm_handle_event(&A.fsm, &e);
     if (A.fsm.state == CV_STATE_REVIEW_TX) { to(S_REVIEW); }
     else if (A.pending != 0U) { fail(-1, "Refused"); }
@@ -716,6 +788,7 @@ static void host_message(const cv_wire_msg_t *m)
         reply(CV_APP_LOCK | 0x8000U, NULL, 0U);
         return;
     }
+    if (A.link && (m->cmd_id == CV_APP_UPDATE || m->cmd_id == CV_APP_CERTIFY)) { refuse(-1, "Use the USB cable for this"); return; }
     if (m->cmd_id == CV_APP_UPDATE) {
         if (A.pf->enter_update == NULL) { refuse(-1, "This device cannot be updated"); return; }
         bool ok = A.pending == 0U && A.deferred == D_NONE &&
@@ -742,7 +815,8 @@ static void host_message(const cv_wire_msg_t *m)
         return;
     }
     if (m->cmd_id != CV_APP_ADDRESS && m->cmd_id != CV_APP_SIGN && m->cmd_id != CV_APP_ACCOUNT && m->cmd_id != CV_APP_PREV) { refuse(-1, "Unknown command"); return; }
-    if (A.fsm.state != CV_STATE_IDLE || !A.fsm.seed_loaded || A.scr == S_ERASE || A.scr == S_UPDATE || A.scr == S_ADDRESS) {
+    if (A.fsm.state != CV_STATE_IDLE || !A.fsm.seed_loaded || A.scr == S_ERASE || A.scr == S_UPDATE || A.scr == S_ADDRESS ||
+        (A.scr >= S_BT && A.scr <= S_BT_FORGET)) {
         refuse(-5, unlocked ? "The device is busy" : "Unlock the device first");
         return;
     }
@@ -753,12 +827,25 @@ static void host_message(const cv_wire_msg_t *m)
     else { host_sign(m->payload, m->payload_len); }
 }
 
+static void on_radio_message(const cv_wire_msg_t *m) { A.link = true; host_message(m); A.link = false; }
+static void on_code(const char six[7])
+{
+    if (A.scr != S_BT_PAIR) { cv_ble_confirm(false); return; }
+    memcpy(A.code, six, sizeof(A.code));
+    A.last_key = now();
+    to(S_BT_CODE);
+}
 /* -------------------------------------------------------------------- api */
 bool cv_app_init(const cv_app_platform_t *p)
 {
     memset(&A, 0, sizeof(A));
     A.pf = p;
     bool ok = cv_vault_init(p->vault) == CV_VAULT_OK && cv_coin_registry_init() == CV_COIN_OK;
+    if (ok && p->radio != NULL) {
+        static cv_ble_io_t io;
+        io = (cv_ble_io_t){ p->radio_send, p->radio_drop, p->pairs_load, p->pairs_save, on_radio_message, on_code, g_packets };
+        if (cv_ble_init(&io) != 0) { ok = false; }
+    }
     cv_fsm_init(&A.fsm, &g_cb);
     event(ok ? CV_EVT_BOOT_OK : CV_EVT_BOOT_FAIL, 0U);
     enter_state();
@@ -780,10 +867,12 @@ void cv_app_tick(void)
         setup_abort();
         note("Setup stopped", "No button was pressed for 15 minutes. The words were discarded.", AMBER, S_WELCOME);
     }
+    if ((A.scr == S_BT_PAIR || A.scr == S_BT_CODE) && now() - A.last_key > CV_REVIEW_TIMEOUT_MS) { cv_ble_allow_pairing(false); A.sel = 0U; to(S_BT); }
+    if (A.radio == CV_RADIO_VISIBLE && A.scr != S_BT_PAIR && now() - A.radio_since > RADIO_IDLE_MS) { radio(false); A.dirty = true; }
     if (A.scr == S_UPDATE && now() - A.last_key > CV_REVIEW_TIMEOUT_MS) { enter_state(); }
     cv_wallet_state_t before = A.fsm.state;
     event(CV_EVT_TICK, 0U);
-    if (A.fsm.state != before) { if (A.pending != 0U) { fail(-2, "Timed out"); } enter_state(); }
+    if (A.fsm.state != before) { cv_ble_allow_pairing(false); if (A.pending != 0U) { fail(-2, "Timed out"); } enter_state(); }
     if (A.scr == S_ADDRESS && now() - A.fsm.last_activity_ms > CV_REVIEW_TIMEOUT_MS) { fail(-2, "Timed out"); enter_state(); }
     for (unsigned k = 0U; k < 3U; k++) {
         uint32_t need = (k == CV_KEY_OK) ? CV_BTN_CONFIRM_HOLD_MS : ((k == CV_KEY_RIGHT) ? OFF_HOLD_MS : BACK_HOLD_MS), held = (uint32_t)now() - A.down_ms[k];
@@ -799,6 +888,21 @@ void cv_app_tick(void)
     }
     if (A.deferred == D_PIN && ++A.defer_ticks > 2U) { A.deferred = D_NONE; pin_submit(); }
 }
+void cv_app_radio_rx(const uint8_t pkt[64]) { if (A.scr != S_OFF && A.radio != CV_RADIO_OFF) { cv_ble_rx(pkt, now()); } }
+void cv_app_radio_event(cv_radio_t s)
+{
+    if (A.radio == CV_RADIO_OFF || A.radio == s) { return; }
+    if (A.radio == CV_RADIO_CONNECTED) {                /* the app is gone: so is what it asked for */
+        cv_ble_reset();
+        if (A.pending != 0U && A.owner) { A.pending = 0U; if (A.scr == S_REVIEW) { event(CV_EVT_BTN_CANCEL, 0U); } enter_state(); }
+        if (A.scr == S_BT_CODE) { note("Not paired", "The connection was lost. Try again.", RED, S_BT); }
+    }
+    A.radio = s;
+    A.radio_since = now();
+    if (s >= CV_RADIO_NO_POWER && A.scr == S_BT_PAIR) { cv_ble_allow_pairing(false); A.sel = 0U; to(S_BT); }
+    if (A.scr == S_BT || A.scr == S_BT_PAIR || A.scr == S_HOME) { A.dirty = true; }
+}
+bool cv_app_radio_on(void) { return A.radio != CV_RADIO_OFF && A.radio < CV_RADIO_NO_POWER; }
 void cv_app_rx(const uint8_t pkt[64])
 {
     cv_wire_msg_t m;
