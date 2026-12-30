@@ -86,7 +86,7 @@ def back(P):
     return cut(s, *openings(P))
 def buttons(P):
     b = [add(rod(P, c, 2.2, (PCB + BUTTON + 0.1, TOP + 0.35)), rod(P, c, 2.7, (PCB + BUTTON + 0.1, PCB + BUTTON + 0.75))) for c in BUT]
-    return add(*b)
+    return np.maximum(add(*b), P[1] - (PY[0] - 0.35))      # flat on one side, so the rims stay clear of the screen
 
 def mesh(f, bounds, h):
     a, P = grid(bounds, h)
