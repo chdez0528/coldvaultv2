@@ -51,8 +51,8 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 
 | Check | Result |
 |---|---|
-| Core tests under ASan and UBSan (`make test`) | 417 checks pass |
-| Fuzzing hostile USB input (`make fuzz`) | 4.4 million inputs, no failure. 19,463 signatures made, each only after every page was shown and OK was held |
+| Core tests under ASan and UBSan (`make test`) | 439 checks pass |
+| Fuzzing hostile USB input (`make fuzz`) | 3.2 million inputs, no failure. 12,459 signatures made, each only after every page was shown and OK was held |
 | Published test phrase on the ARM image | Bitcoin, Ethereum and Solana addresses match. An independent program recovers the right signer. |
 | Changed code, header or signature; wrong key; damaged file; downgrade | All refused |
 | Power cut at 11 points of an update and 11 of a PIN entry | Always starts, wallet always opens |

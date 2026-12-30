@@ -1,3 +1,5 @@
 build/
 *.key
 __pycache__/
+hardware/case/*.stl
+__pycache__/
