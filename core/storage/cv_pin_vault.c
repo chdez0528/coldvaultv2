@@ -1,0 +1,512 @@
+/**
+ * @file cv_pin_vault.c
+ * @brief PIN verification, hardware monotonic failure counter, exponential
+ *        backoff, automatic wipe after 8 failures, and AES-256-GCM vault.
+ */
+
+#include "cv_pin_vault.h"
+
+#include <limits.h>
+#include <string.h>
+
+#include "mbedtls/gcm.h"
+#include "mbedtls/hkdf.h"
+#include "mbedtls/md.h"
+#include "mbedtls/pkcs5.h"
+
+#define CV_PIN_PBKDF2_ITERS     (100000U)
+#define CV_KEK_LEN              (32U)
+
+static const uint8_t CV_HKDF_INFO_KEK[]      = "ColdVault-Vault-KEK-v1";
+static const uint8_t CV_HKDF_INFO_VERIFIER[] = "ColdVault-PIN-Verifier-v1";
+
+static const cv_vault_hal_t *g_hal = NULL;
+static uint64_t g_next_allowed_unlock_ms = 0U;
+
+uint32_t cv_vault_backoff_ms(uint32_t failed_attempts)
+{
+    if (failed_attempts == 0U || failed_attempts >= CV_PIN_MAX_ATTEMPTS) {
+        return 0U;
+    }
+    /* Exponential backoff: 1s, 2s, 4s, 8s, 16s, 32s, 64s */
+    return (1000U << (failed_attempts - 1U));
+}
+
+static cv_vault_err_t vault_load_record(cv_vault_record_t *rec)
+{
+    memset(rec, 0, sizeof(*rec));
+
+    if (g_hal != NULL && g_hal->nvs_load_blob != NULL) {
+        size_t len = sizeof(*rec);
+        int rc = g_hal->nvs_load_blob(rec, &len);
+        if (rc == 1) {
+            return CV_VAULT_ERR_NOT_PROVISIONED;
+        }
+        if (rc != 0 || len != sizeof(*rec) ||
+            rec->version != CV_VAULT_SCHEMA_VERSION ||
+            rec->pbkdf2_iters < CV_PIN_PBKDF2_ITERS) {
+            cv_secure_zeroize(rec, sizeof(*rec));
+            return CV_VAULT_ERR_STORAGE_FAIL;
+        }
+        return CV_VAULT_OK;
+    }
+
+    return CV_VAULT_ERR_STORAGE_FAIL;
+}
+
+static cv_vault_err_t vault_save_record(const cv_vault_record_t *rec)
+{
+    if (g_hal != NULL && g_hal->nvs_save_blob != NULL) {
+        return (g_hal->nvs_save_blob(rec, sizeof(*rec)) == 0)
+                   ? CV_VAULT_OK
+                   : CV_VAULT_ERR_STORAGE_FAIL;
+    }
+
+    (void)rec;
+    return CV_VAULT_ERR_STORAGE_FAIL;
+}
+
+/**
+ * @brief Build authenticated associated data (AAD) binding the vault ciphertext
+ *        to this specific STM32U585 chip UID and vault schema version.
+ */
+static cv_vault_err_t build_vault_aad(uint32_t version, uint8_t aad_out[12])
+{
+    uint8_t uid[CV_VAULT_DEVICE_UID_LEN];
+    if (g_hal->get_device_uid(uid) != 0) {
+        cv_secure_zeroize(uid, sizeof(uid));
+        return CV_VAULT_ERR_CRYPTO_FAIL;
+    }
+    memcpy(aad_out, uid, CV_VAULT_DEVICE_UID_LEN);
+    aad_out[8]  = (uint8_t)((version >> 24) & 0xFFU);
+    aad_out[9]  = (uint8_t)((version >> 16) & 0xFFU);
+    aad_out[10] = (uint8_t)((version >> 8)  & 0xFFU);
+    aad_out[11] = (uint8_t)(version         & 0xFFU);
+    cv_secure_zeroize(uid, sizeof(uid));
+    return CV_VAULT_OK;
+}
+
+/**
+ * @brief Derive vault KEK (32B) and PIN verifier (32B) from PIN + salt +
+ *        both hardware Secure Elements (SE050 + ATECC608B).
+ */
+static cv_vault_err_t derive_vault_keys(
+    const char *pin,
+    size_t pin_len,
+    const uint8_t salt[CV_VAULT_SALT_LEN],
+    uint32_t pbkdf2_iters,
+    uint8_t kek_out[CV_KEK_LEN],
+    uint8_t verifier_out[CV_VAULT_VERIFIER_LEN])
+{
+    uint8_t pin_key[32];
+    uint8_t se050_sec[CV_VAULT_SE_SECRET_LEN];
+    uint8_t atecc_sec[CV_VAULT_SE_SECRET_LEN];
+    uint8_t ikm[32U + CV_VAULT_SE_SECRET_LEN + CV_VAULT_SE_SECRET_LEN];
+    cv_vault_err_t ret = CV_VAULT_ERR_CRYPTO_FAIL;
+
+    memset(pin_key, 0, sizeof(pin_key));
+    memset(se050_sec, 0, sizeof(se050_sec));
+    memset(atecc_sec, 0, sizeof(atecc_sec));
+    memset(ikm, 0, sizeof(ikm));
+
+    if (pbkdf2_iters < CV_PIN_PBKDF2_ITERS) {
+        goto cleanup;
+    }
+
+    const mbedtls_md_info_t *sha256_info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    if (sha256_info == NULL) {
+        goto cleanup;
+    }
+
+    /* 1. Stretch user PIN with PBKDF2-HMAC-SHA512 */
+    if (mbedtls_pkcs5_pbkdf2_hmac_ext(
+            MBEDTLS_MD_SHA512,
+            (const unsigned char *)pin, pin_len,
+            salt, CV_VAULT_SALT_LEN,
+            pbkdf2_iters,
+            sizeof(pin_key),
+            pin_key) != 0) {
+        goto cleanup;
+    }
+
+    /* 2. Mix with both hardware Secure Elements (defense-in-depth) */
+    if (g_hal->se050_derive_secret(pin_key, sizeof(pin_key), se050_sec) != 0 ||
+        g_hal->atecc_derive_secret(pin_key, sizeof(pin_key), atecc_sec) != 0) {
+        ret = CV_VAULT_ERR_SE_FAIL;
+        goto cleanup;
+    }
+
+    memcpy(ikm, pin_key, sizeof(pin_key));
+    memcpy(ikm + 32U, se050_sec, sizeof(se050_sec));
+    memcpy(ikm + 32U + CV_VAULT_SE_SECRET_LEN, atecc_sec, sizeof(atecc_sec));
+
+    /* 3. Domain-separated HKDF-SHA256 for KEK and PIN verifier */
+    if (mbedtls_hkdf(sha256_info, salt, CV_VAULT_SALT_LEN,
+                     ikm, sizeof(ikm),
+                     CV_HKDF_INFO_KEK, sizeof(CV_HKDF_INFO_KEK) - 1U,
+                     kek_out, CV_KEK_LEN) != 0) {
+        goto cleanup;
+    }
+
+    if (mbedtls_hkdf(sha256_info, salt, CV_VAULT_SALT_LEN,
+                     ikm, sizeof(ikm),
+                     CV_HKDF_INFO_VERIFIER, sizeof(CV_HKDF_INFO_VERIFIER) - 1U,
+                     verifier_out, CV_VAULT_VERIFIER_LEN) != 0) {
+        goto cleanup;
+    }
+
+    ret = CV_VAULT_OK;
+
+cleanup:
+    cv_secure_zeroize(pin_key, sizeof(pin_key));
+    cv_secure_zeroize(se050_sec, sizeof(se050_sec));
+    cv_secure_zeroize(atecc_sec, sizeof(atecc_sec));
+    cv_secure_zeroize(ikm, sizeof(ikm));
+    if (ret != CV_VAULT_OK) {
+        cv_secure_zeroize(kek_out, CV_KEK_LEN);
+        cv_secure_zeroize(verifier_out, CV_VAULT_VERIFIER_LEN);
+    }
+    return ret;
+}
+
+cv_vault_err_t cv_vault_init(const cv_vault_hal_t *hal)
+{
+    if (hal == NULL || hal->se050_derive_secret == NULL ||
+        hal->atecc_derive_secret == NULL || hal->atecc_read_pin_counter == NULL ||
+        hal->atecc_inc_pin_counter == NULL || hal->se_wipe_slots == NULL ||
+        hal->get_device_uid == NULL || hal->get_uptime_ms == NULL ||
+        hal->trng == NULL || hal->nvs_load_blob == NULL ||
+        hal->nvs_save_blob == NULL || hal->nvs_erase == NULL) {
+        return CV_VAULT_ERR_INVALID_ARG;
+    }
+
+    g_hal = hal;
+    g_next_allowed_unlock_ms = 0U;
+    return CV_VAULT_OK;
+}
+
+bool cv_vault_is_provisioned(void)
+{
+    cv_vault_record_t rec;
+    bool ok = (vault_load_record(&rec) == CV_VAULT_OK);
+    cv_secure_zeroize(&rec, sizeof(rec));
+    return ok;
+}
+
+cv_vault_err_t cv_vault_provision(
+    const char *pin,
+    size_t pin_len,
+    const uint8_t master_seed[CV_BIP39_SEED_LEN])
+{
+    if (g_hal == NULL || pin == NULL || master_seed == NULL ||
+        pin_len < CV_PIN_MIN_LEN || pin_len > CV_PIN_MAX_LEN) {
+        return CV_VAULT_ERR_INVALID_ARG;
+    }
+
+    cv_vault_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+
+    uint8_t kek[CV_KEK_LEN];
+    uint8_t aad[12];
+    uint8_t iv_entropy[CV_ENTROPY_128_BYTES];
+    mbedtls_gcm_context gcm;
+    mbedtls_gcm_init(&gcm);
+    cv_vault_err_t ret = CV_VAULT_ERR_CRYPTO_FAIL;
+
+    memset(kek, 0, sizeof(kek));
+    memset(aad, 0, sizeof(aad));
+    memset(iv_entropy, 0, sizeof(iv_entropy));
+
+    /* Read current ATECC608B monotonic counter as baseline */
+    uint32_t hw_counter = 0U;
+    if (g_hal->atecc_read_pin_counter(&hw_counter) != 0) {
+        ret = CV_VAULT_ERR_SE_FAIL;
+        goto cleanup;
+    }
+
+    /* Generate fresh 32-byte salt and 12-byte GCM IV from all 3 hardware TRNGs */
+    if (cv_generate_conditioned_entropy(g_hal->trng, NULL, 0U,
+                                        rec.salt, sizeof(rec.salt)) != CV_CRYPTO_OK ||
+        cv_generate_conditioned_entropy(g_hal->trng, NULL, 0U,
+                                        iv_entropy, sizeof(iv_entropy)) != CV_CRYPTO_OK) {
+        goto cleanup;
+    }
+    memcpy(rec.iv, iv_entropy, CV_VAULT_IV_LEN);
+
+    rec.version = CV_VAULT_SCHEMA_VERSION;
+    rec.pbkdf2_iters = CV_PIN_PBKDF2_ITERS;
+    rec.counter_baseline = hw_counter;
+    rec.nvs_fail_count = 0U;
+
+    ret = derive_vault_keys(pin, pin_len, rec.salt, rec.pbkdf2_iters,
+                            kek, rec.pin_verifier);
+    if (ret != CV_VAULT_OK) {
+        goto cleanup;
+    }
+
+    ret = build_vault_aad(rec.version, aad);
+    if (ret != CV_VAULT_OK) {
+        goto cleanup;
+    }
+
+    if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, kek, CV_KEK_LEN * 8U) != 0 ||
+        mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT,
+                                  CV_BIP39_SEED_LEN,
+                                  rec.iv, sizeof(rec.iv),
+                                  aad, sizeof(aad),
+                                  master_seed, rec.ciphertext,
+                                  sizeof(rec.gcm_tag), rec.gcm_tag) != 0) {
+        ret = CV_VAULT_ERR_CRYPTO_FAIL;
+        goto cleanup;
+    }
+
+    ret = vault_save_record(&rec);
+
+cleanup:
+    mbedtls_gcm_free(&gcm);
+    cv_secure_zeroize(kek, sizeof(kek));
+    cv_secure_zeroize(aad, sizeof(aad));
+    cv_secure_zeroize(iv_entropy, sizeof(iv_entropy));
+    cv_secure_zeroize(&rec, sizeof(rec));
+    return ret;
+}
+
+static cv_vault_err_t handle_failed_unlock(
+    uint32_t effective_fails,
+    cv_vault_err_t fail_code,
+    uint32_t *remaining_attempts,
+    uint32_t *backoff_ms_out)
+{
+    if (effective_fails >= CV_PIN_MAX_ATTEMPTS) {
+        (void)cv_vault_wipe();
+        if (remaining_attempts != NULL) {
+            *remaining_attempts = 0U;
+        }
+        if (backoff_ms_out != NULL) {
+            *backoff_ms_out = 0U;
+        }
+        return CV_VAULT_ERR_WIPED;
+    }
+
+    uint32_t delay_ms = cv_vault_backoff_ms(effective_fails);
+    g_next_allowed_unlock_ms = g_hal->get_uptime_ms() + delay_ms;
+    if (remaining_attempts != NULL) {
+        *remaining_attempts = CV_PIN_MAX_ATTEMPTS - effective_fails;
+    }
+    if (backoff_ms_out != NULL) {
+        *backoff_ms_out = delay_ms;
+    }
+    return fail_code;
+}
+
+cv_vault_err_t cv_vault_unlock(
+    const char *pin,
+    size_t pin_len,
+    uint8_t seed_out[CV_BIP39_SEED_LEN],
+    uint32_t *remaining_attempts,
+    uint32_t *backoff_ms_out)
+{
+    if (g_hal == NULL || pin == NULL || seed_out == NULL ||
+        pin_len < CV_PIN_MIN_LEN || pin_len > CV_PIN_MAX_LEN) {
+        return CV_VAULT_ERR_INVALID_ARG;
+    }
+
+    /* Enforce active exponential backoff window */
+    uint64_t now_ms = g_hal->get_uptime_ms();
+    if (now_ms < g_next_allowed_unlock_ms) {
+        if (backoff_ms_out != NULL) {
+            *backoff_ms_out = (uint32_t)(g_next_allowed_unlock_ms - now_ms);
+        }
+        return CV_VAULT_ERR_BACKOFF_ACTIVE;
+    }
+
+    cv_vault_record_t rec;
+    cv_vault_err_t ret = vault_load_record(&rec);
+    if (ret != CV_VAULT_OK) {
+        cv_secure_zeroize(&rec, sizeof(rec));
+        return ret;
+    }
+
+    uint8_t kek[CV_KEK_LEN];
+    uint8_t computed_verifier[CV_VAULT_VERIFIER_LEN];
+    uint8_t aad[12];
+    mbedtls_gcm_context gcm;
+    mbedtls_gcm_init(&gcm);
+
+    memset(kek, 0, sizeof(kek));
+    memset(computed_verifier, 0, sizeof(computed_verifier));
+    memset(aad, 0, sizeof(aad));
+
+    /*
+     * PRE-CHECK (Anti-Power-Cut-Before-Wipe & Anti-Reboot-Backoff-Bypass):
+     * Read ATECC608B monotonic counter before attempting verification.
+     * If failures have already reached CV_PIN_MAX_ATTEMPTS (e.g. power cut
+     * right after the 8th increment before wipe completed), wipe immediately.
+     */
+    uint32_t pre_hw_counter = 0U;
+    if (g_hal->atecc_read_pin_counter(&pre_hw_counter) != 0) {
+        ret = CV_VAULT_ERR_SE_FAIL;
+        goto cleanup;
+    }
+
+    if (pre_hw_counter < rec.counter_baseline) {
+        /* Impossible on hardware monotonic counter -> NVS tampered */
+        (void)cv_vault_wipe();
+        if (remaining_attempts != NULL) {
+            *remaining_attempts = 0U;
+        }
+        if (backoff_ms_out != NULL) {
+            *backoff_ms_out = 0U;
+        }
+        ret = CV_VAULT_ERR_WIPED;
+        goto cleanup;
+    }
+
+    uint32_t pre_hw_fails = pre_hw_counter - rec.counter_baseline;
+    uint32_t pre_effective_fails = (pre_hw_fails > rec.nvs_fail_count)
+                                       ? pre_hw_fails
+                                       : rec.nvs_fail_count;
+    if (pre_effective_fails >= CV_PIN_MAX_ATTEMPTS) {
+        (void)cv_vault_wipe();
+        if (remaining_attempts != NULL) {
+            *remaining_attempts = 0U;
+        }
+        if (backoff_ms_out != NULL) {
+            *backoff_ms_out = 0U;
+        }
+        ret = CV_VAULT_ERR_WIPED;
+        goto cleanup;
+    }
+
+    /* Enforce reboot backoff if prior failures exist and device just booted */
+    if (pre_effective_fails > 0U && g_next_allowed_unlock_ms == 0U) {
+        uint32_t boot_delay = cv_vault_backoff_ms(pre_effective_fails);
+        if (now_ms < (uint64_t)boot_delay) {
+            g_next_allowed_unlock_ms = (uint64_t)boot_delay;
+            if (backoff_ms_out != NULL) {
+                *backoff_ms_out = (uint32_t)(g_next_allowed_unlock_ms - now_ms);
+            }
+            if (remaining_attempts != NULL) {
+                *remaining_attempts = CV_PIN_MAX_ATTEMPTS - pre_effective_fails;
+            }
+            ret = CV_VAULT_ERR_BACKOFF_ACTIVE;
+            goto cleanup;
+        }
+    }
+
+    /*
+     * ANTI-GLITCH / ANTI-ROLLBACK INVARIANT:
+     * Increment the hardware ATECC608B monotonic counter BEFORE checking the PIN.
+     * Even if an attacker cuts power mid-verification, the hardware counter has
+     * already advanced and cannot be rolled back by restoring a flash dump.
+     */
+    uint32_t hw_counter = 0U;
+    if (g_hal->atecc_inc_pin_counter(&hw_counter) != 0) {
+        ret = CV_VAULT_ERR_SE_FAIL;
+        goto cleanup;
+    }
+
+    uint32_t hw_fails = (hw_counter >= rec.counter_baseline)
+                            ? (hw_counter - rec.counter_baseline)
+                            : CV_PIN_MAX_ATTEMPTS;
+    uint32_t nvs_next = (rec.nvs_fail_count < UINT32_MAX)
+                            ? (rec.nvs_fail_count + 1U)
+                            : UINT32_MAX;
+    uint32_t effective_fails = (hw_fails > nvs_next) ? hw_fails : nvs_next;
+
+    /* Persist incremented mirror count before verifying; fail closed on error */
+    rec.nvs_fail_count = effective_fails;
+    if (vault_save_record(&rec) != CV_VAULT_OK) {
+        ret = CV_VAULT_ERR_STORAGE_FAIL;
+        goto cleanup;
+    }
+
+    /* Derive candidate KEK and PIN verifier */
+    ret = derive_vault_keys(pin, pin_len, rec.salt, rec.pbkdf2_iters,
+                            kek, computed_verifier);
+    if (ret != CV_VAULT_OK) {
+        goto cleanup;
+    }
+
+    /* Constant-time verification with fault-injection hardened double-check */
+    volatile uint32_t match_1 =
+        (cv_ct_memcmp(computed_verifier, rec.pin_verifier, CV_VAULT_VERIFIER_LEN) == 0)
+            ? CV_FI_TRUE
+            : CV_FI_FALSE;
+    cv_fi_barrier();
+    volatile uint32_t match_2 =
+        (cv_ct_memcmp(computed_verifier, rec.pin_verifier, CV_VAULT_VERIFIER_LEN) == 0)
+            ? CV_FI_TRUE
+            : CV_FI_FALSE;
+
+    if (match_1 != CV_FI_TRUE || match_2 != CV_FI_TRUE) {
+        ret = handle_failed_unlock(effective_fails, CV_VAULT_ERR_WRONG_PIN,
+                                   remaining_attempts, backoff_ms_out);
+        goto cleanup;
+    }
+
+    /* PIN verified: authenticate & decrypt the 64-byte master seed with AES-256-GCM */
+    ret = build_vault_aad(rec.version, aad);
+    if (ret != CV_VAULT_OK) {
+        goto cleanup;
+    }
+
+    if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, kek, CV_KEK_LEN * 8U) != 0 ||
+        mbedtls_gcm_auth_decrypt(&gcm,
+                                 CV_BIP39_SEED_LEN,
+                                 rec.iv, sizeof(rec.iv),
+                                 aad, sizeof(aad),
+                                 rec.gcm_tag, sizeof(rec.gcm_tag),
+                                 rec.ciphertext, seed_out) != 0) {
+        cv_secure_zeroize(seed_out, CV_BIP39_SEED_LEN);
+        ret = handle_failed_unlock(effective_fails, CV_VAULT_ERR_AUTH_FAIL,
+                                   remaining_attempts, backoff_ms_out);
+        goto cleanup;
+    }
+
+    /* Reset failure baseline on valid unlock */
+    rec.counter_baseline = hw_counter;
+    rec.nvs_fail_count = 0U;
+    g_next_allowed_unlock_ms = 0U;
+    if (vault_save_record(&rec) != CV_VAULT_OK) {
+        cv_secure_zeroize(seed_out, CV_BIP39_SEED_LEN);
+        ret = CV_VAULT_ERR_STORAGE_FAIL;
+        goto cleanup;
+    }
+
+    if (remaining_attempts != NULL) {
+        *remaining_attempts = CV_PIN_MAX_ATTEMPTS;
+    }
+    if (backoff_ms_out != NULL) {
+        *backoff_ms_out = 0U;
+    }
+    ret = CV_VAULT_OK;
+
+cleanup:
+    mbedtls_gcm_free(&gcm);
+    cv_secure_zeroize(kek, sizeof(kek));
+    cv_secure_zeroize(computed_verifier, sizeof(computed_verifier));
+    cv_secure_zeroize(aad, sizeof(aad));
+    cv_secure_zeroize(&rec, sizeof(rec));
+    return ret;
+}
+
+cv_vault_err_t cv_vault_wipe(void)
+{
+    int nvs_rc = -1;
+    if (g_hal != NULL && g_hal->nvs_erase != NULL) {
+        nvs_rc = g_hal->nvs_erase();
+    }
+
+    int se_rc = -1; /* a wipe that cannot reach the secure elements is a failure */
+    if (g_hal != NULL && g_hal->se_wipe_slots != NULL) {
+        se_rc = g_hal->se_wipe_slots();
+    }
+
+    g_next_allowed_unlock_ms = 0U;
+
+    if (nvs_rc != 0 || se_rc != 0) {
+        return CV_VAULT_ERR_STORAGE_FAIL;
+    }
+    return CV_VAULT_OK;
+}

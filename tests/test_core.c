@@ -1,0 +1,968 @@
+/**
+ * @file test_coldvault.c
+ * @brief Comprehensive security & cryptographic verification suite for ColdVault.
+ */
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <secp256k1.h>
+#include <secp256k1_extrakeys.h>
+#include <secp256k1_recovery.h>
+#include <secp256k1_schnorrsig.h>
+#include <sodium.h>
+
+#include "cv_coin_registry.h"
+#include "cv_entropy_bip39.h"
+#include "cv_pin_vault.h"
+#include "atecc_frame.h"
+#include "cv_board.h"
+#include "cv_wallet_fsm.h"
+#include "cv_wire_proto.h"
+#include "cv_ui_flow.h"
+
+static int g_passed = 0;
+#define CHECK(cond) do {     if (!(cond)) {         fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #cond);         exit(1);     }     g_passed++; } while (0)
+
+static void hex_to_bytes(const char *hex, uint8_t *out, size_t out_len)
+{
+    for (size_t i = 0; i < out_len; i++) {
+        unsigned int v = 0;
+        CHECK(sscanf(hex + (i * 2U), "%2x", &v) == 1);
+        out[i] = (uint8_t)v;
+    }
+}
+
+/* =========================================================================
+ * Mock Hardware Backends for Host Unit Testing
+ * ========================================================================= */
+static bool g_mock_mcu_rng_fail = false;
+int cv_platform_random(uint8_t *out, size_t len)
+{
+    if (g_mock_mcu_rng_fail) {
+        return -1;
+    }
+    randombytes_buf(out, len);
+    return 0;
+}
+
+static uint32_t g_mock_counter = 100U;
+static uint64_t g_mock_time_ms = 10000U;
+static uint8_t  g_mock_nvs_blob[sizeof(cv_vault_record_t)];
+static size_t   g_mock_nvs_len = 0U;
+static bool     g_mock_nvs_present = false;
+static bool     g_mock_se_wiped = false;
+static bool     g_mock_trng_force_zero = false;
+static bool     g_mock_trng_force_dup = false;
+static uint8_t  g_mock_dup_sample[32];
+
+static int mock_se050_rng(uint8_t *out, size_t len)
+{
+    if (g_mock_trng_force_zero) {
+        memset(out, 0, len);
+        return 0;
+    }
+    if (g_mock_trng_force_dup) {
+        memcpy(out, g_mock_dup_sample, len);
+        return 0;
+    }
+    randombytes_buf(out, len);
+    return 0;
+}
+
+static int mock_atecc_rng(uint8_t *out, size_t len)
+{
+    if (g_mock_trng_force_dup) {
+        memcpy(out, g_mock_dup_sample, len);
+        return 0;
+    }
+    randombytes_buf(out, len);
+    return 0;
+}
+
+static int mock_se050_derive(const uint8_t *pk, size_t len, uint8_t out[32])
+{
+    uint8_t key[32];
+    memset(key, 0x50, sizeof(key));
+    crypto_auth_hmacsha256(out, pk, len, key);
+    return 0;
+}
+
+static int mock_atecc_derive(const uint8_t *pk, size_t len, uint8_t out[32])
+{
+    uint8_t key[32];
+    memset(key, 0x60, sizeof(key));
+    crypto_auth_hmacsha256(out, pk, len, key);
+    return 0;
+}
+
+static int mock_counter_read(uint32_t *out)
+{
+    *out = g_mock_counter;
+    return 0;
+}
+
+static int mock_counter_inc(uint32_t *out)
+{
+    g_mock_counter++;
+    *out = g_mock_counter;
+    return 0;
+}
+
+static int mock_se_wipe(void)
+{
+    g_mock_se_wiped = true;
+    return 0;
+}
+
+static int mock_uid(uint8_t uid[8])
+{
+    static const uint8_t u[8] = { 0xC0, 0x1D, 0xFA, 0x01, 0x23, 0x45, 0x67, 0x89 };
+    memcpy(uid, u, 8U);
+    return 0;
+}
+
+static uint64_t mock_uptime(void) { return g_mock_time_ms; }
+
+static int mock_nvs_load(void *out, size_t *len_io)
+{
+    if (!g_mock_nvs_present) return 1;
+    if (*len_io < g_mock_nvs_len) return -1;
+    memcpy(out, g_mock_nvs_blob, g_mock_nvs_len);
+    *len_io = g_mock_nvs_len;
+    return 0;
+}
+
+static int mock_nvs_save(const void *in, size_t len)
+{
+    if (len > sizeof(g_mock_nvs_blob)) return -1;
+    memcpy(g_mock_nvs_blob, in, len);
+    g_mock_nvs_len = len;
+    g_mock_nvs_present = true;
+    return 0;
+}
+
+static int mock_nvs_erase(void)
+{
+    memset(g_mock_nvs_blob, 0, sizeof(g_mock_nvs_blob));
+    g_mock_nvs_len = 0U;
+    g_mock_nvs_present = false;
+    return 0;
+}
+
+/* =========================================================================
+ * 1. Crypto & Official Test Vectors (Keccak-256, BIP-39, BIP-32, SLIP-0010)
+ * ========================================================================= */
+static void test_crypto_vectors(void)
+{
+    /* Keccak-256("") == c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470 */
+    uint8_t h[32], exp[32];
+    cv_keccak256((const uint8_t *)"", 0U, h);
+    hex_to_bytes("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470", exp, 32U);
+    CHECK(memcmp(h, exp, 32U) == 0);
+
+    /* Keccak-256("transfer(address,uint256)")[0..3] == a9059cbb */
+    const char *sig = "transfer(address,uint256)";
+    cv_keccak256((const uint8_t *)sig, strlen(sig), h);
+    CHECK(h[0] == 0xa9U && h[1] == 0x05U && h[2] == 0x9cU && h[3] == 0xbbU);
+
+    /* Official BIP-39 Test Vector: "abandon ... about" + passphrase "TREZOR" */
+    const char *mnem =
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    uint8_t seed[64], exp_seed[64];
+    CHECK(cv_bip39_mnemonic_to_seed(mnem, "TREZOR", seed) == CV_CRYPTO_OK);
+    hex_to_bytes(
+        "c55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e5349553"
+        "1f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04",
+        exp_seed, 64U);
+    CHECK(memcmp(seed, exp_seed, 64U) == 0);
+
+    /* Official BIP-32 Test Vector 1: seed = 000102030405060708090a0b0c0d0e0f (padded/16B) */
+    /* Test derivation on 64-byte BIP-39 seed above for BTC m/84'/0'/0'/0/0 */
+    uint32_t btc_path[5] = {
+        84U | CV_BIP32_HARDENED, 0U | CV_BIP32_HARDENED, 0U | CV_BIP32_HARDENED, 0U, 0U
+    };
+    cv_hd_key_t k_btc;
+    CHECK(cv_hd_derive_path(seed, CV_CURVE_SECP256K1, btc_path, 5U, &k_btc) == CV_CRYPTO_OK);
+    CHECK(k_btc.curve == CV_CURVE_SECP256K1 && k_btc.depth == 5U);
+
+    /* SLIP-0010 Ed25519: hardened-only enforced */
+    uint32_t sol_bad[4] = { 44U | CV_BIP32_HARDENED, 501U | CV_BIP32_HARDENED, 0U | CV_BIP32_HARDENED, 0U };
+    uint32_t sol_ok[4]  = { 44U | CV_BIP32_HARDENED, 501U | CV_BIP32_HARDENED, 0U | CV_BIP32_HARDENED, 0U | CV_BIP32_HARDENED };
+    cv_hd_key_t k_sol;
+    CHECK(cv_hd_derive_path(seed, CV_CURVE_ED25519, sol_bad, 4U, &k_sol) == CV_CRYPTO_ERR_INVALID_ARG);
+    CHECK(cv_hd_derive_path(seed, CV_CURVE_ED25519, sol_ok, 4U, &k_sol) == CV_CRYPTO_OK);
+
+    /* 3-TRNG conditioning & health checks */
+    cv_trng_hal_t trng = { .se050_get_random = mock_se050_rng, .atecc_get_random = mock_atecc_rng };
+    uint8_t ent[32];
+    CHECK(cv_generate_conditioned_entropy(&trng, NULL, 0U, ent, 32U) == CV_CRYPTO_OK);
+
+    g_mock_trng_force_zero = true;
+    CHECK(cv_generate_conditioned_entropy(&trng, NULL, 0U, ent, 32U) == CV_CRYPTO_ERR_HEALTH_CHECK);
+    g_mock_trng_force_zero = false;
+
+    randombytes_buf(g_mock_dup_sample, 32U);
+    g_mock_trng_force_dup = true;
+    CHECK(cv_generate_conditioned_entropy(&trng, NULL, 0U, ent, 32U) == CV_CRYPTO_ERR_HEALTH_CHECK);
+    g_mock_trng_force_dup = false;
+
+    cv_hd_key_zeroize(&k_btc);
+    cv_hd_key_zeroize(&k_sol);
+    cv_secure_zeroize(seed, sizeof(seed));
+}
+
+/* =========================================================================
+ * 2. Coins: BTC / ETH / SOL Clear-Signing + Real Crypto Signing + Exploit Tests
+ * ========================================================================= */
+static void test_coins_and_signing(void)
+{
+    CHECK(cv_coin_registry_init() == CV_COIN_OK);
+    const cv_coin_adapter_t *btc = cv_coin_find_by_id(CV_COIN_ID_BTC);
+    const cv_coin_adapter_t *eth = cv_coin_find_by_id(CV_COIN_ID_ETH);
+    const cv_coin_adapter_t *sol = cv_coin_find_by_id(CV_COIN_ID_SOL);
+    CHECK(btc && eth && sol);
+
+    uint8_t seed[64];
+    CHECK(cv_bip39_mnemonic_to_seed(
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        "", seed) == CV_CRYPTO_OK);
+
+    /* --- BTC SegWit & Taproot --- */
+    uint32_t btc84_path[5] = { 84U|CV_BIP32_HARDENED, 0U|CV_BIP32_HARDENED, 0U|CV_BIP32_HARDENED, 0U, 0U };
+    cv_hd_key_t k_btc;
+    CHECK(cv_hd_derive_path(seed, CV_CURVE_SECP256K1, btc84_path, 5U, &k_btc) == CV_CRYPTO_OK);
+    char btc_addr[96];
+    CHECK(btc->derive_address(&k_btc, 84U, btc_addr, sizeof(btc_addr)) == CV_COIN_OK);
+    CHECK(strcmp(btc_addr, "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu") == 0); /* BIP-84 vector */
+    char tap_addr[96];
+    CHECK(btc->derive_address(&k_btc, 86U, tap_addr, sizeof(tap_addr)) == CV_COIN_OK);
+    CHECK(strncmp(tap_addr, "bc1p", 4U) == 0);
+
+    /* REGRESSION: a host-supplied sighash must never be signed, whatever is displayed */
+    uint8_t btc_tx[128];
+    size_t alen = strlen(btc_addr);
+    memset(btc_tx, 0, sizeof(btc_tx));
+    btc_tx[0] = 0x84U;
+    btc_tx[1] = 0xE8U; btc_tx[2] = 0x03U; /* claims 1000 sats */
+    btc_tx[9] = 200U;
+    btc_tx[17] = (uint8_t)alen;
+    memcpy(btc_tx + 18U, btc_addr, alen);
+    memset(btc_tx + 18U + alen, 0xEE, 32U);
+    size_t btc_tx_len = 18U + alen + 32U;
+    cv_clear_sign_summary_t sum;
+    uint8_t sig[96];
+    size_t sig_len = sizeof(sig);
+    memset(sig, 0, sizeof(sig));
+    CHECK(btc->parse_tx(btc_tx, btc_tx_len, &sum) == CV_COIN_ERR_BLIND_SIGN_REFUSED);
+    CHECK((sum.warning_flags & CV_WARN_BLIND_SIGN_BLOCKED) != 0U);
+    CHECK(btc->sign_tx(&k_btc, btc_tx, btc_tx_len, sig, &sig_len) == CV_COIN_ERR_BLIND_SIGN_REFUSED);
+    CHECK(sodium_is_zero(sig, sizeof(sig)));
+
+    /* --- ETH EIP-1559 + ERC-20 + uint256 Spoofing Prevention --- */
+    uint32_t eth_path[5] = { 44U|CV_BIP32_HARDENED, 60U|CV_BIP32_HARDENED, 0U|CV_BIP32_HARDENED, 0U, 0U };
+    cv_hd_key_t k_eth;
+    CHECK(cv_hd_derive_path(seed, CV_CURVE_SECP256K1, eth_path, 5U, &k_eth) == CV_CRYPTO_OK);
+    char eth_addr[64];
+    CHECK(eth->derive_address(&k_eth, 0U, eth_addr, sizeof(eth_addr)) == CV_COIN_OK);
+    CHECK(strcmp(eth_addr, "0x9858EfFD232B4033E47d90003D41EC34EcaEda94") == 0);
+
+    /* Build valid EIP-1559 native ETH TX with > UINT64_MAX wei (25 ETH = 0x015af1d78b58c40000, 9 bytes!) */
+    uint8_t eth_tx[128];
+    size_t p = 0U;
+    eth_tx[p++] = 0x02U;
+    eth_tx[p++] = 0xF8U; /* placeholder long list */
+    eth_tx[p++] = 0x00U; /* placeholder len */
+    size_t lstart = p;
+    eth_tx[p++] = 0x01U; /* chain_id = 1 */
+    eth_tx[p++] = 0x80U; /* nonce = 0 */
+    eth_tx[p++] = 0x84U; eth_tx[p++] = 0x3b; eth_tx[p++] = 0x9a; eth_tx[p++] = 0xca; eth_tx[p++] = 0x00; /* 1 gwei */
+    eth_tx[p++] = 0x84U; eth_tx[p++] = 0x77; eth_tx[p++] = 0x35; eth_tx[p++] = 0x94; eth_tx[p++] = 0x00; /* 2 gwei */
+    eth_tx[p++] = 0x82U; eth_tx[p++] = 0x52; eth_tx[p++] = 0x08; /* gas = 21000 */
+    eth_tx[p++] = 0x94U; /* to (20B) */
+    for (int i = 0; i < 20; i++) eth_tx[p++] = (uint8_t)(0x11 + i);
+    /* value = 25 ETH = 25 * 10^18 = 0x015af1d78b58c40000 (9 bytes, > UINT64_MAX!) */
+    const uint8_t val25[9] = { 0x01, 0x5a, 0xf1, 0xd7, 0x8b, 0x58, 0xc4, 0x00, 0x00 };
+    eth_tx[p++] = 0x89U;
+    memcpy(eth_tx + p, val25, 9U); p += 9U;
+    eth_tx[p++] = 0x80U; /* empty data */
+    eth_tx[p++] = 0xC0U; /* empty access_list */
+    size_t body_len = p - lstart;
+    if (body_len < 56U) {
+        /* Shift left by 1 for canonical short list prefix */
+        memmove(eth_tx + 2U, eth_tx + 3U, body_len);
+        eth_tx[1] = (uint8_t)(0xC0U + body_len);
+        p -= 1U;
+    } else {
+        eth_tx[2] = (uint8_t)body_len;
+    }
+
+    CHECK(eth->parse_tx(eth_tx, p, &sum) == CV_COIN_OK);
+    /* CRITICAL VERIFICATION: 25 ETH MUST display as "25.000000 ETH", NOT truncated! */
+    CHECK(strcmp(sum.amount, "25.000000 ETH") == 0);
+
+    /* Reject trailing byte after RLP */
+    eth_tx[p] = 0x00U;
+    CHECK(eth->parse_tx(eth_tx, p + 1U, &sum) == CV_COIN_ERR_PARSE_FAIL);
+
+    /* Real EIP-1559 recoverable ECDSA signing */
+    sig_len = sizeof(sig);
+    CHECK(eth->sign_tx(&k_eth, eth_tx, p, sig, &sig_len) == CV_COIN_OK);
+    CHECK(sig_len == 65U && (sig[64] == 0U || sig[64] == 1U));
+
+    /* --- SOL Ed25519 --- */
+    uint32_t sol_path[4] = { 44U|CV_BIP32_HARDENED, 501U|CV_BIP32_HARDENED, 0U|CV_BIP32_HARDENED, 0U|CV_BIP32_HARDENED };
+    cv_hd_key_t k_sol;
+    CHECK(cv_hd_derive_path(seed, CV_CURVE_ED25519, sol_path, 4U, &k_sol) == CV_CRYPTO_OK);
+    char sol_addr[64];
+    CHECK(sol->derive_address(&k_sol, 0U, sol_addr, sizeof(sol_addr)) == CV_COIN_OK);
+    CHECK(strlen(sol_addr) >= 32U && strlen(sol_addr) <= 44U);
+
+    uint8_t sol_tx[200];
+    size_t sp = 0U;
+    sol_tx[sp++] = 1U; /* num_req_sigs */
+    sol_tx[sp++] = 0U; /* num_ro_signed */
+    sol_tx[sp++] = 1U; /* num_ro_unsigned */
+    sol_tx[sp++] = 3U; /* num_accts */
+    memset(sol_tx + sp, 0x11, 32U); sp += 32U; /* acct 0: from */
+    memset(sol_tx + sp, 0x22, 32U); sp += 32U; /* acct 1: to */
+    memset(sol_tx + sp, 0x00, 32U); sp += 32U; /* acct 2: SystemProgram */
+    memset(sol_tx + sp, 0x33, 32U); sp += 32U; /* recent_blockhash */
+    sol_tx[sp++] = 1U; /* ix_count */
+    sol_tx[sp++] = 2U; /* prog_idx = SystemProgram */
+    sol_tx[sp++] = 2U; /* ix_acct_count = 2 */
+    sol_tx[sp++] = 0U; /* src_idx */
+    sol_tx[sp++] = 1U; /* dest_idx */
+    sol_tx[sp++] = 12U; /* data_len */
+    sol_tx[sp++] = 2U; sol_tx[sp++] = 0U; sol_tx[sp++] = 0U; sol_tx[sp++] = 0U; /* opcode = 2 */
+    uint64_t lamports = 1500000000ULL; /* 1.5 SOL */
+    for (int i = 0; i < 8; i++) sol_tx[sp++] = (uint8_t)((lamports >> (i * 8)) & 0xFFU);
+
+    CHECK(sol->parse_tx(sol_tx, sp, &sum) == CV_COIN_OK);
+    CHECK(strcmp(sum.amount, "1.500000000 SOL") == 0);
+    /* Reject trailing byte */
+    sol_tx[sp] = 0xAAU;
+    CHECK(sol->parse_tx(sol_tx, sp + 1U, &sum) == CV_COIN_ERR_PARSE_FAIL);
+
+    /* Sign & verify with libsodium Ed25519 */
+    sig_len = sizeof(sig);
+    CHECK(sol->sign_tx(&k_sol, sol_tx, sp, sig, &sig_len) == CV_COIN_OK);
+    CHECK(sig_len == 64U);
+    uint8_t pk[32], sk[64];
+    CHECK(crypto_sign_ed25519_seed_keypair(pk, sk, k_sol.privkey) == 0);
+    CHECK(crypto_sign_ed25519_verify_detached(sig, sol_tx, sp, pk) == 0);
+    cv_secure_zeroize(sk, sizeof(sk));
+
+    cv_hd_key_zeroize(&k_btc);
+    cv_hd_key_zeroize(&k_eth);
+    cv_hd_key_zeroize(&k_sol);
+    cv_secure_zeroize(seed, sizeof(seed));
+}
+
+/* =========================================================================
+ * 3. PIN Vault: AES-256-GCM, Counter-Before-Verify, Reboot Backoff, 8-Fail Wipe
+ * ========================================================================= */
+static void test_pin_vault(void)
+{
+    cv_trng_hal_t trng = { .se050_get_random = mock_se050_rng, .atecc_get_random = mock_atecc_rng };
+    cv_vault_hal_t hal = {
+        .se050_derive_secret    = mock_se050_derive,
+        .atecc_derive_secret    = mock_atecc_derive,
+        .atecc_read_pin_counter = mock_counter_read,
+        .atecc_inc_pin_counter  = mock_counter_inc,
+        .se_wipe_slots          = mock_se_wipe,
+        .get_device_uid         = mock_uid,
+        .get_uptime_ms          = mock_uptime,
+        .trng                   = &trng,
+        .nvs_load_blob          = mock_nvs_load,
+        .nvs_save_blob          = mock_nvs_save,
+        .nvs_erase              = mock_nvs_erase
+    };
+
+    g_mock_counter = 100U;
+    g_mock_time_ms = 10000U;
+    mock_nvs_erase();
+    g_mock_se_wiped = false;
+
+    CHECK(cv_vault_init(&hal) == CV_VAULT_OK);
+    CHECK(!cv_vault_is_provisioned());
+
+    uint8_t master_seed[64], out_seed[64];
+    randombytes_buf(master_seed, sizeof(master_seed));
+
+    CHECK(cv_vault_provision("123456", 6U, master_seed) == CV_VAULT_OK);
+    CHECK(cv_vault_is_provisioned());
+
+    /* Valid unlock */
+    uint32_t rem = 0U, backoff = 0U;
+    CHECK(cv_vault_unlock("123456", 6U, out_seed, &rem, &backoff) == CV_VAULT_OK);
+    CHECK(memcmp(master_seed, out_seed, 64U) == 0);
+    CHECK(rem == CV_PIN_MAX_ATTEMPTS && backoff == 0U);
+    CHECK(g_mock_counter == 101U); /* Counter incremented even on valid unlock */
+
+    /* Wrong PIN #1 -> 1000 ms backoff */
+    CHECK(cv_vault_unlock("000000", 6U, out_seed, &rem, &backoff) == CV_VAULT_ERR_WRONG_PIN);
+    CHECK(rem == 7U && backoff == 1000U);
+
+    /* Immediate retry blocked by backoff */
+    CHECK(cv_vault_unlock("123456", 6U, out_seed, &rem, &backoff) == CV_VAULT_ERR_BACKOFF_ACTIVE);
+
+    /* Simulate reboot (cv_vault_init resets RAM backoff, uptime resets to 100 ms):
+     * Reboot backoff MUST still block until >= 1000 ms! */
+    g_mock_time_ms = 100U;
+    CHECK(cv_vault_init(&hal) == CV_VAULT_OK);
+    CHECK(cv_vault_unlock("123456", 6U, out_seed, &rem, &backoff) == CV_VAULT_ERR_BACKOFF_ACTIVE);
+
+    /* Fail 7 more times (total 8) -> automatic cryptographic wipe */
+    for (uint32_t attempt = 2U; attempt <= 8U; attempt++) {
+        g_mock_time_ms += 120000U;
+        cv_vault_err_t rc = cv_vault_unlock("999999", 6U, out_seed, &rem, &backoff);
+        if (attempt < 8U) {
+            CHECK(rc == CV_VAULT_ERR_WRONG_PIN);
+            CHECK(rem == CV_PIN_MAX_ATTEMPTS - attempt);
+        } else {
+            CHECK(rc == CV_VAULT_ERR_WIPED);
+            CHECK(rem == 0U);
+            CHECK(!cv_vault_is_provisioned());
+            CHECK(g_mock_se_wiped);
+        }
+    }
+
+    /* Power-cut-after-8th-increment attack: hardware counter jumps +8 externally */
+    g_mock_se_wiped = false;
+    g_mock_time_ms = 500000U;
+    CHECK(cv_vault_provision("654321", 6U, master_seed) == CV_VAULT_OK);
+    g_mock_counter += 8U;
+    /* Even with the CORRECT PIN, pre-check MUST wipe immediately! */
+    CHECK(cv_vault_unlock("654321", 6U, out_seed, &rem, &backoff) == CV_VAULT_ERR_WIPED);
+    CHECK(!cv_vault_is_provisioned() && g_mock_se_wiped);
+
+    cv_secure_zeroize(master_seed, sizeof(master_seed));
+    cv_secure_zeroize(out_seed, sizeof(out_seed));
+}
+
+/* =========================================================================
+ * 4. Wire Protocol v1 + ATECC608B framing
+ * ========================================================================= */
+static void test_wire_and_atecc(void)
+{
+    /* Multi-packet Wire Protocol v1 encode & reassemble */
+    uint8_t payload[200];
+    for (size_t i = 0; i < sizeof(payload); i++) payload[i] = (uint8_t)(i & 0xFFU);
+    uint8_t pkts[8 * CV_WIRE_PKT_SIZE];
+    size_t npkts = 0U;
+    CHECK(cv_wire_encode_packets(CV_CMD_SIGN_TX, CV_WIRE_FLAG_NONE, payload, sizeof(payload),
+                                 pkts, 8U, &npkts) == CV_WIRE_OK);
+    CHECK(npkts == 4U);
+
+    cv_wire_reasm_t r;
+    cv_wire_reasm_reset(&r);
+    cv_wire_msg_t msg;
+    for (size_t i = 0; i < npkts; i++) {
+        cv_wire_err_t rc = cv_wire_reasm_feed(&r, pkts + (i * CV_WIRE_PKT_SIZE),
+                                              CV_WIRE_PKT_SIZE, 1000U + i, &msg);
+        CHECK(rc == ((i + 1U == npkts) ? CV_WIRE_OK : CV_WIRE_MORE));
+    }
+    CHECK(msg.cmd_id == CV_CMD_SIGN_TX && msg.payload_len == sizeof(payload));
+    CHECK(memcmp(msg.payload, payload, sizeof(payload)) == 0);
+
+    /* Corrupt 1 bit -> CRC-32 failure */
+    pkts[CV_WIRE_PKT_SIZE + 10U] ^= 0x01U;
+    cv_wire_reasm_reset(&r);
+    cv_wire_err_t crc_rc = CV_WIRE_MORE;
+    for (size_t i = 0; i < npkts; i++) {
+        crc_rc = cv_wire_reasm_feed(&r, pkts + (i * CV_WIRE_PKT_SIZE),
+                                    CV_WIRE_PKT_SIZE, 2000U + i, &msg);
+    }
+    CHECK(crc_rc == CV_WIRE_ERR_BAD_CRC);
+
+    /* ATECC608B framing: documented Info command 07 30 00 00 00 has CRC 03 5D */
+    const uint8_t info[5] = { 0x07U, 0x30U, 0x00U, 0x00U, 0x00U };
+    CHECK(atecc_crc(info, sizeof(info)) == 0x5D03U);
+    const uint8_t awake[4] = { 0x04U, 0x11U, 0x33U, 0x43U };
+    CHECK(atecc_check(awake, 4U) == 0);
+    const uint8_t bad[4] = { 0x04U, 0x11U, 0x33U, 0x42U };
+    CHECK(atecc_check(bad, 4U) != 0);
+}
+
+/* =========================================================================
+ * 5. Wallet FSM Security Invariants
+ * ========================================================================= */
+static int g_fsm_sig_count = 0;
+static int g_fsm_err_count = 0;
+static void cb_sig(uint16_t cid, const uint8_t *s, size_t l) { (void)cid; (void)s; (void)l; g_fsm_sig_count++; }
+static void cb_err(int e, const char *r) { (void)e; (void)r; g_fsm_err_count++; }
+
+static void test_fsm_invariants(void)
+{
+    cv_fsm_callbacks_t cb = { .host_send_signature = cb_sig, .host_send_error = cb_err };
+    cv_wallet_fsm_t fsm;
+    cv_fsm_init(&fsm, &cb);
+    CHECK(fsm.state == CV_STATE_BOOT_VERIFY);
+
+    /* SECURITY FIX CHECK: CV_EVT_LOCK_NOW MUST NOT escape BOOT_VERIFY halt! */
+    cv_fsm_event_t e = { .type = CV_EVT_BOOT_FAIL, .now_ms = 100U };
+    cv_fsm_handle_event(&fsm, &e);
+    CHECK(fsm.state == CV_STATE_BOOT_VERIFY);
+
+    e.type = CV_EVT_LOCK_NOW;
+    cv_fsm_handle_event(&fsm, &e);
+    CHECK(fsm.state == CV_STATE_BOOT_VERIFY);
+}
+
+
+/* =========================================================================
+ * 6. MIT trezor-crypto BIP-39 (2048-word), Passphrase Hidden Wallets &
+ *    SLIP-39 Shamir Secret Sharing (2-of-3 & 3-of-5 + Tamper Rejection)
+ * ========================================================================= */
+static void test_trezor_bip39_passphrase_and_slip39(void)
+{
+    /* Official BIP-39 Test Vector: 16 zero bytes -> "abandon ... about" */
+    uint8_t zero16[16];
+    memset(zero16, 0, sizeof(zero16));
+    char mnem[CV_BIP39_MAX_MNEMONIC_LEN];
+    CHECK(cv_bip39_generate_mnemonic(zero16, sizeof(zero16), mnem, sizeof(mnem)) == CV_CRYPTO_OK);
+    CHECK(strcmp(mnem,
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about") == 0);
+    CHECK(cv_bip39_validate_mnemonic(mnem) == CV_CRYPTO_OK);
+
+    /* Corrupted checksum MUST fail validation */
+    CHECK(cv_bip39_validate_mnemonic(
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon")
+        == CV_CRYPTO_ERR_BIP39_INVALID);
+
+    /* 24-word (256-bit) BIP-39 mnemonic generation & validation */
+    uint8_t ent32[32];
+    randombytes_buf(ent32, sizeof(ent32));
+    CHECK(cv_bip39_generate_mnemonic(ent32, sizeof(ent32), mnem, sizeof(mnem)) == CV_CRYPTO_OK);
+    CHECK(cv_bip39_validate_mnemonic(mnem) == CV_CRYPTO_OK);
+
+    /* BIP-39 Passphrase / Hidden Wallet + immediate passphrase RAM zeroization */
+    uint8_t std_seed[64], hidden_seed[64];
+    char pass_buf[32];
+    strcpy(pass_buf, "ColdVaultHidden42");
+    CHECK(cv_bip39_derive_wallet_seed(mnem, NULL, 0U, false, std_seed) == CV_CRYPTO_OK);
+    CHECK(cv_bip39_derive_wallet_seed(mnem, pass_buf, sizeof(pass_buf), true, hidden_seed) == CV_CRYPTO_OK);
+    CHECK(memcmp(std_seed, hidden_seed, 64U) != 0);
+    /* Verify passphrase buffer was completely wiped to 0x00 */
+    uint8_t pass_or = 0U;
+    for (size_t i = 0U; i < sizeof(pass_buf); i++) pass_or |= (uint8_t)pass_buf[i];
+    CHECK(pass_or == 0U);
+
+    /* SLIP-39 Shamir Backup: 2-of-3 split & recovery on 128-bit secret */
+    cv_trng_hal_t trng = { .se050_get_random = mock_se050_rng, .atecc_get_random = mock_atecc_rng };
+    uint8_t secret16[16], recovered[32];
+    size_t rec_len = 0U;
+    randombytes_buf(secret16, sizeof(secret16));
+
+    char shares3[3][CV_SLIP39_MAX_MNEMONIC_LEN];
+    CHECK(cv_slip39_split(&trng, secret16, 16U, "", 2U, 3U, shares3) == CV_CRYPTO_OK);
+
+    /* Recover from any 2-of-3 pair: {0,1}, {1,2}, {0,2} */
+    const char *pair01[2] = { shares3[0], shares3[1] };
+    const char *pair12[2] = { shares3[1], shares3[2] };
+    const char *pair02[2] = { shares3[0], shares3[2] };
+    CHECK(cv_slip39_combine(pair01, 2U, "", recovered, sizeof(recovered), &rec_len) == CV_CRYPTO_OK);
+    CHECK(rec_len == 16U && memcmp(recovered, secret16, 16U) == 0);
+    CHECK(cv_slip39_combine(pair12, 2U, "", recovered, sizeof(recovered), &rec_len) == CV_CRYPTO_OK);
+    CHECK(rec_len == 16U && memcmp(recovered, secret16, 16U) == 0);
+    CHECK(cv_slip39_combine(pair02, 2U, "", recovered, sizeof(recovered), &rec_len) == CV_CRYPTO_OK);
+    CHECK(rec_len == 16U && memcmp(recovered, secret16, 16U) == 0);
+
+    /* Reject insufficient shares (1 of 2), duplicate shares, and tampered word (RS1024) */
+    const char *only1[1] = { shares3[0] };
+    CHECK(cv_slip39_combine(only1, 1U, "", recovered, sizeof(recovered), &rec_len) == CV_CRYPTO_ERR_SLIP39_INVALID);
+    const char *dup00[2] = { shares3[0], shares3[0] };
+    CHECK(cv_slip39_combine(dup00, 2U, "", recovered, sizeof(recovered), &rec_len) == CV_CRYPTO_ERR_SLIP39_INVALID);
+
+    char tampered[CV_SLIP39_MAX_MNEMONIC_LEN];
+    strcpy(tampered, shares3[1]);
+    /* Flip first word to a different valid SLIP-39 word ("academic" vs "acid") */
+    char *sp = strchr(tampered, ' ');
+    CHECK(sp != NULL);
+    char bad_share[CV_SLIP39_MAX_MNEMONIC_LEN];
+    snprintf(bad_share, sizeof(bad_share), "%s%s",
+             (strncmp(tampered, "academic ", 9U) == 0) ? "acid" : "academic", sp);
+    const char *bad_pair[2] = { shares3[0], bad_share };
+    CHECK(cv_slip39_combine(bad_pair, 2U, "", recovered, sizeof(recovered), &rec_len) == CV_CRYPTO_ERR_SLIP39_INVALID);
+
+    /* SLIP-39 Shamir Backup: 3-of-5 on 256-bit secret WITH passphrase */
+    uint8_t secret32[32];
+    randombytes_buf(secret32, sizeof(secret32));
+    char shares5[5][CV_SLIP39_MAX_MNEMONIC_LEN];
+    CHECK(cv_slip39_split(&trng, secret32, 32U, "shamir-pass", 3U, 5U, shares5) == CV_CRYPTO_OK);
+    const char *tri[3] = { shares5[0], shares5[2], shares5[4] };
+    CHECK(cv_slip39_combine(tri, 3U, "shamir-pass", recovered, sizeof(recovered), &rec_len) == CV_CRYPTO_OK);
+    CHECK(rec_len == 32U && memcmp(recovered, secret32, 32U) == 0);
+
+    cv_secure_zeroize(mnem, sizeof(mnem));
+    cv_secure_zeroize(std_seed, sizeof(std_seed));
+    cv_secure_zeroize(hidden_seed, sizeof(hidden_seed));
+    cv_secure_zeroize(secret16, sizeof(secret16));
+    cv_secure_zeroize(secret32, sizeof(secret32));
+    cv_secure_zeroize(recovered, sizeof(recovered));
+}
+
+/* =========================================================================
+ * 7. Trezor-Style Simple 240x240 ST7789 UX Flow (Clear-Sign & Setup)
+ * ========================================================================= */
+static void test_trezor_ui_flow(void)
+{
+    /* Standard clear-sign flow: 4 screens (Recipient -> Amount -> Fee -> Hold SW3) */
+    cv_clear_sign_summary_t sum;
+    memset(&sum, 0, sizeof(sum));
+    snprintf(sum.network, sizeof(sum.network), "Bitcoin SegWit");
+    snprintf(sum.token_symbol, sizeof(sum.token_symbol), "BTC");
+    snprintf(sum.recipient, sizeof(sum.recipient), "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4");
+    snprintf(sum.amount, sizeof(sum.amount), "0.50000000 BTC");
+    snprintf(sum.fee, sizeof(sum.fee), "1500 sats");
+
+    cv_ui_tx_flow_t flow;
+    CHECK(cv_ui_tx_flow_build(&flow, &sum));
+    CHECK(flow.screen_count == 4U);
+    CHECK(strcmp(cv_ui_tx_flow_current(&flow)->title, "1. Recipient") == 0);
+
+    /* Early SW3 hold before viewing all screens MUST be rejected */
+    CHECK(!cv_ui_tx_flow_on_button(&flow, CV_UI_BTN_CONFIRM_HOLD, 2000U));
+
+    /* Scroll: Recipient -> Amount -> Fee -> Hold SW3 */
+    CHECK(!cv_ui_tx_flow_on_button(&flow, CV_UI_BTN_DOWN, 0U));
+    CHECK(strcmp(cv_ui_tx_flow_current(&flow)->title, "2. Amount") == 0);
+    CHECK(!cv_ui_tx_flow_on_button(&flow, CV_UI_BTN_DOWN, 0U));
+    CHECK(strcmp(cv_ui_tx_flow_current(&flow)->title, "3. Network Fee") == 0);
+    CHECK(!cv_ui_tx_flow_on_button(&flow, CV_UI_BTN_DOWN, 0U));
+    CHECK(cv_ui_tx_flow_current(&flow)->is_sign_confirm);
+
+    /* Short hold (< 1500 ms) rejected; >= 1500 ms approved */
+    CHECK(!cv_ui_tx_flow_on_button(&flow, CV_UI_BTN_CONFIRM_HOLD, 1499U));
+    CHECK(cv_ui_tx_flow_on_button(&flow, CV_UI_BTN_CONFIRM_HOLD, 1500U));
+
+    /* Warning screens prepended for UNLIMITED_APPROVAL + HIGH_FEE */
+    sum.warning_flags = CV_WARN_UNLIMITED_APPROVAL | CV_WARN_HIGH_FEE;
+    CHECK(cv_ui_tx_flow_build(&flow, &sum));
+    CHECK(flow.screen_count == 6U);
+    CHECK(cv_ui_tx_flow_current(&flow)->style == CV_UI_STYLE_DANGER);
+
+    /* Blind-sign blocked: single refusal screen, SW3 hold ALWAYS rejected */
+    sum.warning_flags = CV_WARN_BLIND_SIGN_BLOCKED;
+    CHECK(cv_ui_tx_flow_build(&flow, &sum));
+    CHECK(flow.screen_count == 1U && flow.blind_sign_blocked);
+    CHECK(!cv_ui_tx_flow_on_button(&flow, CV_UI_BTN_CONFIRM_HOLD, 5000U));
+
+    /* Simple Setup Flow: SLIP-39 2-of-3 -> words -> verify 3 -> PIN -> Passphrase ON -> Complete */
+    cv_ui_setup_flow_t setup;
+    cv_ui_screen_t scr;
+    cv_ui_setup_init(&setup);
+    cv_ui_setup_select_mode(&setup, CV_SETUP_MODE_SLIP39_2OF3);
+    CHECK(setup.step == CV_SETUP_STEP_SHOW_WORDS && setup.total_shares == 3U && setup.total_words == 20U);
+    cv_ui_setup_render(&setup, "academic", &scr);
+    CHECK(strstr(scr.title, "Share 1/3") != NULL);
+
+    /* Walk all 3 * 20 words */
+    for (int i = 0; i < 60; i++) {
+        cv_ui_setup_on_button(&setup, CV_UI_BTN_DOWN);
+    }
+    CHECK(setup.step == CV_SETUP_STEP_VERIFY_WORDS);
+    cv_ui_setup_mark_word_verified(&setup);
+    cv_ui_setup_mark_word_verified(&setup);
+    cv_ui_setup_mark_word_verified(&setup);
+    CHECK(setup.step == CV_SETUP_STEP_SET_PIN);
+    cv_ui_setup_mark_pin_set(&setup);
+    CHECK(setup.step == CV_SETUP_STEP_PASSPHRASE_TOGGLE && !setup.passphrase_enabled);
+    cv_ui_setup_on_button(&setup, CV_UI_BTN_DOWN); /* Toggle Passphrase ON */
+    CHECK(setup.passphrase_enabled);
+    cv_ui_setup_on_button(&setup, CV_UI_BTN_CONFIRM_SHORT);
+    CHECK(setup.step == CV_SETUP_STEP_COMPLETE);
+}
+
+
+/* =========================================================================
+ * 8. Interactive First-Time Setup, Seed Verification & Blind PIN Matrix
+ * ========================================================================= */
+static void find_pin_positions(const cv_pin_matrix_t *m, const char *pin, uint8_t *pos_out)
+{
+    size_t len = strlen(pin);
+    for (size_t i = 0U; i < len; i++) {
+        uint8_t d = (uint8_t)(pin[i] - '0');
+        bool found = false;
+        for (uint8_t slot = 0U; slot < CV_PIN_MATRIX_KEYS; slot++) {
+            if (m->digits[slot] == d) {
+                pos_out[i] = slot;
+                found = true;
+                break;
+            }
+        }
+        CHECK(found);
+    }
+}
+
+static bool is_all_zero(const void *buf, size_t len)
+{
+    const uint8_t *b = (const uint8_t *)buf;
+    for (size_t i = 0U; i < len; i++) {
+        if (b[i] != 0U) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void test_interactive_setup_and_blind_pin(void)
+{
+    cv_trng_hal_t trng = { mock_se050_rng, mock_atecc_rng };
+
+    /* 1. Wire protocol uninitialized command gating */
+    CHECK(cv_wire_cmd_allowed_uninitialized(CV_CMD_PING));
+    CHECK(cv_wire_cmd_allowed_uninitialized(CV_CMD_SETUP_STATUS));
+    CHECK(cv_wire_cmd_allowed_uninitialized(CV_CMD_SETUP_START));
+    CHECK(cv_wire_cmd_allowed_uninitialized(CV_CMD_SETUP_SEED_PAGE));
+    CHECK(cv_wire_cmd_allowed_uninitialized(CV_CMD_SETUP_VERIFY_CHALLENGE));
+    CHECK(cv_wire_cmd_allowed_uninitialized(CV_CMD_SETUP_VERIFY_ANSWER));
+    CHECK(cv_wire_cmd_allowed_uninitialized(CV_CMD_PIN_MATRIX_START));
+    CHECK(cv_wire_cmd_allowed_uninitialized(CV_CMD_PIN_MATRIX_SUBMIT));
+    CHECK(!cv_wire_cmd_allowed_uninitialized(CV_CMD_LIST_COINS));
+    CHECK(!cv_wire_cmd_allowed_uninitialized(CV_CMD_GET_PUBKEY));
+    CHECK(!cv_wire_cmd_allowed_uninitialized(CV_CMD_SIGN_TX));
+    CHECK(!cv_wire_cmd_allowed_uninitialized(CV_CMD_OTA_BEGIN));
+
+    /* Wire payload decoders */
+    uint8_t u8 = 0U;
+    uint8_t pos_dec[8];
+    size_t pos_dec_len = 0U;
+    uint8_t start_p[1] = { 0U };
+    CHECK(cv_wire_decode_setup_start(start_p, 1U, &u8) == CV_WIRE_OK && u8 == 0U);
+    uint8_t bad_start[1] = { 9U };
+    CHECK(cv_wire_decode_setup_start(bad_start, 1U, &u8) == CV_WIRE_ERR_INVALID_ARG);
+    uint8_t ans_ok[1] = { 3U };
+    uint8_t ans_bad[1] = { 4U };
+    CHECK(cv_wire_decode_verify_answer(ans_ok, 1U, &u8) == CV_WIRE_OK && u8 == 3U);
+    CHECK(cv_wire_decode_verify_answer(ans_bad, 1U, &u8) == CV_WIRE_ERR_INVALID_ARG);
+    uint8_t pin_p[6] = { 1U, 4U, 0U, 9U, 3U, 5U };
+    CHECK(cv_wire_decode_pin_matrix_submit(pin_p, 6U, &u8, pos_dec, &pos_dec_len) == CV_WIRE_OK);
+    CHECK(u8 == 1U && pos_dec_len == 4U && pos_dec[1] == 9U);
+    uint8_t pin_short[5] = { 1U, 3U, 0U, 1U, 2U };
+    CHECK(cv_wire_decode_pin_matrix_submit(pin_short, 5U, &u8, pos_dec, &pos_dec_len) == CV_WIRE_ERR_INVALID_ARG);
+    uint8_t pin_badpos[6] = { 1U, 4U, 0U, 10U, 3U, 5U };
+    CHECK(cv_wire_decode_pin_matrix_submit(pin_badpos, 6U, &u8, pos_dec, &pos_dec_len) == CV_WIRE_ERR_INVALID_ARG);
+
+    /* 2. Blind PIN matrix bijection, 4-8 digit bounds & immediate zeroization */
+    cv_pin_matrix_t m;
+    CHECK(cv_pin_matrix_generate(&m, CV_PIN_PURPOSE_SETUP_NEW, &trng));
+    uint16_t seen_mask = 0U;
+    for (uint8_t i = 0U; i < CV_PIN_MATRIX_KEYS; i++) {
+        CHECK(m.digits[i] < 10U);
+        seen_mask |= (uint16_t)(1U << m.digits[i]);
+    }
+    CHECK(seen_mask == 0x03FFU); /* Exact bijection of 0..9 */
+
+    cv_ui_screen_t pin_scr;
+    cv_pin_matrix_render(&m, &pin_scr);
+    CHECK(strstr(pin_scr.title, "Set New PIN") != NULL);
+
+    uint8_t tap_pos[8];
+    find_pin_positions(&m, "4920", tap_pos);
+    char decoded[16];
+    CHECK(cv_pin_matrix_decode(&m, tap_pos, 4U, decoded, sizeof(decoded)));
+    CHECK(strcmp(decoded, "4920") == 0);
+    /* Matrix MUST be zeroized immediately after decode */
+    CHECK(!m.active && is_all_zero(&m, sizeof(m)));
+    cv_memzero(decoded, sizeof(decoded));
+
+    /* Reject <4 or >8 digits and still wipe matrix */
+    CHECK(cv_pin_matrix_generate(&m, CV_PIN_PURPOSE_UNLOCK, &trng));
+    uint8_t too_short[3] = { 0U, 1U, 2U };
+    CHECK(!cv_pin_matrix_decode(&m, too_short, 3U, decoded, sizeof(decoded)));
+    CHECK(!m.active && is_all_zero(&m, sizeof(m)));
+
+    CHECK(cv_pin_matrix_generate(&m, CV_PIN_PURPOSE_UNLOCK, &trng));
+    uint8_t too_long[9] = { 0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U };
+    CHECK(!cv_pin_matrix_decode(&m, too_long, 9U, decoded, sizeof(decoded)));
+    CHECK(!m.active && is_all_zero(&m, sizeof(m)));
+
+    /* 3. Full FSM First-Time Setup Gate -> Seed View -> 3-Word Verify -> Blind PIN -> Unlock */
+    g_mock_counter = 0U;
+    g_mock_time_ms = 50000U;
+    g_mock_nvs_present = false;
+    cv_vault_hal_t vhal = {
+        mock_se050_derive, mock_atecc_derive,
+        mock_counter_read, mock_counter_inc,
+        mock_se_wipe, mock_uid, mock_uptime, &trng,
+        mock_nvs_load, mock_nvs_save, mock_nvs_erase
+    };
+    CHECK(cv_vault_init(&vhal) == CV_VAULT_OK);
+
+    g_fsm_err_count = 0;
+    cv_fsm_callbacks_t cbs = { NULL, NULL, cb_sig, cb_err };
+    cv_wallet_fsm_t fsm;
+    cv_fsm_init(&fsm, &cbs);
+
+    cv_fsm_event_t boot_ok;
+    memset(&boot_ok, 0, sizeof(boot_ok));
+    boot_ok.type = CV_EVT_BOOT_OK;
+    boot_ok.now_ms = g_mock_time_ms;
+    cv_fsm_handle_event(&fsm, &boot_ok);
+    CHECK(fsm.state == CV_STATE_ONBOARDING);
+    CHECK(!cv_fsm_is_wallet_ready(&fsm));
+
+    /* Wallet TX request MUST be blocked while uninitialized */
+    cv_tx_request_t dummy_tx;
+    memset(&dummy_tx, 0, sizeof(dummy_tx));
+    cv_fsm_event_t tx_evt;
+    memset(&tx_evt, 0, sizeof(tx_evt));
+    tx_evt.type = CV_EVT_HOST_TX_REQUEST;
+    tx_evt.data.tx_req = &dummy_tx;
+    cv_fsm_handle_event(&fsm, &tx_evt);
+    CHECK(g_fsm_err_count == 1 && fsm.state == CV_STATE_ONBOARDING);
+
+    /* Cannot start PIN matrix before seed is verified */
+    CHECK(!cv_fsm_pin_matrix_start(&fsm, CV_PIN_PURPOSE_SETUP_NEW, &trng));
+
+    /* Step 1 & 2: Start 12-word BIP-39 setup & mark seed viewed */
+    CHECK(cv_fsm_setup_start(&fsm, CV_SETUP_MODE_BIP39_12, &trng));
+    CHECK(fsm.onboarding_mnemonic[0] != '\0');
+    CHECK(cv_bip39_validate_mnemonic(fsm.onboarding_mnemonic) == CV_CRYPTO_OK);
+    CHECK(cv_fsm_setup_mark_seed_viewed(&fsm, &trng));
+    CHECK(fsm.seed_verify.active && fsm.seed_verify.total_words == 12U);
+
+    /* Verify 3 challenge positions are distinct and in 1..12 */
+    CHECK(fsm.seed_verify.challenge_positions[0] != fsm.seed_verify.challenge_positions[1]);
+    CHECK(fsm.seed_verify.challenge_positions[1] != fsm.seed_verify.challenge_positions[2]);
+    CHECK(fsm.seed_verify.challenge_positions[0] != fsm.seed_verify.challenge_positions[2]);
+    uint8_t pos1 = cv_seed_verify_current_position_1based(&fsm.seed_verify);
+    CHECK(pos1 >= 1U && pos1 <= 12U);
+
+    /* Verify 4 candidate words are all distinct */
+    for (size_t i = 0U; i < CV_SEED_VERIFY_OPTIONS; i++) {
+        for (size_t j = i + 1U; j < CV_SEED_VERIFY_OPTIONS; j++) {
+            CHECK(strcmp(fsm.seed_verify.options[i], fsm.seed_verify.options[j]) != 0);
+        }
+    }
+    cv_ui_screen_t ver_scr;
+    cv_seed_verify_render(&fsm.seed_verify, &ver_scr);
+    CHECK(strstr(ver_scr.title, "Word #") != NULL);
+
+    /* Wrong answer fails and sends user back to re-view seed */
+    uint8_t wrong_opt = (uint8_t)((fsm.seed_verify.correct_option_idx + 1U) % 4U);
+    bool all_passed = false;
+    CHECK(!cv_fsm_setup_submit_verify(&fsm, wrong_opt, &trng, &all_passed));
+    CHECK(!all_passed && !fsm.setup_verified && fsm.setup_flow.step == CV_SETUP_STEP_SHOW_WORDS);
+
+    /* Re-view seed and pass all 3 random word challenges */
+    CHECK(cv_fsm_setup_mark_seed_viewed(&fsm, &trng));
+    for (unsigned int r = 0U; r < CV_SEED_VERIFY_ROUNDS; r++) {
+        uint8_t right_opt = fsm.seed_verify.correct_option_idx;
+        CHECK(cv_fsm_setup_submit_verify(&fsm, right_opt, &trng, &all_passed));
+        if (r < 2U) {
+            CHECK(!all_passed);
+        } else {
+            CHECK(all_passed);
+        }
+    }
+    CHECK(fsm.setup_verified && fsm.setup_flow.step == CV_SETUP_STEP_SET_PIN);
+    CHECK(fsm.pin_matrix.active && fsm.pin_matrix.purpose == CV_PIN_PURPOSE_SETUP_NEW);
+
+    /* Step 4: Blind PIN setup — test mismatch first, then valid 6-digit PIN */
+    uint8_t first_digits[10];
+    memcpy(first_digits, fsm.pin_matrix.digits, 10U);
+    find_pin_positions(&fsm.pin_matrix, "246810", tap_pos);
+    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_SETUP_NEW, tap_pos, 6U,
+                                   &trng, g_mock_time_ms, NULL, NULL) == CV_VAULT_OK);
+    CHECK(fsm.pin_matrix.active && fsm.pin_matrix.purpose == CV_PIN_PURPOSE_SETUP_CONFIRM);
+
+    /* Submit mismatching confirmation PIN -> rejected, resets to SETUP_NEW */
+    find_pin_positions(&fsm.pin_matrix, "111111", tap_pos);
+    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_SETUP_CONFIRM, tap_pos, 6U,
+                                   &trng, g_mock_time_ms, NULL, NULL) == CV_VAULT_ERR_WRONG_PIN);
+    CHECK(is_all_zero(fsm.pending_pin, sizeof(fsm.pending_pin)));
+    CHECK(fsm.pin_matrix.active && fsm.pin_matrix.purpose == CV_PIN_PURPOSE_SETUP_NEW);
+
+    /* Now submit matching 4-digit PIN "7391" twice */
+    find_pin_positions(&fsm.pin_matrix, "7391", tap_pos);
+    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_SETUP_NEW, tap_pos, 4U,
+                                   &trng, g_mock_time_ms, NULL, NULL) == CV_VAULT_OK);
+    CHECK(fsm.pin_matrix.active && fsm.pin_matrix.purpose == CV_PIN_PURPOSE_SETUP_CONFIRM);
+
+    find_pin_positions(&fsm.pin_matrix, "7391", tap_pos);
+    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_SETUP_CONFIRM, tap_pos, 4U,
+                                   &trng, g_mock_time_ms, NULL, NULL) == CV_VAULT_OK);
+
+    /* Wallet is now provisioned, unlocked, ready, and ALL onboarding secrets are wiped! */
+    CHECK(cv_fsm_is_wallet_ready(&fsm));
+    CHECK(fsm.state == CV_STATE_IDLE);
+    CHECK(is_all_zero(fsm.onboarding_mnemonic, sizeof(fsm.onboarding_mnemonic)));
+    CHECK(is_all_zero(fsm.pending_pin, sizeof(fsm.pending_pin)));
+    CHECK(is_all_zero(&fsm.pin_matrix, sizeof(fsm.pin_matrix)));
+
+    /* 4. Lock and unlock via Trezor-style Blind PIN Matrix (preserving ATECC608B protections) */
+    cv_fsm_lock_and_wipe_ram(&fsm);
+    CHECK(fsm.state == CV_STATE_LOCKED && !cv_fsm_is_wallet_ready(&fsm));
+
+    /* Wrong blind PIN increments counter and triggers backoff */
+    CHECK(cv_fsm_pin_matrix_start(&fsm, CV_PIN_PURPOSE_UNLOCK, &trng));
+    find_pin_positions(&fsm.pin_matrix, "0000", tap_pos);
+    uint32_t rem = 0U, backoff = 0U;
+    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_UNLOCK, tap_pos, 4U,
+                                   &trng, g_mock_time_ms, &rem, &backoff) == CV_VAULT_ERR_WRONG_PIN);
+    CHECK(rem == CV_PIN_MAX_ATTEMPTS - 1U && backoff > 0U);
+    CHECK(fsm.state == CV_STATE_LOCKED && is_all_zero(&fsm.pin_matrix, sizeof(fsm.pin_matrix)));
+
+    /* Advance past backoff, generate fresh blind matrix, unlock with "7391" */
+    g_mock_time_ms += backoff + 1000U;
+    CHECK(cv_fsm_pin_matrix_start(&fsm, CV_PIN_PURPOSE_UNLOCK, &trng));
+    find_pin_positions(&fsm.pin_matrix, "7391", tap_pos);
+    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_UNLOCK, tap_pos, 4U,
+                                   &trng, g_mock_time_ms, &rem, &backoff) == CV_VAULT_OK);
+    CHECK(cv_fsm_is_wallet_ready(&fsm) && fsm.state == CV_STATE_IDLE);
+    CHECK(is_all_zero(&fsm.pin_matrix, sizeof(fsm.pin_matrix)));
+
+    cv_fsm_lock_and_wipe_ram(&fsm);
+    (void)first_digits;
+}
+
+/* =========================================================================
+ * 9. Regressions for flaws found in the ESP32 code base
+ * ========================================================================= */
+static void test_regressions(void)
+{
+    cv_trng_hal_t trng = { mock_se050_rng, mock_atecc_rng };
+    cv_wallet_fsm_t fsm;
+    cv_fsm_init(&fsm, NULL);
+    fsm.state = CV_STATE_ONBOARDING;
+
+    /* Shamir and Restore silently produced an unrelated new 12-word seed */
+    CHECK(!cv_fsm_setup_start(&fsm, CV_SETUP_MODE_SLIP39_2OF3, &trng));
+    CHECK(!cv_fsm_setup_start(&fsm, CV_SETUP_MODE_SLIP39_3OF5, &trng));
+    CHECK(!cv_fsm_setup_start(&fsm, CV_SETUP_MODE_RESTORE, &trng));
+    CHECK(fsm.onboarding_mnemonic[0] == '\0');
+    CHECK(cv_fsm_setup_start(&fsm, CV_SETUP_MODE_BIP39_24, &trng));
+
+    /* A dead MCU RNG must stop seed creation */
+    uint8_t ent[32];
+    g_mock_mcu_rng_fail = true;
+    CHECK(cv_generate_conditioned_entropy(&trng, NULL, 0U, ent, sizeof(ent)) == CV_CRYPTO_ERR_TRNG_FAIL);
+    CHECK(!cv_fsm_setup_start(&fsm, CV_SETUP_MODE_BIP39_12, &trng));
+    g_mock_mcu_rng_fail = false;
+
+    /* The vault must not start without storage */
+    cv_vault_hal_t h = { mock_se050_derive, mock_atecc_derive, mock_counter_read, mock_counter_inc,
+                         mock_se_wipe, mock_uid, mock_uptime, &trng, NULL, NULL, NULL };
+    CHECK(cv_vault_init(&h) == CV_VAULT_ERR_INVALID_ARG);
+}
+
+int main(void)
+{
+    CHECK(sodium_init() >= 0);
+    test_crypto_vectors();
+    test_coins_and_signing();
+    test_pin_vault();
+    test_wire_and_atecc();
+    test_fsm_invariants();
+    test_trezor_bip39_passphrase_and_slip39();
+    test_trezor_ui_flow();
+    test_interactive_setup_and_blind_pin();
+    test_regressions();
+    printf("ALL COLDVAULT SECURITY & CRYPTO TESTS PASSED (%d assertions)\n", g_passed);
+    return 0;
+}

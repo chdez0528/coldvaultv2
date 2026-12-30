@@ -1,0 +1,156 @@
+/**
+ * @file cv_pin_vault.h
+ * @brief PIN verification, hardware-enforced monotonic failed-attempt counter,
+ *        exponential backoff, automatic cryptographic wipe, and AES-256-GCM
+ *        encrypted seed storage for ColdVault.
+ *
+ * Defense-in-depth key hierarchy:
+ *   PIN + 32-byte Salt --[PBKDF2-HMAC-SHA512, 100k iters]--> pin_key (32B)
+ *   pin_key || SE050_secret || ATECC608B_secret --[HKDF-SHA256]-->
+ *       vault_kek (32B) || pin_verifier (32B)
+ *   AES-256-GCM(key=vault_kek, iv=96-bit TRNG, aad=device_uid||vault_version)
+ *       protects the 64-byte BIP-39 master seed inside the encrypted vault_nvs
+ *       flash partition.
+ */
+
+#ifndef CV_PIN_VAULT_H
+#define CV_PIN_VAULT_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "cv_entropy_bip39.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define CV_PIN_MIN_LEN              (4U)
+#define CV_PIN_MAX_LEN              (32U)
+#define CV_BLIND_PIN_MIN_LEN        (4U)
+#define CV_BLIND_PIN_MAX_LEN        (8U)
+#define CV_PIN_MAX_ATTEMPTS         (8U)    /**< Automatic cryptographic wipe on 8th failure */
+
+#define CV_VAULT_SALT_LEN           (32U)
+#define CV_VAULT_IV_LEN             (12U)   /**< 96-bit GCM nonce */
+#define CV_VAULT_TAG_LEN            (16U)   /**< 128-bit GCM auth tag */
+#define CV_VAULT_VERIFIER_LEN       (32U)
+#define CV_VAULT_SE_SECRET_LEN      (32U)
+#define CV_VAULT_DEVICE_UID_LEN     (8U)
+#define CV_VAULT_SCHEMA_VERSION     (1U)
+
+
+typedef enum {
+    CV_VAULT_OK = 0,
+    CV_VAULT_ERR_INVALID_ARG = -1,
+    CV_VAULT_ERR_NOT_PROVISIONED = -2,
+    CV_VAULT_ERR_WRONG_PIN = -3,
+    CV_VAULT_ERR_BACKOFF_ACTIVE = -4,
+    CV_VAULT_ERR_WIPED = -5,
+    CV_VAULT_ERR_SE_FAIL = -6,
+    CV_VAULT_ERR_STORAGE_FAIL = -7,
+    CV_VAULT_ERR_CRYPTO_FAIL = -8,
+    CV_VAULT_ERR_AUTH_FAIL = -9
+} cv_vault_err_t;
+
+/**
+ * @brief Hardware Secure Element & Storage callbacks for vault key binding and
+ *        hardware-enforced monotonic PIN failure counting.
+ */
+typedef struct {
+    /** Derive or fetch a 32-byte hardware-bound secret from NXP SE050 (SCP03). */
+    int (*se050_derive_secret)(const uint8_t *pin_key, size_t pin_key_len,
+                               uint8_t out_secret[CV_VAULT_SE_SECRET_LEN]);
+    /** Derive or fetch a 32-byte hardware-bound secret from Microchip ATECC608B. */
+    int (*atecc_derive_secret)(const uint8_t *pin_key, size_t pin_key_len,
+                               uint8_t out_secret[CV_VAULT_SE_SECRET_LEN]);
+    /** Read ATECC608B hardware monotonic counter 0 (cannot be rolled back). */
+    int (*atecc_read_pin_counter)(uint32_t *counter_out);
+    /** Increment ATECC608B hardware monotonic counter 0 by 1. */
+    int (*atecc_inc_pin_counter)(uint32_t *counter_out);
+    /** Cryptographically erase / rotate SE050 & ATECC608B vault slots on wipe. */
+    int (*se_wipe_slots)(void);
+    /** Fetch unique 8-byte device identifier (STM32 96-bit UID, hashed). */
+    int (*get_device_uid)(uint8_t uid_out[CV_VAULT_DEVICE_UID_LEN]);
+    /** Monotonic uptime in milliseconds for exponential backoff enforcement. */
+    uint64_t (*get_uptime_ms)(void);
+    /** TRNG provider used for fresh salt & GCM IV generation. */
+    const cv_trng_hal_t *trng;
+
+    /**
+     * Vault record storage. Mandatory: cv_vault_init() rejects a HAL without it.
+     * nvs_load returns 0 on OK, 1 on NOT_FOUND, -1 on error.
+     */
+    int (*nvs_load_blob)(void *out, size_t *len_io);
+    int (*nvs_save_blob)(const void *in, size_t len);
+    int (*nvs_erase)(void);
+} cv_vault_hal_t;
+
+/**
+ * @brief Serialized encrypted vault record persisted in encrypted vault_nvs.
+ */
+typedef struct {
+    uint32_t version;
+    uint32_t pbkdf2_iters;
+    uint32_t counter_baseline;               /**< ATECC608B counter at last valid unlock */
+    uint32_t nvs_fail_count;                 /**< Mirror failure count (defense-in-depth) */
+    uint8_t  salt[CV_VAULT_SALT_LEN];
+    uint8_t  iv[CV_VAULT_IV_LEN];
+    uint8_t  pin_verifier[CV_VAULT_VERIFIER_LEN];
+    uint8_t  ciphertext[CV_BIP39_SEED_LEN];
+    uint8_t  gcm_tag[CV_VAULT_TAG_LEN];
+} cv_vault_record_t;
+
+/**
+ * @brief Initialize the PIN vault subsystem and bind hardware SE callbacks.
+ */
+cv_vault_err_t cv_vault_init(const cv_vault_hal_t *hal);
+
+/**
+ * @brief Returns true if an encrypted master seed record exists in vault_nvs.
+ */
+bool cv_vault_is_provisioned(void);
+
+/**
+ * @brief Compute mandatory exponential backoff delay in milliseconds for
+ *        a given number of consecutive failed PIN attempts (1..7).
+ */
+uint32_t cv_vault_backoff_ms(uint32_t failed_attempts);
+
+/**
+ * @brief Provision a new wallet: encrypt the 64-byte master seed with
+ *        AES-256-GCM bound to PIN + SE050 + ATECC608B and store in vault_nvs.
+ */
+cv_vault_err_t cv_vault_provision(
+    const char *pin,
+    size_t pin_len,
+    const uint8_t master_seed[CV_BIP39_SEED_LEN]);
+
+/**
+ * @brief Verify user PIN and decrypt the 64-byte master seed into seed_out.
+ *
+ * Security invariants:
+ *  - Pre-checks hardware monotonic counter; wipes immediately if already >= 8.
+ *  - Enforces exponential backoff (including across reboots when fails > 0).
+ *  - Increments ATECC608B hardware monotonic counter BEFORE PIN verification.
+ *  - Uses constant-time verifier comparison with fault-injection double-check.
+ *  - Automatically triggers cv_vault_wipe() on the 8th failure.
+ */
+cv_vault_err_t cv_vault_unlock(
+    const char *pin,
+    size_t pin_len,
+    uint8_t seed_out[CV_BIP39_SEED_LEN],
+    uint32_t *remaining_attempts,
+    uint32_t *backoff_ms_out);
+
+/**
+ * @brief Immediately and irreversibly wipe encrypted vault_nvs and SE vault slots.
+ */
+cv_vault_err_t cv_vault_wipe(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* CV_PIN_VAULT_H */
