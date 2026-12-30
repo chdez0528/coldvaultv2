@@ -1053,12 +1053,14 @@ static size_t approve_tx(uint8_t *t, uint8_t first_amount_byte, size_t at)
     return p;
 }
 
+static int g_chip_dead;
+static int chip_ready(void) { return g_chip_dead; }
 static void test_audit_v1(void)
 {
     cv_trng_hal_t trng = { mock_se050_rng, mock_atecc_rng };
     cv_vault_hal_t h = { chip_derive, mock_atecc_derive, mock_counter_read, mock_counter_inc,
                          mock_se_wipe, mock_uid, mock_uptime, &trng,
-                         mock_nvs_load, mock_nvs_save, mock_nvs_erase, chip_enroll, NULL };
+                         mock_nvs_load, mock_nvs_save, mock_nvs_erase, chip_enroll, chip_ready };
     uint8_t seed[64], out[64];
     uint32_t rem = 0U, wait = 0U;
     randombytes_buf(seed, sizeof(seed));
@@ -1068,6 +1070,16 @@ static void test_audit_v1(void)
     CHECK(cv_vault_status() == CV_VAULT_ERR_NOT_PROVISIONED);
     CHECK(cv_vault_provision("8302", 4U, seed) == CV_VAULT_OK);
     CHECK(cv_vault_unlock("8302", 4U, out, &rem, &wait) == CV_VAULT_OK && memcmp(seed, out, 64U) == 0);
+
+    /* A dead chip is reported and costs nothing, however often the right PIN is entered */
+    uint32_t c0 = 0U, c1 = 0U;
+    (void)mock_counter_read(&c0);
+    g_chip_dead = -1;
+    for (int i = 0; i < 20; i++) { CHECK(cv_vault_unlock("8302", 4U, out, &rem, &wait) == CV_VAULT_ERR_SE_FAIL); }
+    g_chip_dead = 0;
+    (void)mock_counter_read(&c1);
+    CHECK(c0 == c1);
+    CHECK(cv_vault_unlock("8302", 4U, out, &rem, &wait) == CV_VAULT_OK);
 
     /* The chip refusing a PIN is a wrong PIN, not a chip fault */
     CHECK(cv_vault_unlock("8303", 4U, out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN && rem == 7U && wait == 1000U);

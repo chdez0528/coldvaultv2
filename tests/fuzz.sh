@@ -12,7 +12,7 @@ gcc $SAN build/fuzz/*.o -L"$P/lib" -lsecp256k1 -lsodium -lmbedcrypto -o build/fu
 python3 -I - build/fuzz/c <<'S'
 import sys,os
 d=sys.argv[1];to='d8da6bf26964af9d7eed9e03e53415d37aa96045'
-eth=bytes.fromhex('02ef83aa36a705843b9aca008506fc23ac0082520894'+to+'872386f26fc1000080c0')
+eth=bytes.fromhex('02f283aa36a705843b9aca008506fc23ac0082520894'+to+'872386f26fc1000080c0')
 erc=bytes.fromhex('02f86c0180843b9aca008506fc23ac0082ea6094'+'a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'+'80b844a9059cbb'+'00'*12+to+'00'*28+'000f4240'+'c0')
 sol=bytes([1,0,1,3])+b'\x11'*32+b'\x22'*32+bytes(32)+b'\x33'*32+bytes([1,2,2,0,1,12,2,0,0,0])+(10**9).to_bytes(8,'little')
 prev=bytes.fromhex('02000000')+b'\1'+bytes(36)+b'\0'+b'\xff'*4+b'\2'+(10**8).to_bytes(8,'little')+b'\x16\0\x14'+bytes(20)+(5*10**7).to_bytes(8,'little')+b'\x16\0\x14'+bytes(20)+bytes(4)

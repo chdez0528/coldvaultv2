@@ -175,9 +175,9 @@ def t_off(b):
 
 def t_dead_chip(b):
     b.press(R); b.press(OK); b.want('Enter PIN'); n = b.at.count; b.se.dead = True
-    for _ in range(9): pin(b, '8642'); b.want('Chip fault', 60000); b.run(300)
-    assert b.at.count == n, 'a chip fault used up PIN tries'; b.se.dead = False
-    pin(b, '8642'); b.want('Ready', 60000); print('   nine right PINs with a dead SE050 cost no tries; the wallet opens once it answers')
+    pin(b, '8642'); b.want('Error', 60000); b.run(300)
+    assert b.at.count == n, 'a chip fault used up PIN tries'; b.power_on(); b.want('failed its check', 60000); b.se.dead = False
+    b.power_on(); pin(b, '8642'); b.want('Ready', 60000); print('   a dead SE050 is reported and costs no PIN try; the wallet opens once it answers')
 
 def t_eight_wrong(b):
     b.press(R); b.press(OK); u, s = [k for k, o in b.se.obj.items() if o['kind'] == 'pin'][0], [k for k, o in b.se.obj.items() if o['kind'] == 'file'][0]

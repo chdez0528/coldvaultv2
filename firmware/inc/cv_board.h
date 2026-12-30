@@ -20,7 +20,7 @@
  * PB0 backlight (active high through Q1) */
 #define CV_DISP_WIDTH            240U
 #define CV_DISP_HEIGHT           240U
-#define CV_DISP_MADCTL           0x00U   /* 0xC0 turns the picture upside down */
+#define CV_DISP_MADCTL           0x00U   /* 0x00: ribbon of the panel at the bottom; 0xC0: at the top */
 
 /* Left to right with the buttons below the screen: SW1 back, SW2 OK, SW3 next.
  * Holding SW3 while the device starts opens the update screen. SW1 is ACTIVE HIGH and shared with BOOT0 (PH3); SW2 (PB4) and SW3

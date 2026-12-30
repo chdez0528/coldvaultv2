@@ -37,7 +37,7 @@ func TestUpdateRealFirmware(t *testing.T) {
 		}
 	}
 	until("wallet", func(st State) bool { return len(st.Assets) > 0 })
-	if a := s.State(); a.Device.Firmware != "1.0.0" || a.Assets[0].Address != "0x9858EfFD232B4033E47d90003D41EC34EcaEda94" {
+	if a := s.State(); a.Device.Firmware != "1.1.0" || a.Assets[0].Address != "0x9858EfFD232B4033E47d90003D41EC34EcaEda94" {
 		t.Fatalf("%+v %+v", a.Device, a.Assets[0])
 	}
 	if err := s.Update(img[:5000]); err == nil {

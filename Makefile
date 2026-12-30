@@ -2,6 +2,7 @@
 # make release KEY=<your private key file>    customer firmware
 # make test         wallet core under ASan and UBSan
 # make fuzz         hostile USB input for two minutes
+# make case         case parts for a 3D printer (needs numpy and scikit-image)
 # make board-test   both images on an emulated board (needs Unicorn, see tests/board)
 all:
 	firmware/build.sh
@@ -14,6 +15,10 @@ fuzz:
 board-test: all
 	python3 tests/board/test_board.py build/fw-dev
 	python3 tests/board/test_update.py build/fw-dev
+	python3 tests/board/test_leaks.py build/fw-dev
+	python3 tests/board/test_radio.py build/fw-dev
+case:
+	python3 hardware/case/check_fit.py && python3 hardware/case/make_case.py hardware/case
 clean:
 	rm -rf build
-.PHONY: all release test fuzz board-test clean
+.PHONY: all release test fuzz board-test case clean

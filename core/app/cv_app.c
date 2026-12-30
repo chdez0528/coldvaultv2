@@ -366,8 +366,14 @@ static void draw(void)
 /* ------------------------------------------------------------------ logic */
 static void new_digit(void)
 {
-    uint32_t d = 0U;   /* random start, so counting clicks reveals nothing */
-    A.digit = cv_csprng_uniform(A.pf->vault->trng, 10U, &d) ? (unsigned)d : 0U;
+    /* A random start, so counting clicks reveals nothing. The main chip's own generator is enough
+     * for this, and unlike the other chips it can never hold up the buttons. */
+    uint8_t d[16];
+    A.digit = 0U;
+    if (cv_platform_random(d, sizeof(d)) == 0) {
+        for (unsigned i = 0U; i < sizeof(d); i++) { if (d[i] < 250U) { A.digit = d[i] % 10U; break; } }
+    }
+    cv_memzero(d, sizeof(d));
 }
 static void pin_start(cv_pin_purpose_t p)
 {

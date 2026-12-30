@@ -19,7 +19,10 @@ static void cmd(uint8_t c, const uint8_t *d, size_t n)
 static void window(unsigned x, unsigned y, unsigned w, unsigned h)
 {
     const uint8_t cx[4] = { 0U, (uint8_t)x, 0U, (uint8_t)(x + w - 1U) };
-    const uint8_t cy[4] = { 0U, (uint8_t)y, 0U, (uint8_t)(y + h - 1U) };
+    /* The controller has 320 lines and the panel shows 240: upside down, those are the last ones. */
+    y += ((CV_DISP_MADCTL & 0x80U) != 0U) ? 320U - CV_DISP_HEIGHT : 0U;
+    const unsigned y2 = y + h - 1U;
+    const uint8_t cy[4] = { (uint8_t)(y >> 8), (uint8_t)y, (uint8_t)(y2 >> 8), (uint8_t)y2 };
     cmd(0x2AU, cx, 4U); cmd(0x2BU, cy, 4U);
     pin_write(GPIOA, 6U, false); pin_write(GPIOA, 4U, false);
     tx(0x2CU); flush();

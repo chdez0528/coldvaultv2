@@ -1,4 +1,4 @@
-# Security audit, firmware 1.0.0, 2026-12-30
+# Security audit, firmware 1.1.0, 2026-12-30
 
 Scope: everything in this repository that runs on the device (`core/`, `firmware/`), the update path in `app/`, and how the libraries are used. Method: line-by-line review, static analysis, tests under sanitizers, coverage-guided fuzzing, and the real ARM images running on an emulated board with models of both security chips.
 
@@ -25,6 +25,7 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 | F10 | Medium | Signatures were not checked before leaving. A glitched one can reveal the key. | Every Ethereum and Solana signature is verified first. |
 | F11 | Medium | Key operations were not blinded against power and timing leaks. | libsecp256k1 is re-randomised for every use. |
 | F12 | Medium | Found by fuzzing: an unknown command during an address check, then a bad request, crashed the device into a restart. No secret was exposed. | A refused message can no longer change the request on screen. |
+| F14 | High | New in 1.1: a security chip that stopped answering cost the owner PIN tries, and 8 of them erase the wallet. | The chip must answer before a try is counted. The screen says "Chip fault". Tested with a dead chip. |
 | F13 | Low | PINs such as 0000 or 1234 were accepted. | Refused when setting a PIN. |
 
 ## How it protects
@@ -39,19 +40,26 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 | The wires to the SE050 are tapped | SCP03: encrypted and authenticated, keys per device. |
 | The computer is infected | Every hash is computed on the device from what the screen showed. Unknown transactions are refused, never signed blind. |
 | The debug port or factory loader | Sealing sets RDP level 2, write-protects the bootloader and ignores the BOOT0 button. |
+| A false Bitcoin amount or fee | The device reads every previous transaction itself and checks its hash. It works out the change address itself. |
+| A fake token with a known name | Only listed contracts get a name and decimals. Others show as unknown. |
+| A copied device | The genuine check: a key made inside the SE050 that cannot be read, certified by the maker. |
+| Someone in the middle of the Bluetooth link | Keys are committed to before the 6-digit code is shown, so a match cannot be searched for. AES-256-GCM with strict counters stops changes and repeats. |
+| A hacked Bluetooth chip | It only passes on encrypted packets. It can block the link, but it cannot read or change it, or approve anything. |
 | Two devices get the same seed | Seeds mix three independent hardware generators and stop if one fails. |
 
 ## Checked
 
 | Check | Result |
 |---|---|
-| Core tests under ASan and UBSan (`make test`) | 397 checks pass |
+| Core tests under ASan and UBSan (`make test`) | 417 checks pass |
 | Fuzzing hostile USB input (`make fuzz`) | 4.4 million inputs, no failure. 19,463 signatures made, each only after every page was shown and OK was held |
-| Published test phrase on the ARM image | Ethereum and Solana addresses match. An independent program recovers the right signer. |
+| Published test phrase on the ARM image | Bitcoin, Ethereum and Solana addresses match. An independent program recovers the right signer. |
 | Changed code, header or signature; wrong key; damaged file; downgrade | All refused |
 | Power cut at 11 points of an update and 11 of a PIN entry | Always starts, wallet always opens |
 | Restoring flash and faking the counter between guesses | No extra tries |
 | Secrets in RAM after locking, and on both chips' wires | None |
+| Bitcoin on the ARM image | Both signatures verified by an independent library. Unproven amounts refused. |
+| Bluetooth on the ARM image | Pairing, payment, reconnecting and forgetting work. Changed, repeated and man-in-the-middle messages refused. The Bluetooth chip itself was modelled: its program was built but never run. |
 | Companion app updating the real image over the emulated USB port | Works, same wallet afterwards |
 
 Reference points: [Trezor boot stages](https://docs.trezor.io/trezor-firmware/core/misc/boot.html), [Trezor and Optiga](https://docs.trezor.io/trezor-firmware/core/misc/optiga.html), [Ledger PIN](https://donjon.ledger.com/threat-model/os-pin-security-mechanism/) and [genuineness](https://donjon.ledger.com/threat-model/device-genuineness/).
@@ -60,25 +68,29 @@ Reference points: [Trezor boot stages](https://docs.trezor.io/trezor-firmware/co
 
 | ID | Severity | Item |
 |---|---|---|
-| O1 | Must do | Bring-up on a real board: clocks, screen direction and pinout, USB, both security chips, sleep current. Use unsealed boards. SE050 policy rules and the ATECC608B lock are the riskiest guesses. |
+| O1 | Must do | Bring-up on a real board: clocks, screen direction and pinout, USB, both security chips, sleep current. Use unsealed boards. SE050 policy rules, the SE050's P-256 key and the ATECC608B lock are the riskiest guesses, then loading the Bluetooth chip and Bluetooth on Windows. |
 | O2 | Must do | Outside audit, including glitching and power analysis of the MCU. |
-| O3 | High | No proof of genuineness. A fake device cannot be told from a real one by the app. Ledger and Trezor sign a certificate into each chip at the factory. |
+| O3 | Must do | Genuineness is built, but the repository holds a **public development key**. Make your own certificate key before selling, or anyone can certify a fake. |
 | O4 | Medium | The SE050 channel keys sit in MCU flash and rely on RDP level 2. Wrapping them with the STM32's hardware key would help. TrustZone is not used. |
 | O5 | Medium | One signing key. Losing it ends updates, and leaking it lets anyone sign. Two-of-three signing would be better. |
 | O6 | Medium | The ATECC608B bus is plain, and error answers on the SE050 bus are not authenticated. Someone with a probe can cause a wrong-PIN count or an erase, but learns no secret. |
 | O7 | Low | Solana main and test networks look the same in a transaction, so the device shows only "Solana". |
-| O8 | Not built | Bitcoin (refused until the device can read the whole transaction), Bluetooth (radio held off), Shamir shares, passphrases. |
+| O8 | Low | Bitcoin, Bluetooth and genuineness are new in 1.1 and need the same outside review as the rest. |
+| O9 | Low | Each paired app sends the same identity when it reconnects, so someone nearby could recognise it. The content stays private. |
+| O10 | Low | On Base, an extra network fee cannot be known by the device. The app mentions it. |
+| O11 | Low | Real servers were not used in tests. Balances and sending on every network must be tried with small amounts. |
+| O12 | By choice | No passphrases and no Shamir shares. |
 
 ## The older ESP32 code (`chdez0528/coldvault`)
 
 | ID | Severity | Finding | Status here |
 |---|---|---|---|
-| C1 | Critical | **Bitcoin signing can be tricked.** The PC sends the display text and the hash to sign separately. Demonstrated: the screen data read "0.00001000 BTC" while the device signed an unrelated hash chosen by the attacker. | Bitcoin signing refuses. Needs on-device PSBT parsing. |
+| C1 | Critical | **Bitcoin signing can be tricked.** The PC sends the display text and the hash to sign separately. Demonstrated: the screen data read "0.00001000 BTC" while the device signed an unrelated hash chosen by the attacker. | Rebuilt in 1.1: the device reads the whole transaction and the previous ones. |
 | C2 | Critical | **"Restore" creates a new random wallet** instead of restoring. Demonstrated. | Fixed: word entry on the device, tested by restoring a wallet on a second simulated unit. |
 | C3 | Critical | **Shamir setup creates an ordinary single 12-word seed**, not shares. Demonstrated. | Refused until built. |
 | C4 | Critical | **Neither secure element is ever connected.** The setup functions are never called, the SE050 commands are not NXP's, replies are neither verified nor decrypted, and screen, buttons and USB only write log lines. It could not create a wallet on hardware. | Replaced with NXP's own library and a new ATECC608B driver. |
 | C5 | High | No ESP-IDF build file enables the crypto back ends. Keccak would silently return zeros. | Missing back ends stop the build. |
-| C6 | High | **Bluetooth pairing code can be forged.** The 6-digit code has no commitment step, so a man in the middle can search for a match in under a minute on one PC core (about 46,000 tries per second measured). The firmware's handshake also differs from the app's, so they would not connect. | Radio code removed; radio held off. |
+| C6 | High | **Bluetooth pairing code can be forged.** The 6-digit code has no commitment step, so a man in the middle can search for a match in under a minute on one PC core (about 46,000 tries per second measured). The firmware's handshake also differs from the app's, so they would not connect. | Rebuilt in 1.1 with a commitment step, see above. |
 | C7 | High | PIN attempts are counted by the MCU, which trusts unauthenticated counter replies. | Fixed here, see F2. |
 | C8 | Medium | A wipe reported success even when the secure element was never wiped. | Fixed. |
 | C9 | Medium | The glitch-protection barrier did not force a second memory read. | Fixed. |
