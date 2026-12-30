@@ -226,3 +226,48 @@ int se050_forget(uint32_t obj)
     }
     return -1;
 }
+
+#define ID_IDENTITY 0x44000001U
+int se050_identity_make(void)
+{
+    uint8_t q[6] = { 0x41U, 4U }, r[8], c[32];
+    size_t rn = sizeof(r), p = 0U;
+    if (!ready()) { return -1; }
+    put32(q + 2, ID_IDENTITY);
+    if (send(0x80U, 0x04U, 0x00U, 0x27U, q, 6U, r, &rn) != SM_OK || rn != 3U) { return -1; }
+    if (r[2] == 1U) { return 0; }
+    /* Anyone may read the public half and ask for signatures. Nobody may delete or overwrite it. */
+    c[p++] = 0x11U; c[p++] = 9U; p += policy(c + p, 0U, POLICY_OBJ_ALLOW_SIGN | POLICY_OBJ_ALLOW_READ);
+    c[p++] = 0x41U; c[p++] = 4U; put32(c + p, ID_IDENTITY); p += 4U;
+    c[p++] = 0x42U; c[p++] = 1U; c[p++] = 0x03U;       /* NIST P-256, key made by the chip */
+    return (send(0x80U, 0x01U, 0x61U, 0x00U, c, p, NULL, NULL) == SM_OK) ? 0 : -1;
+}
+/* One value under tag 0x41, short or long length form. */
+static int value(const uint8_t *r, size_t rn, uint8_t *out, size_t max, size_t *n)
+{
+    size_t h = (rn >= 4U && r[1] == 0x82U) ? 4U : ((rn >= 3U && r[1] == 0x81U) ? 3U : 2U);
+    if (rn < h || r[0] != 0x41U || rn - h > max || r[h - 1U] != (uint8_t)(rn - h)) { return -1; }
+    memcpy(out, r + h, rn - h);
+    *n = rn - h;
+    return 0;
+}
+int se050_identity_public(uint8_t out[65])
+{
+    uint8_t q[6] = { 0x41U, 4U }, r[80];
+    size_t rn = sizeof(r), n = 0U;
+    if (!ready()) { return -1; }
+    put32(q + 2, ID_IDENTITY);
+    if (send(0x80U, 0x02U, 0x00U, 0x00U, q, 6U, r, &rn) != SM_OK || value(r, rn, out, 65U, &n) != 0) { return -1; }
+    return (n == 65U && out[0] == 4U) ? 0 : -1;
+}
+int se050_identity_sign(const uint8_t hash[32], uint8_t *der, size_t *n)
+{
+    uint8_t c[6U + 3U + 34U] = { 0x41U, 4U }, r[90];
+    size_t rn = sizeof(r);
+    if (!ready()) { return -1; }
+    put32(c + 2, ID_IDENTITY);
+    c[6] = 0x42U; c[7] = 1U; c[8] = 0x21U;             /* ECDSA over a SHA-256 hash */
+    c[9] = 0x43U; c[10] = 32U; memcpy(c + 11, hash, 32U);
+    if (send(0x80U, 0x03U, 0x0CU, 0x09U, c, sizeof(c), r, &rn) != SM_OK) { return -1; }
+    return value(r, rn, der, *n, n);
+}

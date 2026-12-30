@@ -80,7 +80,7 @@ void sys_mpu(void)
 void EXTI_IRQHandler(void) { EXTI->RPR1 = 0x238U; EXTI->FPR1 = 0x238U; }
 
 /* Stop 2. Keys (PH3 high, PB4/PB5 low) or USB power (PA9) wake it. */
-void sys_stop_until_key(void)
+void sys_stop_until_key(bool ignore_usb)
 {
     static const IRQn_Type irq[4] = { EXTI3_IRQn, EXTI4_IRQn, EXTI5_IRQn, EXTI9_IRQn };
     EXTI->EXTICR[0] = (EXTI->EXTICR[0] & ~EXTI_EXTICR1_EXTI3) | (7UL << EXTI_EXTICR1_EXTI3_Pos);
@@ -93,7 +93,7 @@ void sys_stop_until_key(void)
     EXTI_IRQHandler();
     for (unsigned i = 0U; i < 4U; i++) { NVIC_ClearPendingIRQ(irq[i]); NVIC_EnableIRQ(irq[i]); }
     __disable_irq();
-    if (buttons_read() == 0U && !usb_power_present()) {
+    if (buttons_read() == 0U && (ignore_usb || !usb_power_present())) {
         SysTick->CTRL &= ~SysTick_CTRL_TICKINT_Msk;
         SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk;
         PWR->CR1 = (PWR->CR1 & ~PWR_CR1_LPMS) | PWR_CR1_LPMS_1;

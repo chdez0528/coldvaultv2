@@ -96,7 +96,7 @@ def t_known_wallet_and_signing():
     b.send(0x20, b'\0\2' + PATH_ETH + raw)
     b.want('You are sending'); assert '0.01 ETH' in b.screen
     b.press(OK, 1700); assert 'You are sending' in b.screen, 'signed without review'
-    b.press(R); b.want('0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045'); b.press(R); b.want('EVM Chain 11155111'); b.press(R); b.want('Sign?')
+    b.press(R); b.want('0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045'); b.press(R); b.want('Ethereum Sepolia (test)'); b.press(R); b.want('Sign?')
     b.press(OK, 1800); c, sig = b.recv(); assert c == 0x8020 and len(sig) == 65
     open(f('sig.txt'), 'w').write(raw.hex() + ' ' + sig.hex() + '\n')
     b.want('Signed'); b.press(OK)

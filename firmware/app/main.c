@@ -8,6 +8,9 @@
 #include "cv_layout.h"
 #include "cv_wallet_fsm.h"
 #include "mbedtls/sha256.h"
+#include <sodium/crypto_sign_ed25519.h>
+
+extern const uint8_t cv_genuine_key[32];   /* certifies identities; not the update key */
 
 #define WHITE 0xFFFFU
 #define AMBER 0xFD20U
@@ -62,14 +65,51 @@ static void enter_update(void)
     __DSB();
     sys_restart();
 }
-static const cv_app_platform_t g_pf = {
+/* ---------------------------------------------------------- genuine check */
+/* Bound to a context string, so that this key can never be made to sign anything else. */
+static int tagged(const char *tag, const uint8_t *a, size_t an, const uint8_t *b, size_t bn, uint8_t out[32])
+{
+    mbedtls_sha256_context c;
+    mbedtls_sha256_init(&c);
+    int rc = mbedtls_sha256_starts(&c, 0) | mbedtls_sha256_update(&c, (const uint8_t *)tag, strlen(tag)) |
+             mbedtls_sha256_update(&c, a, an) | mbedtls_sha256_update(&c, b, bn) | mbedtls_sha256_finish(&c, out);
+    mbedtls_sha256_free(&c);
+    return rc;
+}
+static int identity(const uint8_t nonce[32], uint8_t o[CV_IDENTITY_MAX], size_t *n)
+{
+    uint8_t h[32];
+    size_t sn = CV_IDENTITY_MAX - 138U;
+    if (device_uid(o) != 0 || se050_identity_public(o + 8) != 0) { return -1; }
+    o[73] = (g_dev.certified == 1U) ? 1U : 0U;
+    memcpy(o + 74, g_dev.cert, 64U);
+    if (tagged("ColdVault genuine check v1", o, 8U, nonce, 32U, h) != 0 || se050_identity_sign(h, o + 138, &sn) != 0) { return -1; }
+    *n = 138U + sn;
+    return 0;
+}
+static cv_app_platform_t g_pf;
+static int certify(const uint8_t cert[64])
+{
+    uint8_t id[8], key[65], h[32];
+    if (g_dev.certified == 1U || device_uid(id) != 0 || se050_identity_public(key) != 0 ||
+        tagged("ColdVault device v1", id, 8U, key, 65U, h) != 0 ||
+        crypto_sign_ed25519_verify_detached(cert, h, 32U, cv_genuine_key) != 0) { return -1; }
+    cv_device_t d = g_dev;
+    memcpy(d.cert, cert, 64U);
+    d.certified = 1U;
+    int rc = store_save(STORE_DEVICE, &d, sizeof(d));
+    if (rc == 0) { g_dev = d; g_pf.notice = NULL; }
+    cv_secure_zeroize(&d, sizeof(d));
+    return rc;
+}
+static cv_app_platform_t g_pf = {
     .vault = &g_hal, .send_packet = usb_send, .simulated = false,
 #ifdef CV_RELEASE
     .notice = NULL,
 #else
     .notice = "DEVELOPMENT BUILD. Not locked, not for real money.",
 #endif
-    .enter_update = enter_update
+    .enter_update = enter_update, .identity = identity, .certify = certify
 };
 
 /* --------------------------------------------------------- plain screens */
@@ -129,6 +169,11 @@ static void factory(void)
         g_dev.stage = 3U;
         save_device();
     }
+    if (g_dev.stage == 3U) {
+        if (se050_identity_make() != 0) { stop("The device identity could not be made."); }
+        g_dev.stage = 4U;
+        save_device();
+    }
 }
 #ifdef CV_RELEASE
 static void seal(void)
@@ -160,19 +205,22 @@ int main(void)
     int rc = store_load(STORE_DEVICE, &g_dev, sizeof(g_dev));
     if (rc < 0) { stop("The device keys are damaged."); }
     if (rc == 1) { memset(&g_dev, 0, sizeof(g_dev)); }
-    if (g_dev.stage != 3U) { factory(); }
+    if (g_dev.stage != 4U) { factory(); }
 #ifdef CV_RELEASE
     seal();
 #endif
     if (se050_open((const uint8_t (*)[16])g_dev.scp) != 0) { stop("Security chip SE050 failed its check."); }
     if (atecc_check_setup() != 0) { stop("Security chip ATECC608B failed its check."); }
 
+#ifdef CV_RELEASE
+    if (g_dev.certified != 1U) { g_pf.notice = "FACTORY: not certified yet. Do not ship."; }
+#endif
     (void)cv_app_init(&g_pf);
     usb_start();
 
     unsigned raw = 0U, stable = 0U;
     uint32_t since = sys_ms(), tick = sys_ms(), awake = sys_ms();
-    bool screen_on = true, swallow = false;
+    bool screen_on = true, swallow = false, off = false;
     for (;;) {
         usb_poll();
         uint32_t now = sys_ms();
@@ -184,7 +232,7 @@ int main(void)
                 unsigned ch = raw ^ stable;
                 stable = raw;
                 awake = now;
-                if (!screen_on) { lcd_power(true); screen_on = true; swallow = true; lcd_show(cv_fb); }
+                if (!screen_on && !cv_app_is_off()) { lcd_power(true); screen_on = true; swallow = true; lcd_show(cv_fb); }
                 if (!swallow) {                        /* the press that wakes the screen does nothing else */
                     if (ch & CV_BTN_SW1) { cv_app_key(CV_KEY_LEFT, (stable & CV_BTN_SW1) != 0U); }
                     if (ch & CV_BTN_SW2) { cv_app_key(CV_KEY_OK, (stable & CV_BTN_SW2) != 0U); }
@@ -194,15 +242,24 @@ int main(void)
             }
             cv_app_tick();
         }
-        if (cv_app_take_dirty()) {
+        bool drew = cv_app_take_dirty();
+        if (cv_app_is_off()) {
+            /* No power switch on the board: dark, off the USB bus, chip powered down, asleep. */
+            if (!off) { off = true; lcd_power(false); screen_on = false; usb_connect(false); se050_sleep(); }
+        } else if (off) {
+            off = false;
+            usb_connect(true);
+            drew = true;
+        }
+        if (drew && !off) {
             awake = sys_ms();
             if (!screen_on) { lcd_power(true); screen_on = true; }
             lcd_show(cv_fb);
         }
         if (screen_on && cv_app_can_sleep() && sys_ms() - awake >= SCREEN_OFF_MS) { lcd_power(false); screen_on = false; }
-        if (!screen_on && !usb_power_present() && cv_app_can_sleep() && buttons_read() == 0U) {
+        if (!screen_on && (off || !usb_power_present()) && cv_app_can_sleep() && buttons_read() == 0U) {
             se050_sleep();
-            sys_stop_until_key();
+            sys_stop_until_key(off);
         }
         __WFI();
     }

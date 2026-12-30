@@ -1,0 +1,70 @@
+package genuine
+
+import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"testing"
+)
+
+func answer(k *ecdsa.PrivateKey, id, nonce, cert []byte) []byte {
+	r := append(append([]byte{}, id...), elliptic.Marshal(elliptic.P256(), k.X, k.Y)...)
+	if cert == nil {
+		r = append(append(r, 0), make([]byte, 64)...)
+	} else {
+		r = append(append(r, 1), cert...)
+	}
+	s, _ := ecdsa.SignASN1(rand.Reader, k, digest("ColdVault genuine check v1", id, nonce))
+	return append(r, s...)
+}
+
+func TestGenuine(t *testing.T) {
+	pub, maker, _ := ed25519.GenerateKey(rand.Reader)
+	_, thief, _ := ed25519.GenerateKey(rand.Reader)
+	chip, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	id, n1, n2 := []byte("device01"), make([]byte, 32), make([]byte, 32)
+	rand.Read(n1)
+	rand.Read(n2)
+	want := func(name string, r, n []byte, state string) {
+		t.Helper()
+		s, err := Check(pub, r, n)
+		if s != state || (err == nil) != (state != "") {
+			t.Fatal(name, s, err)
+		}
+	}
+	bare := answer(chip, id, n1, nil)
+	want("before certification", bare, n1, "uncertified")
+	cert, err := Certify(maker, bare, n1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := answer(chip, id, n1, cert)
+	want("genuine", good, n1, "genuine")
+	want("recorded answer played again", good, n2, "")
+	want("copied certificate, other chip", answer(other, id, n1, cert), n1, "")
+	want("certificate moved to another device", answer(chip, []byte("device02"), n1, cert), n1, "")
+	forged, _ := Certify(thief, bare, n1)
+	want("someone else's certificate", answer(chip, id, n1, forged), n1, "")
+	mixed := append([]byte{}, good...)
+	copy(mixed[8:73], elliptic.Marshal(elliptic.P256(), other.X, other.Y))
+	want("swapped key", mixed, n1, "")
+	for i := range good {
+		b := append([]byte{}, good...)
+		b[i] ^= 1
+		if s, err := Check(pub, b, n1); err == nil && s != "uncertified" {
+			t.Fatal("accepted a changed byte ", i)
+		}
+	}
+	want("cut off", good[:Size], n1, "")
+	if s, _ := Check(DevKey().Public().(ed25519.PublicKey), answer(chip, id, n1, must(Certify(DevKey(), bare, n1))), n1); s != "development" {
+		t.Fatal("the public key must never count as genuine")
+	}
+}
+func must(b []byte, err error) []byte {
+	if err != nil {
+		panic(err)
+	}
+	return b
+}

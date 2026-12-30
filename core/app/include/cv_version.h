@@ -1,6 +1,6 @@
 #ifndef CV_VERSION_H
 #define CV_VERSION_H
 #define CV_VERSION_MAJOR 1U
-#define CV_VERSION_MINOR 0U
+#define CV_VERSION_MINOR 1U
 #define CV_VERSION_PATCH 0U
 #endif

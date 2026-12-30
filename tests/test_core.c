@@ -15,6 +15,7 @@
 #include <sodium.h>
 
 #include "cv_btc.h"
+#include "cv_tokens.h"
 #include "cv_coin_registry.h"
 #include "cv_entropy_bip39.h"
 #include "cv_pin_vault.h"
@@ -233,6 +234,19 @@ static size_t make_prev(uint8_t *b, uint8_t salt)
     }
     return p + 4U;
 }
+/* The table the amounts depend on: sorted by hand-made rules, so check them. */
+static void token_table(void)
+{
+    unsigned usdt_bnb = 0U;
+    for (unsigned i = 0U; i < cv_token_count; i++) {
+        const cv_token_t *t = &cv_tokens[i];
+        CHECK_QUIET(t->net <= 6U && t->decimals <= 24U && t->symbol[0] != '\0' && t->symbol[11] == '\0');
+        if (i > 0U) { CHECK_QUIET(t->net > t[-1].net || (t->net == t[-1].net && memcmp(t->address, t[-1].address, 20U) > 0)); }
+        for (unsigned j = 0U; j < i; j++) { CHECK_QUIET(cv_tokens[j].net != t->net || strcmp(cv_tokens[j].symbol, t->symbol) != 0); }
+        if (t->net == 1U && t->address[0] == 0x55U && t->address[1] == 0xD3U && strcmp(t->symbol, "USDT") == 0) { usdt_bnb += t->decimals; }
+    }
+    CHECK(cv_token_count > 1000U && usdt_bnb == 18U);
+}
 static void btc_payment(const cv_coin_adapter_t *btc, const cv_hd_key_t *acct)
 {
     uint8_t prev[600], txid[32], tx[256], keep;
@@ -311,6 +325,7 @@ static void test_coins_and_signing(void)
     size_t sig_len = sizeof(sig);
     CHECK(cv_hd_derive_path(seed, CV_CURVE_SECP256K1, btc84_path, 3U, &acct) == CV_CRYPTO_OK);
     btc_payment(btc, &acct);
+    token_table();
     CHECK(sodium_is_zero(sig, sizeof(sig)));
 
     /* --- ETH EIP-1559 + ERC-20 + uint256 Spoofing Prevention --- */

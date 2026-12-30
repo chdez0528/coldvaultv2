@@ -34,7 +34,7 @@ func main() {
 	}
 	s := wallet.New(filepath.Join(base, "ColdVault"))
 	if *rpc != "" {
-		s.Testing.Eth.URL, s.Testing.Sol.URL = *rpc, *rpc
+		s.Testing.Evm[0].URL, s.Testing.Sol.URL, s.Testing.Btc.URL = *rpc, *rpc, *rpc
 	}
 	go s.Run(context.Background())
 

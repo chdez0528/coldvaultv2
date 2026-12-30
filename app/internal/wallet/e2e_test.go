@@ -1,12 +1,15 @@
 package wallet
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -198,13 +201,84 @@ func (p *person) restore(words []string, pin string) {
 
 /* ---- a tiny blockchain that checks what it is sent ---- */
 
+// Two outputs we own: 0.5 tBTC on the first address, 0.25 on change address 1.
+func (n *node) bitcoin(w http.ResponseWriter, r *http.Request) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	p := r.URL.Path
+	is := func(a string) bool { return a != "" && strings.Contains(p, a) }
+	owned := map[string]int{n.btc0: 0, n.btc1: 1}
+	switch {
+	case p == "/tx":
+		b, _ := io.ReadAll(r.Body)
+		n.btcSent = string(b)
+		fmt.Fprint(w, btcID(string(b)))
+	case p == "/fee-estimates":
+		fmt.Fprint(w, `{"1":30,"3":10,"6":4}`)
+	case is("/raw"):
+		b, _ := hex.DecodeString(n.funding)
+		w.Write(b)
+	case is("/status"):
+		fmt.Fprint(w, `{"confirmed":true}`)
+	case is(n.btc0) || is(n.btc1):
+		i := owned[n.btc1]
+		if is(n.btc0) {
+			i = 0
+		}
+		if is("/utxo") {
+			fmt.Fprintf(w, `[{"txid":%q,"vout":%d,"value":%d,"status":{"confirmed":true}}]`, btcID(n.funding), i, []int{50000000, 25000000 + n.lie}[i])
+			return
+		}
+		fmt.Fprint(w, `{"chain_stats":{"funded_txo_count":1,"spent_txo_count":0},"mempool_stats":{}}`)
+	default:
+		fmt.Fprint(w, `{"chain_stats":{"funded_txo_count":0,"spent_txo_count":0},"mempool_stats":{}}`)
+	}
+}
+
+// btcID hashes a transaction without its witness.
+func btcID(raw string) string {
+	b, _ := hex.DecodeString(raw)
+	if b[4] == 0 { // our own spend: 2 inputs, witness 107 bytes each at most
+		b = stripWitness(b)
+	}
+	h := sha256.Sum256(b)
+	h = sha256.Sum256(h[:])
+	for i, j := 0, 31; i < j; i, j = i+1, j-1 {
+		h[i], h[j] = h[j], h[i]
+	}
+	return hex.EncodeToString(h[:])
+}
+func stripWitness(b []byte) []byte {
+	p := 7 + int(b[6])*41
+	outs := int(b[p])
+	p++
+	for ; outs > 0; outs-- {
+		p += 9 + int(b[p+8])
+	}
+	return append(append(append([]byte{}, b[:4]...), b[6:p]...), b[len(b)-4:]...)
+}
+func funding(a, b []byte) string { // one odd input, two outputs, with a witness
+	t := append([]byte{2, 0, 0, 0, 0, 1, 1}, bytes.Repeat([]byte{9}, 36)...)
+	t = append(t, 0, 255, 255, 255, 255, 2)
+	t = append(append(binary.LittleEndian.AppendUint64(t, 50000000), byte(len(a))), a...)
+	t = append(append(binary.LittleEndian.AppendUint64(t, 25000000), byte(len(b))), b...)
+	return hex.EncodeToString(append(t, 1, 2, 7, 7, 0, 0, 0, 0))
+}
+
 type node struct {
 	mu      sync.Mutex
 	sent    []string
 	chainID string
+
+	btc0, btc1, funding, btcSent string
+	lie                          int // sats the server adds to the second coin
 }
 
 func (n *node) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "GET" || r.URL.Path == "/tx" {
+		n.bitcoin(w, r)
+		return
+	}
 	var q struct {
 		Method string
 		Params []any
@@ -215,12 +289,15 @@ func (n *node) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	res := map[string]any{
 		"eth_chainId": n.chainID, "eth_getBalance": "0xde0b6b3a7640000", "eth_getTransactionCount": "0x7",
 		"eth_getBlockByNumber": map[string]string{"baseFeePerGas": "0x3b9aca00"}, "eth_maxPriorityFeePerGas": "0x5f5e100",
-		"eth_estimateGas": "0x5208", "eth_call": "0x" + strings.Repeat("0", 58) + "4c4b40",
+		"eth_estimateGas": "0x5208", "eth_call": "0x" + fmt.Sprintf("%064x%064x%064x%064x%064x%064x%064x", 32, 1, 32, 1, 64, 32, 5000000),
 		"eth_getTransactionReceipt": map[string]string{"status": "0x1"},
 		"getBalance":                map[string]any{"value": 2000000000},
 		"getLatestBlockhash":        map[string]any{"value": map[string]string{"blockhash": "4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM"}},
 		"getSignatureStatuses":      map[string]any{"value": []any{map[string]any{"err": nil, "confirmationStatus": "confirmed"}}},
 	}[q.Method]
+	if q.Method == "eth_call" && !strings.Contains(fmt.Sprint(q.Params), "0x82ad56cb") {
+		res = "0x" + fmt.Sprintf("%064x", 5000000)
+	}
 	if q.Method == "eth_sendRawTransaction" || q.Method == "sendTransaction" {
 		n.sent = append(n.sent, q.Params[0].(string))
 		res = fmt.Sprintf("0xhash%d", len(n.sent))
@@ -315,8 +392,11 @@ func service(t *testing.T, addr string, n *node) *Service {
 	srv := httptest.NewServer(n)
 	t.Cleanup(srv.Close)
 	s := New(t.TempDir())
-	s.Testing.Eth.URL, s.Testing.Sol.URL = srv.URL, srv.URL
-	s.Main.Eth.URL, s.Main.Sol.URL = "http://127.0.0.1:1", "http://127.0.0.1:1"
+	s.Testing.Evm[0].URL, s.Testing.Sol.URL, s.Testing.Btc.URL = srv.URL, srv.URL, srv.URL
+	s.Main.Sol.URL, s.Main.Btc.URL = "http://127.0.0.1:1", "http://127.0.0.1:1"
+	for _, e := range s.Main.Evm {
+		e.URL = "http://127.0.0.1:1"
+	}
 	s.Dial = func() (*device.Device, error) { return device.Open(addr) }
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
@@ -335,9 +415,9 @@ func TestWholeWallet(t *testing.T) {
 		t.Fatalf("fresh device: %+v", st)
 	}
 	words := p.create("1357")
-	until(t, "balances", func() bool { st := s.State(); return len(st.Assets) == 3 && st.Assets[2].Balance != "" })
+	until(t, "balances", func() bool { st := s.State(); return len(st.Assets) == 4 && st.Assets[3].Balance != "" })
 	st := s.State()
-	if st.Assets[0].Balance != "1" || st.Assets[1].Balance != "2" || st.Assets[2].Balance != "5" {
+	if st.Assets[0].Balance != "1" || st.Assets[1].Balance != "2" || st.Assets[2].Balance != "0" || st.Assets[3].Balance != "5" {
 		t.Fatalf("balances %+v", st.Assets)
 	}
 	if err := s.SetNetwork("mainnet"); err == nil {
@@ -380,7 +460,7 @@ func TestWholeWallet(t *testing.T) {
 	until(t, "confirmation", func() bool { a := s.State().Activity; return len(a) == 1 && a[0].Status == "confirmed" })
 
 	// Token
-	if q, err = s.Prepare(ctx, st.Assets[2].ID, to, "max"); err != nil || q.Amount != "5" {
+	if q, err = s.Prepare(ctx, st.Assets[3].ID, to, "max"); err != nil || q.Amount != "5" {
 		t.Fatal(q, err)
 	}
 	tx = q.eth
@@ -431,6 +511,8 @@ func TestWholeWallet(t *testing.T) {
 	}
 	p.press(ok)
 
+	payBitcoin(t, p, s, n, st.Assets[2].Address)
+
 	// Address check
 	go func() { res <- s.Verify("eth") }()
 	p.want("Your address")
@@ -470,14 +552,79 @@ func TestWholeWallet(t *testing.T) {
 	time.Sleep(1200 * time.Millisecond)
 	p.pin("1357")
 	p.want("ColdVault")
-	until(t, "unlock", func() bool { a := s.State().Assets; return len(a) == 3 && a[0].Address == me && a[1].Address == sol })
+	until(t, "unlock", func() bool { a := s.State().Assets; return len(a) == 4 && a[0].Address == me && a[1].Address == sol })
 	p.port.Unplug()
 
 	// The written words bring the same wallet back on another device
 	p2 := newPerson(t, t.TempDir(), addr)
 	p2.restore(words, "4826")
-	until(t, "restored wallet", func() bool { a := s.State().Assets; return len(a) == 3 && a[0].Address == me && a[1].Address == sol })
+	until(t, "restored wallet", func() bool { a := s.State().Assets; return len(a) == 4 && a[0].Address == me && a[1].Address == sol })
 	p2.port.Unplug()
+}
+
+// Pays 0.6 of our 0.75 test coins, so both inputs and a change output are needed.
+func payBitcoin(t *testing.T, p *person, s *Service, n *node, first string) {
+	ctx, res := context.Background(), make(chan error, 1)
+	acct := s.account()
+	a, _ := s.Testing.Btc.Script(first)
+	change := acct.Change(1)
+	b, _ := s.Testing.Btc.Script(change)
+	n.mu.Lock()
+	n.btc0, n.btc1, n.funding = first, change, funding(a, b)
+	n.mu.Unlock()
+	const to = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
+	send := func(sure bool) error {
+		q, err := s.Prepare(ctx, "btc", to, "0.6")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 11 + 2*68 + 31 + 31 vbytes at 10 sat
+		if q.Amount != "0.6" || q.Fee != "0.00002091" || len(q.btc.In) != 2 || q.btc.Change != 15000000-2091+uint64(n.lie) {
+			t.Fatalf("%+v %+v", q, q.btc)
+		}
+		go func() { _, err := s.Send(ctx, q.ID); res <- err }()
+		if !sure {
+			return <-res
+		}
+		p.want("Review")
+		for i := 0; i < 3; i++ {
+			p.press(right)
+		}
+		p.want("Sign?")
+		p.hold(ok, 1700)
+		err = <-res
+		p.want("Signed")
+		p.press(ok)
+		return err
+	}
+	if err := send(true); err != nil {
+		t.Fatal(err)
+	}
+	if n.btcSent == "" || !strings.Contains(n.btcSent, "0014751e76e8199196d454941c45d1b3a323f1433bd6") {
+		t.Fatal("wrong transaction sent")
+	}
+	if os.Getenv("CV_DUMP") != "" {
+		fmt.Println("BTC", n.funding, n.btcSent)
+	}
+	// A server that overstates a coin makes us build a payment the device sees through.
+	n.btcSent = ""
+	n.lie = 16000000
+	if err := send(false); err == nil || n.btcSent != "" {
+		t.Fatal("the device signed an amount it had not checked: ", err)
+	}
+	n.lie = 0
+	for _, bad := range [][2]string{{"bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", "0.1"}, {to, "1"}, {to, "0.000001"}, {to, "0.123456789"}, {first, "0.1"}} {
+		if _, err := s.Prepare(ctx, "btc", bad[0], bad[1]); err == nil {
+			t.Fatal("accepted ", bad)
+		}
+	}
+	// The used address is retired: the next one is offered, and the device agrees with it.
+	go func() { res <- s.Verify("btc") }()
+	p.want("Your address")
+	p.press(ok)
+	if err := <-res; err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestEightWrongPINsErase(t *testing.T) {

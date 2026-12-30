@@ -17,11 +17,12 @@
 #define GREEN 0x4EE9U
 #define BLACK 0x0000U
 #define BACK_HOLD_MS 900U
+#define OFF_HOLD_MS  2000U          /* right button, off and on */
 #define SETUP_TIMEOUT_MS 900000U    /* words must not stay on a forgotten screen */
 
 typedef enum {
     S_HALT, S_WELCOME, S_INTRO, S_WORD, S_VERIFY, S_COUNT, S_TYPE, S_PIN, S_HOME, S_ERASE,
-    S_REVIEW, S_ADDRESS, S_NOTE, S_WIPED, S_DAMAGED, S_UPDATE
+    S_REVIEW, S_ADDRESS, S_NOTE, S_WIPED, S_DAMAGED, S_UPDATE, S_OFF
 } scr_t;
 typedef enum { D_NONE, D_PIN } deferred_t;
 
@@ -296,6 +297,7 @@ static void draw(void)
                 cv_gfx_center(92, 4, "Ready", GREEN);
                 cv_gfx_center(146, 1, "Use the ColdVault app to send", GREY);
                 cv_gfx_center(160, 1, "and receive", GREY);
+                cv_gfx_center(190, 1, "Hold > to switch off", GREY);
             } else { menu(m, 3U); }
             break;
         }
@@ -313,6 +315,7 @@ static void draw(void)
             frame(A.note1, A.note_color, NULL, "OK", NULL);
             (void)cv_gfx_wrap(18, 70, 2, 208, A.note2, WHITE);
             break;
+        case S_OFF: cv_gfx_clear(BLACK); break;
         case S_WIPED:
             frame("Device erased", RED, NULL, "hold OK", NULL);
             (void)cv_gfx_wrap(18, 60, 2, 208, "Too many wrong PINs. Restore with your written words.", WHITE);
@@ -480,6 +483,21 @@ static void erase(void)
     enter_state();
 }
 
+/* Not during setup: the words on screen may not be written down yet. */
+static bool may_switch_off(void)
+{
+    return A.deferred == D_NONE && (A.fsm.state != CV_STATE_ONBOARDING || A.scr == S_WELCOME || A.scr == S_DAMAGED) && A.scr != S_OFF;
+}
+static void switch_off(void)
+{
+    if (A.pending != 0U) { fail(-4, "Switched off"); }
+    cv_memzero(A.pin, sizeof(A.pin));
+    A.pin_len = 0U;
+    A.pin_msg[0] = '\0';
+    if (A.fsm.state != CV_STATE_ONBOARDING) { cv_fsm_lock_and_wipe_ram(&A.fsm); }
+    to(S_OFF);
+}
+
 static void press(cv_key_t k)        /* short press */
 {
     const cv_trng_hal_t *rng = A.pf->vault->trng;
@@ -559,6 +577,8 @@ static void press(cv_key_t k)        /* short press */
 static void hold(cv_key_t k, uint32_t ms)
 {
     A.dirty = true;
+    if (k == CV_KEY_RIGHT) { if (A.scr == S_OFF) { enter_state(); } else if (may_switch_off()) { switch_off(); } return; }
+    if (A.scr == S_OFF) { return; }
     if (k == CV_KEY_LEFT) {
         switch (A.scr) {
             case S_INTRO: case S_COUNT: setup_abort(); break;
@@ -669,6 +689,7 @@ static void host_sign(const uint8_t *d, size_t n)
 }
 static void host_message(const cv_wire_msg_t *m)
 {
+    if (A.scr == S_OFF) { refuse(-7, "The device is switched off. Hold its right button to start it"); return; }
     bool unlocked = (A.fsm.state == CV_STATE_IDLE || A.fsm.state == CV_STATE_REVIEW_TX) && A.fsm.seed_loaded;
     if (m->cmd_id == CV_APP_PING) {
         uint8_t r[15] = { CV_APP_PROTO };
@@ -707,6 +728,19 @@ static void host_message(const cv_wire_msg_t *m)
         reply(CV_APP_UPDATE | 0x8000U, NULL, 0U);
         return;
     }
+    if (m->cmd_id == CV_APP_IDENTITY || m->cmd_id == CV_APP_CERTIFY) {
+        uint8_t out[CV_IDENTITY_MAX];
+        size_t n = 0U;
+        bool ask = m->cmd_id == CV_APP_IDENTITY;
+        if ((ask ? (void *)A.pf->identity : (void *)A.pf->certify) == NULL) { refuse(-6, "This device has no identity"); return; }
+        if (A.pending != 0U || A.deferred != D_NONE) { refuse(-5, "The device is busy"); return; }
+        if (m->payload_len != (ask ? 32U : 64U)) { refuse(-1, "Bad request"); return; }
+        int rc = ask ? A.pf->identity(m->payload, out, &n) : A.pf->certify(m->payload);
+        if (rc != 0) { refuse(-6, ask ? "The security chip did not answer" : "Certificate refused"); return; }
+        reply((uint16_t)(m->cmd_id | 0x8000U), out, n);
+        A.dirty = true;                                /* the first screen may show a notice about it */
+        return;
+    }
     if (m->cmd_id != CV_APP_ADDRESS && m->cmd_id != CV_APP_SIGN && m->cmd_id != CV_APP_ACCOUNT && m->cmd_id != CV_APP_PREV) { refuse(-1, "Unknown command"); return; }
     if (A.fsm.state != CV_STATE_IDLE || !A.fsm.seed_loaded || A.scr == S_ERASE || A.scr == S_UPDATE || A.scr == S_ADDRESS) {
         refuse(-5, unlocked ? "The device is busy" : "Unlock the device first");
@@ -736,7 +770,7 @@ void cv_app_key(cv_key_t key, bool down)
     A.down[key] = down;
     A.last_key = now();
     if (down) { A.down_ms[key] = (uint32_t)now(); A.fired[key] = false; return; }
-    if (!A.fired[key]) { press(key); }
+    if (!A.fired[key] && A.scr != S_OFF) { press(key); }
     A.dirty = true;
 }
 void cv_app_tick(void)
@@ -752,10 +786,10 @@ void cv_app_tick(void)
     if (A.fsm.state != before) { if (A.pending != 0U) { fail(-2, "Timed out"); } enter_state(); }
     if (A.scr == S_ADDRESS && now() - A.fsm.last_activity_ms > CV_REVIEW_TIMEOUT_MS) { fail(-2, "Timed out"); enter_state(); }
     for (unsigned k = 0U; k < 3U; k++) {
-        uint32_t need = (k == CV_KEY_OK) ? CV_BTN_CONFIRM_HOLD_MS : BACK_HOLD_MS, held = (uint32_t)now() - A.down_ms[k];
+        uint32_t need = (k == CV_KEY_OK) ? CV_BTN_CONFIRM_HOLD_MS : ((k == CV_KEY_RIGHT) ? OFF_HOLD_MS : BACK_HOLD_MS), held = (uint32_t)now() - A.down_ms[k];
         if (A.down[k] && !A.fired[k]) {
             if (k == CV_KEY_OK && A.scr == S_REVIEW) { A.dirty = true; }
-            if (held >= need && k != CV_KEY_RIGHT) { A.fired[k] = true; hold((cv_key_t)k, held); }
+            if (held >= need) { A.fired[k] = true; hold((cv_key_t)k, held); }
         }
     }
     if (A.scr == S_PIN && A.wait_until != 0U) {
@@ -772,8 +806,10 @@ void cv_app_rx(const uint8_t pkt[64])
     if (rc == CV_WIRE_OK) { host_message(&m); }
     else if (rc != CV_WIRE_MORE) { refuse(-1, "Bad packet"); }
 }
+bool cv_app_is_off(void) { return A.scr == S_OFF; }
 bool cv_app_can_sleep(void)
 {
+    if (A.scr == S_OFF) { return !A.down[0] && !A.down[1] && !A.down[2]; }
     if (A.pending != 0U || A.deferred != D_NONE || A.down[0] || A.down[1] || A.down[2]) { return false; }
     return A.scr == S_WELCOME || A.scr == S_WIPED || A.scr == S_HALT || A.scr == S_DAMAGED ||
            (A.scr == S_PIN && A.fsm.state == CV_STATE_LOCKED && A.pin_len == 0U && A.wait_until <= now());

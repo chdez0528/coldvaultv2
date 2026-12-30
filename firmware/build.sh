@@ -13,9 +13,11 @@ FLOOR="${FLOOR:-1.0.0}"
 if [ "$MODE" = release ]; then
   [ -n "$2" ] && [ -f "${PUB:=firmware/keys/release_key.c}" ] || { echo "Make your key first:  coldvault-sign keygen <private file> firmware/keys/release_key.c"; exit 1; }
   "$O/sign" devkey "$O/dev.c"; ! cmp -s "$O/dev.c" "$PUB" || { echo "That is the public development key"; exit 1; }
+  [ -f "${GENUINE:=firmware/keys/genuine_key.c}" ] || { echo "Make the certificate key first:  coldvault-sign genuine-key <private file> firmware/keys/genuine_key.c app/internal/genuine/maker.pub"; exit 1; }
+  "$O/sign" devgenuine "$O/devg.c"; ! cmp -s "$O/devg.c" "$GENUINE" || { echo "That is the public development certificate key"; exit 1; }
   KEY="$PUB"; PRIV="$2"; REL=-DCV_RELEASE
 else
-  "$O/sign" devkey "$O/dev_key.c"; KEY="$O/dev_key.c"; PRIV=dev; REL=
+  "$O/sign" devkey "$O/dev_key.c"; KEY="$O/dev_key.c"; PRIV=dev; REL=; GENUINE="$O/dev_genuine.c"; "$O/sign" devgenuine "$GENUINE"
 fi
 BASE="--target=thumbv8m.main-none-eabi -mcpu=cortex-m33 -mfloat-abi=soft -mthumb -Os -g -std=gnu11 -ffreestanding -nostdlibinc -fno-builtin-memcpy -ffunction-sections -fdata-sections -fno-common -DNDEBUG -DSTM32U585xx $REL"
 OWN="-Wall -Wextra -Werror -Wshadow -fstack-protector-strong"
@@ -35,6 +37,7 @@ for d in a b; do
 done
 cc b firmware/boot/main.c $OWN -DCV_BOOT
 rm "$O/a/image.o"
+cc a "$GENUINE" $OWN
 for f in firmware/app/*.c firmware/port/*.c core/app/cv_app.c core/crypto/*.c core/storage/*.c core/coins/*.c core/state_machine/*.c core/ui_flow/*.c; do cc a "$f" $OWN; done
 for f in core/trezor_crypto/src/*.c third_party/se05x/apdu/*.c third_party/se05x/apdu/scp03/*.c third_party/se05x/t1oi2c/*.c; do cc a "$f" -w; done
 for f in aes cipher cipher_wrap cmac constant_time gcm hkdf md pkcs5 ripemd160 sha512; do cc a "$S/mbedtls/library/$f.c" -w -I"$S/mbedtls/library"; done

@@ -53,7 +53,7 @@ typedef enum {
  *        is enabled by the FSM.
  */
 typedef struct {
-    char     network[32];                             /**< e.g. "Bitcoin SegWit", "Ethereum", "Solana" */
+    char     network[40];                             /**< e.g. "Bitcoin SegWit", "Ethereum", "Solana" */
     char     token_symbol[16];                        /**< e.g. "BTC", "ETH", "USDC", "SOL" */
     char     recipient[CV_CLEAR_MAX_TEXT];            /**< Checksummed / Bech32 / Base58 address */
     char     amount[48];                              /**< Human-readable amount string */

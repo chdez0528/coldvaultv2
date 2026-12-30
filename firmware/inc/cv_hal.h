@@ -16,7 +16,7 @@ uint64_t sys_ms64(void);
 void     sys_delay_ms(uint32_t ms);
 void     sys_delay_us(uint32_t us);
 void     sys_restart(void) __attribute__((noreturn));
-void     sys_stop_until_key(void);   /* deepest sleep that keeps RAM */
+void     sys_stop_until_key(bool ignore_usb);   /* deepest sleep that keeps RAM */
 void     sys_mpu(void);
 void     pin_mode(GPIO_TypeDef *p, unsigned n, unsigned mode, unsigned af, bool od, unsigned pull);
 void     pin_write(GPIO_TypeDef *p, unsigned n, bool v);
@@ -49,6 +49,7 @@ bool     flash_is_sealed(void);
 /* usb.c */
 void     usb_start(void);
 void     usb_poll(void);
+void     usb_connect(bool on);           /* leave or rejoin the bus */
 void     usb_send(const uint8_t pkt[64]);
 bool     usb_busy(void);                 /* packets still queued */
 bool     usb_active(void);               /* enumerated by a computer */

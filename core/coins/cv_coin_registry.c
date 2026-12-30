@@ -9,6 +9,7 @@
 
 #include "cv_coin_registry.h"
 #include "cv_btc.h"
+#include "cv_tokens.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -299,11 +300,11 @@ static bool format_u256_be_dec(const uint8_t *be, size_t len, char *out, size_t 
  * @brief Format a big-endian wei amount (0..32 bytes) cleanly into out without
  *        ever dropping high-order bytes (> UINT64_MAX).
  */
-static void format_eth_wei_u256(const uint8_t *be, size_t len, char *out, size_t out_max)
+static void format_eth_wei_u256(const uint8_t *be, size_t len, const char *coin, char *out, size_t out_max)
 {
     char dec[80];
     if (!format_u256_be_dec(be, len, dec, sizeof(dec))) {
-        snprintf(out, out_max, "OVERFLOW ETH");
+        snprintf(out, out_max, "OVERFLOW %s", coin);
         return;
     }
     size_t dlen = strlen(dec);
@@ -319,7 +320,7 @@ static void format_eth_wei_u256(const uint8_t *be, size_t len, char *out, size_t
             end--;
         }
         frac[end] = '\0';
-        snprintf(out, out_max, "0.%s ETH", frac);
+        snprintf(out, out_max, "0.%s %s", frac, coin);
     } else {
         /* >= 1 ETH: split integer and fractional ETH (up to 6 frac digits) */
         size_t int_len = dlen - 18U;
@@ -333,9 +334,9 @@ static void format_eth_wei_u256(const uint8_t *be, size_t len, char *out, size_t
             size_t end = 18U;
             while (end > 1U && frac[end - 1U] == '0') { end--; }
             frac[end] = '\0';
-            snprintf(out, out_max, "%s.%s ETH", int_part, frac);
+            snprintf(out, out_max, "%s.%s %s", int_part, frac, coin);
         } else {
-            snprintf(out, out_max, ">10^30 ETH");
+            snprintf(out, out_max, ">10^30 %s", coin);
         }
     }
 }
@@ -484,19 +485,25 @@ static bool validate_eth_access_list(const uint8_t *al_buf, size_t al_len)
     return true;
 }
 
-/* Tokens whose decimals the device knows itself. Anything else shows raw units. */
-typedef struct { uint64_t chain; const char *address; const char *symbol; unsigned decimals; } cv_token_t;
-static const cv_token_t g_tokens[] = {
-    { 1ULL,        "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "USDC", 6U },
-    { 1ULL,        "0xdAC17F958D2ee523a2206206994597C13D831ec7", "USDT", 6U },
-    { 11155111ULL, "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238", "USDC (test)", 6U },
+/* Tokens whose decimals the device knows itself (cv_tokens.c). Anything else shows raw units. */
+static const cv_evm_net_t g_nets[] = {
+    { 1ULL,        "Ethereum Mainnet",  "ETH",  100000000000000000ULL,  NULL },
+    { 56ULL,       "BNB Smart Chain",   "BNB",  50000000000000000ULL,   NULL },
+    { 137ULL,      "Polygon",           "POL",  5000000000000000000ULL, NULL },
+    { 42161ULL,    "Arbitrum One",      "ETH",  10000000000000000ULL,   NULL },
+    { 43114ULL,    "Avalanche C-Chain", "AVAX", 500000000000000000ULL,  NULL },
+    { 8453ULL,     "Base",              "ETH",  10000000000000000ULL,   " + small L1 fee" },
+    { 11155111ULL, "Ethereum Sepolia (test)", "ETH", 100000000000000000ULL, NULL },
 };
-static const cv_token_t *find_token(uint64_t chain, const char *eip55)
+static const cv_evm_net_t *find_net(uint64_t id)
 {
-    for (size_t i = 0U; i < sizeof(g_tokens) / sizeof(g_tokens[0]); i++) {
-        if (g_tokens[i].chain == chain && strcmp(g_tokens[i].address, eip55) == 0) {
-            return &g_tokens[i];
-        }
+    for (size_t i = 0U; i < sizeof(g_nets) / sizeof(g_nets[0]); i++) { if (g_nets[i].id == id) { return &g_nets[i]; } }
+    return NULL;
+}
+static const cv_token_t *find_token(const cv_evm_net_t *net, const uint8_t address[20])
+{
+    for (unsigned i = 0U; net != NULL && i < cv_token_count; i++) {
+        if (&g_nets[cv_tokens[i].net] == net && memcmp(cv_tokens[i].address, address, 20U) == 0) { return &cv_tokens[i]; }
     }
     return NULL;
 }
@@ -589,11 +596,12 @@ static cv_coin_err_t eth_parse_tx(
         return CV_COIN_ERR_BLIND_SIGN_REFUSED;
     }
 
-    snprintf(summary->network, sizeof(summary->network),
-             (chain_id == 1ULL) ? "Ethereum Mainnet" : "EVM Chain %llu",
-             (unsigned long long)chain_id);
+    const cv_evm_net_t *net = find_net(chain_id);
+    const char *coin = (net != NULL) ? net->coin : "coins";    /* an unknown network's coin has no name here */
+    if (net != NULL) { snprintf(summary->network, sizeof(summary->network), "%s", net->name); }
+    else { snprintf(summary->network, sizeof(summary->network), "Unknown, ID %llu", (unsigned long long)chain_id); }
 
-    /* Overflow-safe max fee computation (flag CV_WARN_HIGH_FEE if > 0.1 ETH) */
+    /* Overflow-safe max fee computation (flag CV_WARN_HIGH_FEE above the network's limit) */
     if (flens[3] > 8U) {
         summary->warning_flags |= CV_WARN_HIGH_FEE;
         snprintf(summary->fee, sizeof(summary->fee), "HIGH FEE (>2^64 wei)");
@@ -604,7 +612,7 @@ static cv_coin_err_t eth_parse_tx(
             snprintf(summary->fee, sizeof(summary->fee), "HIGH FEE (overflow)");
         } else {
             uint64_t total_fee_wei = max_fee * gas_limit;
-            if (total_fee_wei > 100000000000000000ULL) { /* > 0.1 ETH */
+            if (total_fee_wei > ((net != NULL) ? net->high_fee : 10000000000000000ULL)) {
                 summary->warning_flags |= CV_WARN_HIGH_FEE;
             }
             uint8_t fee_be[8];
@@ -612,8 +620,8 @@ static cv_coin_err_t eth_parse_tx(
                 fee_be[i] = (uint8_t)(total_fee_wei >> (56U - (8U * i)));
             }
             char eth[40];
-            format_eth_wei_u256(fee_be, sizeof(fee_be), eth, sizeof(eth));
-            snprintf(summary->fee, sizeof(summary->fee), "Max %s", eth);
+            format_eth_wei_u256(fee_be, sizeof(fee_be), coin, eth, sizeof(eth));
+            snprintf(summary->fee, sizeof(summary->fee), "Max %s%s", eth, (net != NULL && net->extra_fee != NULL) ? net->extra_fee : "");
         }
     }
 
@@ -622,9 +630,9 @@ static cv_coin_err_t eth_parse_tx(
     static const uint8_t SEL_APPROVE[4]  = { 0x09U, 0x5eU, 0xa7U, 0xb3U };
 
     if (data_len == 0U) {
-        snprintf(summary->token_symbol, sizeof(summary->token_symbol), "ETH");
+        snprintf(summary->token_symbol, sizeof(summary->token_symbol), "%s", coin);
         eth_format_eip55(to, summary->recipient, sizeof(summary->recipient));
-        format_eth_wei_u256(fields[6], flens[6], summary->amount, sizeof(summary->amount));
+        format_eth_wei_u256(fields[6], flens[6], coin, summary->amount, sizeof(summary->amount));
     } else if (data_len == 68U &&
                (memcmp(data, SEL_TRANSFER, 4U) == 0 || memcmp(data, SEL_APPROVE, 4U) == 0)) {
         /* Refuse hidden ETH value attached to an ERC-20 call */
@@ -667,7 +675,7 @@ static cv_coin_err_t eth_parse_tx(
         } else {
             /* Format full 256-bit ERC-20 amount without truncating high bytes */
             char dec[80];
-            const cv_token_t *tok = find_token(chain_id, contract_eip55);
+            const cv_token_t *tok = find_token(net, to);
             bool dec_ok = format_u256_be_dec(data + 36U, 32U, dec, sizeof(dec));
             if (dec_ok && tok != NULL &&
                 format_token(dec, tok, summary->amount, sizeof(summary->amount))) {

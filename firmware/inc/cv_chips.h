@@ -12,9 +12,11 @@ int  store_erase(int which);
 
 /* Per-device state, written during factory setup. */
 typedef struct {
-    uint32_t stage;                  /* 1 keys chosen, 2 SE050 keyed, 3 all done */
+    uint32_t stage;                  /* 1 keys chosen, 2 SE050 keyed, 3 ATECC keyed, 4 all done */
     uint32_t pin_object;             /* SE050 object pair of the current wallet */
     uint8_t  scp[3][16];             /* this device's SE050 channel keys: ENC, MAC, DEK */
+    uint32_t certified;
+    uint8_t  cert[64];               /* the maker's signature over this device's identity */
 } cv_device_t;
 
 /* se050.c */
@@ -25,6 +27,10 @@ int  se050_random(uint8_t *out, size_t len);
 int  se050_enroll(uint32_t object, const uint8_t *pin_key, size_t n);
 int  se050_derive(uint32_t object, const uint8_t *pin_key, size_t n, uint8_t out[32]); /* 1 = PIN refused */
 int  se050_forget(uint32_t object);
+/* The device's identity: a P-256 key made inside the SE050 that nobody can read or replace. */
+int  se050_identity_make(void);               /* does nothing if it exists */
+int  se050_identity_public(uint8_t out[65]);
+int  se050_identity_sign(const uint8_t hash[32], uint8_t *der, size_t *n);
 extern const uint8_t se050_factory_keys[3][16];
 
 /* atecc.c */

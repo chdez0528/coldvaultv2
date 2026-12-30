@@ -16,9 +16,11 @@ import (
 )
 
 const (
-	ETH = 2
-	SOL = 3
-	H   = 0x80000000
+	ETH  = 2
+	SOL  = 3
+	BTC  = 1
+	TBTC = 4
+	H    = 0x80000000
 )
 
 var ErrTimeout = errors.New("the device did not answer")
@@ -200,6 +202,45 @@ func (d *Device) Address(coin uint16, p []uint32, show bool) (string, error) {
 func (d *Device) Sign(coin uint16, p []uint32, raw []byte) ([]byte, error) {
 	b := append(binary.BigEndian.AppendUint16(nil, coin), path(p)...)
 	return d.do(wire.Msg{Cmd: wire.Sign, Data: append(b, raw...)}, 130*time.Second)
+}
+
+// Account returns the public data of the Bitcoin account.
+func (d *Device) Account(coin uint16) ([]byte, error) {
+	return d.do(wire.Msg{Cmd: wire.Account, Data: binary.BigEndian.AppendUint16(nil, coin)}, 10*time.Second)
+}
+
+// Previous proves an input's amount to the device. first starts a new payment.
+func (d *Device) Previous(first bool, vout uint32, tx []byte) error {
+	d.use.Lock()
+	defer d.use.Unlock()
+	const part = 1500
+	for off := 0; off < len(tx); off += part {
+		flags := byte(0)
+		if off == 0 {
+			flags |= 1
+			if first {
+				flags |= 4
+			}
+		}
+		end := min(off+part, len(tx))
+		if end == len(tx) {
+			flags |= 2
+		}
+		b := append(binary.BigEndian.AppendUint32([]byte{flags}, vout), tx[off:end]...)
+		if _, err := d.exchange(wire.Msg{Cmd: wire.Previous, Data: b}, 10*time.Second); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Identity asks the device to prove who it is. Each call needs fresh random bytes.
+func (d *Device) Identity(nonce []byte) ([]byte, error) {
+	return d.do(wire.Msg{Cmd: wire.Identity, Data: nonce}, 10*time.Second)
+}
+func (d *Device) Certify(cert []byte) error {
+	_, err := d.do(wire.Msg{Cmd: wire.Certify, Data: cert}, 10*time.Second)
+	return err
 }
 
 func (d *Device) Lock() error {

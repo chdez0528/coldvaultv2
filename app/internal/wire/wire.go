@@ -11,17 +11,21 @@ const (
 	Size    = 64
 	MaxData = 2200
 
-	Ping    = 0x0001
-	Address = 0x0010
-	Sign    = 0x0020
-	Lock    = 0x0030
-	Cancel  = 0x0031
-	Update  = 0x003F // app: restart into the update screen
-	Begin   = 0x0040 // update screen: header, then chunks, then commit
-	Chunk   = 0x0041
-	Commit  = 0x0042
-	Error   = 0xFFFF
-	Reply   = 0x8000
+	Ping     = 0x0001
+	Address  = 0x0010
+	Account  = 0x0011
+	Identity = 0x0012
+	Certify  = 0x0013
+	Previous = 0x0021
+	Sign     = 0x0020
+	Lock     = 0x0030
+	Cancel   = 0x0031
+	Update   = 0x003F // app: restart into the update screen
+	Begin    = 0x0040 // update screen: header, then chunks, then commit
+	Chunk    = 0x0041
+	Commit   = 0x0042
+	Error    = 0xFFFF
+	Reply    = 0x8000
 )
 
 type Packet = [Size]byte

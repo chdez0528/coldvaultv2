@@ -73,5 +73,10 @@ void usb_send(const uint8_t p[64])
     memcpy(g_tx[(g_head + g_count) % TXN], p, 64U);
     g_count++;
 }
+void usb_connect(bool on)
+{
+    g_count = 0U;
+    if (on) { (void)tud_connect(); } else { (void)tud_disconnect(); }
+}
 bool usb_busy(void) { return g_count > 0U || (g_on && tud_mounted() && !tud_hid_ready()); }
 bool usb_active(void) { return g_on && tud_mounted() && !tud_suspended(); }

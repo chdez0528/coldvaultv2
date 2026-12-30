@@ -4,6 +4,8 @@
 //	coldvault-sign sign <private key file | dev> <code.bin> <major.minor.patch> <floor> <out.cvf>
 //	coldvault-sign check <release_key.c | dev> <file.cvf>
 //	coldvault-sign pack <boot.bin> <file.cvf> <factory.bin>
+//	coldvault-sign genuine-key <private key file> <genuine_key.c> <maker.pub>
+//	coldvault-sign certify <private key file | dev>     (device connected by USB)
 package main
 
 import (
@@ -19,6 +21,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
+
+	"coldvault/app/internal/device"
+	"coldvault/app/internal/genuine"
 )
 
 const (
@@ -36,8 +42,14 @@ func devKey() ed25519.PrivateKey {
 }
 
 func keyC(pub []byte) string {
+	return cArray(pub, "The bootloader runs only what this key signed.", "cv_release_key")
+}
+func genuineC(pub []byte) string {
+	return cArray(pub, "Certifies device identities. Not the update key.", "cv_genuine_key")
+}
+func cArray(pub []byte, note, name string) string {
 	var b strings.Builder
-	b.WriteString("/* Made by coldvault-sign. The bootloader runs only what this key signed. */\n#include \"cv_image.h\"\nconst uint8_t cv_release_key[32] = {")
+	fmt.Fprintf(&b, "/* Made by coldvault-sign. %s */\n#include <stdint.h>\nextern const uint8_t %s[32];\nconst uint8_t %s[32] = {", note, name, name)
 	for i, v := range pub {
 		if i%8 == 0 {
 			b.WriteString("\n   ")
@@ -78,9 +90,52 @@ func private(f string) (ed25519.PrivateKey, error) {
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
+// certify signs the identity of the one device that is plugged in.
+func certify(f string) error {
+	k := genuine.DevKey()
+	if f != "dev" {
+		var err error
+		if k, err = private(f); err != nil {
+			return err
+		}
+	}
+	d, err := device.OpenDefault()
+	if err != nil {
+		return errors.New("plug in one ColdVault by USB")
+	}
+	defer d.Close()
+	time.Sleep(300 * time.Millisecond)
+	n := make([]byte, 32)
+	if _, err := rand.Read(n); err != nil {
+		return err
+	}
+	r, err := d.Identity(n)
+	if err != nil {
+		return err
+	}
+	c, err := genuine.Certify(k, r, n)
+	if err != nil {
+		return err
+	}
+	if r[73] == 1 {
+		return errors.New("this device already has a certificate")
+	}
+	if err := d.Certify(c); err != nil {
+		return err
+	}
+	if r, err = d.Identity(n); err != nil {
+		return err
+	}
+	if _, err := genuine.Check(k.Public().(ed25519.PublicKey), r, n); err != nil {
+		return err
+	}
+	fmt.Printf("device %x certified\n", r[:8])
+	return nil
+}
+
 func run(a []string) error {
 	switch {
-	case len(a) == 3 && a[0] == "keygen":
+	case len(a) == 3 && a[0] == "keygen", len(a) == 4 && a[0] == "genuine-key":
 		seed := make([]byte, ed25519.SeedSize)
 		if _, err := rand.Read(seed); err != nil {
 			return err
@@ -95,7 +150,18 @@ func run(a []string) error {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(a[2], []byte(keyC(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))), 0o644)
+		pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+		if a[0] == "genuine-key" {
+			if err := os.WriteFile(a[3], []byte(hex.EncodeToString(pub)+"\n"), 0o644); err != nil {
+				return err
+			}
+			return os.WriteFile(a[2], []byte(genuineC(pub)), 0o644)
+		}
+		return os.WriteFile(a[2], []byte(keyC(pub)), 0o644)
+	case len(a) == 2 && a[0] == "certify":
+		return certify(a[1])
+	case len(a) == 2 && a[0] == "devgenuine":
+		return os.WriteFile(a[1], []byte(genuineC(genuine.DevKey().Public().(ed25519.PublicKey))), 0o644)
 	case len(a) == 2 && a[0] == "devkey":
 		return os.WriteFile(a[1], []byte(keyC(devKey().Public().(ed25519.PublicKey))), 0o644)
 	case len(a) == 6 && a[0] == "sign":
@@ -176,7 +242,7 @@ func run(a []string) error {
 		fmt.Printf("good signature, version %d.%d.%d\n", b[14], b[13], b[12])
 		return nil
 	}
-	return errors.New("usage: coldvault-sign keygen <private> <release_key.c> | sign <private|dev> <code.bin> <version> <floor> <out.cvf> | check <release_key.c|dev> <file.cvf> | pack <boot.bin> <file.cvf> <factory.bin>")
+	return errors.New("usage: coldvault-sign keygen <private> <release_key.c> | sign <private|dev> <code.bin> <version> <floor> <out.cvf> | check <release_key.c|dev> <file.cvf> | pack <boot.bin> <file.cvf> <factory.bin> | genuine-key <private> <genuine_key.c> <maker.pub> | certify <private|dev>")
 }
 
 func main() {

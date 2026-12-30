@@ -10,18 +10,20 @@ import (
 )
 
 type Token struct {
-	Symbol, Address string
-	Decimals        int
+	Symbol, Address, Name string
+	Decimals              int
 }
 
 type Eth struct {
 	rpc
 	ChainID int64
 	Tokens  []Token
+	Coin    string // what fees are paid in
+	L1Fee   bool   // Base also charges for the space used on Ethereum
 }
 
 func NewEth(url string, chainID int64, tokens ...Token) *Eth {
-	e := &Eth{ChainID: chainID, Tokens: tokens}
+	e := &Eth{ChainID: chainID, Tokens: tokens, Coin: "ETH"}
 	e.URL = url
 	return e
 }
@@ -73,6 +75,86 @@ func (e *Eth) Balance(ctx context.Context, addr string) (*big.Int, error) {
 func (e *Eth) TokenBalance(ctx context.Context, t Token, addr string) (*big.Int, error) {
 	data := "0x70a08231" + strings.Repeat("0", 24) + strings.ToLower(addr[2:])
 	return e.num(ctx, "eth_call", map[string]string{"to": t.Address, "data": data}, "latest")
+}
+
+// dataFee asks the network's own oracle, and doubles the answer because it moves.
+func (e *Eth) dataFee(ctx context.Context, t *EthTx) (*big.Int, error) {
+	raw := t.Unsigned()
+	d := append(selector("getL1Fee(bytes)"), word(32)...)
+	d = append(append(d, word(int64(len(raw)))...), raw...)
+	d = append(d, make([]byte, (32-len(raw)%32)%32)...)
+	n, err := e.num(ctx, "eth_call", map[string]string{"to": "0x420000000000000000000000000000000000000F", "data": "0x" + hex.EncodeToString(d)}, "latest")
+	if err != nil {
+		return nil, err
+	}
+	return n.Lsh(n, 1), nil
+}
+
+func selector(sig string) []byte { h := Keccak256([]byte(sig)); return h[:4:4] }
+func word(n int64) []byte        { return big.NewInt(n).FillBytes(make([]byte, 32)) }
+
+const (
+	multicall = "0xcA11bde05977b3631167028862bE2a173976CA11" // Multicall3, the same on every network used here
+	batch     = 150
+)
+
+// TokenBalances returns every balance above zero, by token address.
+func (e *Eth) TokenBalances(ctx context.Context, addr string) (map[string]*big.Int, error) {
+	_, who, err := EthAddress(addr)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*big.Int{}
+	for from := 0; from < len(e.Tokens); from += batch {
+		list := e.Tokens[from:min(from+batch, len(e.Tokens))]
+		// aggregate3((address target, bool allowFailure, bytes callData)[])
+		d := append(append(selector("aggregate3((address,bool,bytes)[])"), word(32)...), word(int64(len(list)))...)
+		for i := range list {
+			d = append(d, word(int64(32*len(list)+192*i))...)
+		}
+		for _, t := range list {
+			_, a, err := EthAddress(t.Address)
+			if err != nil {
+				return nil, err
+			}
+			d = append(append(d, make([]byte, 12)...), a[:]...)
+			d = append(append(append(d, word(1)...), word(96)...), word(36)...)
+			d = append(append(d, 0x70, 0xa0, 0x82, 0x31), make([]byte, 12)...)
+			d = append(append(d, who[:]...), make([]byte, 28)...)
+		}
+		var s string
+		if err := e.call(ctx, &s, "eth_call", map[string]string{"to": multicall, "data": "0x" + hex.EncodeToString(d)}, "latest"); err != nil {
+			return nil, err
+		}
+		r, err := hex.DecodeString(strings.TrimPrefix(s, "0x"))
+		bad := errors.New("the network node sent an unreadable answer")
+		at := func(p int) (int, bool) {
+			if p < 0 || p+32 > len(r) {
+				return 0, false
+			}
+			n := new(big.Int).SetBytes(r[p : p+32])
+			return int(n.Int64()), n.BitLen() < 31
+		}
+		n, ok := at(32)
+		if err != nil || !ok || n != len(list) {
+			return nil, bad
+		}
+		for i, t := range list {
+			p, ok1 := at(64 + 32*i)
+			p += 64
+			good, ok2 := at(p)
+			size, ok3 := at(p + 64)
+			if !ok1 || !ok2 || !ok3 {
+				return nil, bad
+			}
+			if good == 1 && size >= 32 && p+128 <= len(r) {
+				if v := new(big.Int).SetBytes(r[p+96 : p+128]); v.Sign() > 0 {
+					out[t.Address] = v
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 type EthTx struct {
@@ -194,6 +276,13 @@ func (e *Eth) Prepare(ctx context.Context, from, to, amount string, tok *Token) 
 		t.Gas.Div(t.Gas.Mul(t.Gas, big.NewInt(12)), big.NewInt(10))
 	}
 	need := t.MaxFee()
+	if e.L1Fee {
+		extra, err := e.dataFee(ctx, t)
+		if err != nil {
+			return fail(err)
+		}
+		need.Add(need, extra)
+	}
 	if tok == nil {
 		if max {
 			sent.Sub(sent, need)
@@ -202,7 +291,7 @@ func (e *Eth) Prepare(ctx context.Context, from, to, amount string, tok *Token) 
 		need = new(big.Int).Add(need, sent)
 	}
 	if sent.Sign() <= 0 || need.Cmp(bal) > 0 {
-		return fail(fmt.Errorf("not enough ETH for the network fee (up to %s ETH)", FormatUnits(t.MaxFee(), 18)))
+		return fail(fmt.Errorf("not enough %s for the network fee (up to %s %s)", e.Coin, FormatUnits(t.MaxFee(), 18), e.Coin))
 	}
 	return t, sent, nil
 }
