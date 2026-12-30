@@ -25,7 +25,7 @@ extern "C" {
 #define CV_COIN_MAX_ADAPTERS        (16U)
 #define CV_CLEAR_MAX_TEXT           (96U)
 #define CV_CLEAR_MAX_EXTRA_LINES    (4U)
-#define CV_MAX_SIG_LEN              (96U)
+#define CV_MAX_SIG_LEN              (1940U) /* 20 Bitcoin inputs */
 
 /** Bitmask of on-device clear-signing risk warnings shown on ST7789. */
 typedef enum {
@@ -101,12 +101,23 @@ typedef struct {
         size_t raw_tx_len,
         uint8_t *sig_out,
         size_t *sig_len_io);
+
+    /**
+     * Set only by coins that need their account key to tell change from payments.
+     * Used instead of parse_tx; the path is then exactly m/84'/coin'/0'.
+     */
+    cv_coin_err_t (*parse_keyed)(
+        const cv_hd_key_t *account,
+        const uint8_t *raw_tx,
+        size_t raw_tx_len,
+        cv_clear_sign_summary_t *summary_out);
 } cv_coin_adapter_t;
 
 /* Built-in wire protocol coin IDs */
 #define CV_COIN_ID_BTC              (0x0001U)
 #define CV_COIN_ID_ETH              (0x0002U)
 #define CV_COIN_ID_SOL              (0x0003U)
+#define CV_COIN_ID_BTC_TEST         (0x0004U)
 
 /**
  * @brief Initialize the coin registry and register built-in BTC, ETH, and SOL adapters.

@@ -996,42 +996,14 @@ secp256k1_context *cv_secp256k1_context(void)
 #endif
 
 #if !defined(CV_USE_LIBWALLY) && defined(CV_USE_SECP256K1)
-static cv_crypto_err_t bip32_secp256k1_derive(
-    const uint8_t seed[CV_BIP39_SEED_LEN],
-    const uint32_t *path,
-    size_t path_len,
-    cv_hd_key_t *key_out)
+static cv_crypto_err_t bip32_children(secp256k1_context *ctx, cv_hd_key_t *key_out, const uint32_t *path, size_t path_len)
 {
-    static const uint8_t master_key[] = "Bitcoin seed";
     const mbedtls_md_info_t *md_info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA512);
-    if (md_info == NULL) {
-        return CV_CRYPTO_ERR_DERIVE_FAIL;
-    }
-
-    secp256k1_context *ctx = cv_secp256k1_context();
-    if (ctx == NULL) {
-        return CV_CRYPTO_ERR_DERIVE_FAIL;
-    }
-
     uint8_t I[64];
     uint8_t data[37];
     uint8_t child_key[32];
     secp256k1_pubkey pub;
     cv_crypto_err_t ret = CV_CRYPTO_ERR_DERIVE_FAIL;
-
-    if (mbedtls_md_hmac(md_info, master_key, sizeof(master_key) - 1U,
-                        seed, CV_BIP39_SEED_LEN, I) != 0) {
-        goto cleanup;
-    }
-
-    if (secp256k1_ec_seckey_verify(ctx, I) != 1) {
-        goto cleanup;
-    }
-
-    memcpy(key_out->privkey, I, CV_PRIVKEY_LEN);
-    memcpy(key_out->chain_code, I + CV_PRIVKEY_LEN, CV_CHAINCODE_LEN);
-    key_out->curve = CV_CURVE_SECP256K1;
-    key_out->depth = 0U;
 
     for (size_t i = 0; i < path_len; i++) {
         if ((path[i] & CV_BIP32_HARDENED) != 0U) {
@@ -1069,11 +1041,63 @@ static cv_crypto_err_t bip32_secp256k1_derive(
     ret = CV_CRYPTO_OK;
 
 cleanup:
-    secp256k1_context_destroy(ctx);
     cv_secure_zeroize(I, sizeof(I));
     cv_secure_zeroize(data, sizeof(data));
     cv_secure_zeroize(child_key, sizeof(child_key));
     cv_secure_zeroize(&pub, sizeof(pub));
+    return ret;
+}
+cv_crypto_err_t cv_hd_derive_child(const cv_hd_key_t *parent, const uint32_t *path, size_t n, cv_hd_key_t *out)
+{
+    if (parent == NULL || path == NULL || out == NULL || parent->curve != CV_CURVE_SECP256K1 ||
+        n == 0U || parent->depth + n > CV_MAX_DERIVATION_DEPTH) { return CV_CRYPTO_ERR_INVALID_ARG; }
+    *out = *parent;
+    secp256k1_context *ctx = cv_secp256k1_context();
+    cv_crypto_err_t rc = (ctx != NULL) ? bip32_children(ctx, out, path, n) : CV_CRYPTO_ERR_DERIVE_FAIL;
+    if (ctx != NULL) { secp256k1_context_destroy(ctx); }
+    if (rc != CV_CRYPTO_OK) { cv_hd_key_zeroize(out); }
+    return rc;
+}
+
+static cv_crypto_err_t bip32_secp256k1_derive(
+    const uint8_t seed[CV_BIP39_SEED_LEN],
+    const uint32_t *path,
+    size_t path_len,
+    cv_hd_key_t *key_out)
+{
+    static const uint8_t master_key[] = "Bitcoin seed";
+    const mbedtls_md_info_t *md_info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA512);
+    if (md_info == NULL) {
+        return CV_CRYPTO_ERR_DERIVE_FAIL;
+    }
+
+    secp256k1_context *ctx = cv_secp256k1_context();
+    if (ctx == NULL) {
+        return CV_CRYPTO_ERR_DERIVE_FAIL;
+    }
+
+    uint8_t I[64];
+    cv_crypto_err_t ret = CV_CRYPTO_ERR_DERIVE_FAIL;
+
+    if (mbedtls_md_hmac(md_info, master_key, sizeof(master_key) - 1U,
+                        seed, CV_BIP39_SEED_LEN, I) != 0) {
+        goto cleanup;
+    }
+
+    if (secp256k1_ec_seckey_verify(ctx, I) != 1) {
+        goto cleanup;
+    }
+
+    memcpy(key_out->privkey, I, CV_PRIVKEY_LEN);
+    memcpy(key_out->chain_code, I + CV_PRIVKEY_LEN, CV_CHAINCODE_LEN);
+    key_out->curve = CV_CURVE_SECP256K1;
+    key_out->depth = 0U;
+
+    ret = bip32_children(ctx, key_out, path, path_len);
+
+cleanup:
+    secp256k1_context_destroy(ctx);
+    cv_secure_zeroize(I, sizeof(I));
     if (ret != CV_CRYPTO_OK) {
         cv_hd_key_zeroize(key_out);
     }

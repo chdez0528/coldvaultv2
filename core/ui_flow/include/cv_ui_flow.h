@@ -194,11 +194,11 @@ void cv_seed_verify_render(const cv_seed_verify_t *v, cv_ui_screen_t *out_screen
 void cv_seed_verify_zeroize(cv_seed_verify_t *v);
 
 /* =========================================================================
- * 4. Trezor-Style Scrambled 0-9 Blind PIN Matrix (4-8 digits)
+ * 4. Trezor-Style Scrambled 0-9 Blind PIN Matrix (4-50 digits)
  * ========================================================================= */
 #define CV_PIN_MATRIX_KEYS          (10U) /* 3x3 grid (0..8) + centered bottom key (9) */
 #define CV_PIN_MATRIX_MIN_DIGITS    (4U)
-#define CV_PIN_MATRIX_MAX_DIGITS    (8U)
+#define CV_PIN_MATRIX_MAX_DIGITS    (50U)
 
 typedef enum {
     CV_PIN_PURPOSE_UNLOCK        = 0,

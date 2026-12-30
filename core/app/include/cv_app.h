@@ -17,6 +17,8 @@
 /* Host commands. Replies set bit 15; errors use CV_APP_ERROR. */
 #define CV_APP_PING     0x0001U
 #define CV_APP_ADDRESS  0x0010U /* u16 coin, u8 show, u8 n, u32 path[n] -> ASCII */
+#define CV_APP_ACCOUNT  0x0011U /* u16 coin -> Bitcoin account: public key 33, chain code 32 */
+#define CV_APP_PREV     0x0021U /* u8 flags, u32 vout, bytes: see cv_btc.h */
 #define CV_APP_SIGN     0x0020U /* u16 coin, u8 n, u32 path[n], raw tx  -> signature */
 #define CV_APP_LOCK     0x0030U
 #define CV_APP_CANCEL   0x0031U

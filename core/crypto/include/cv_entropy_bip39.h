@@ -95,6 +95,9 @@ typedef struct {
  */
 int cv_platform_random(uint8_t *out, size_t len);
 
+/** secp256k1 children of an already derived key (BIP-32). Wipe the result. */
+cv_crypto_err_t cv_hd_derive_child(const cv_hd_key_t *parent, const uint32_t *path, size_t n, cv_hd_key_t *out);
+
 /** Constant-time / compiler-barrier memory wipe (wraps mbedtls_platform_zeroize). */
 void cv_secure_zeroize(void *buf, size_t len);
 

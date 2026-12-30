@@ -14,7 +14,7 @@ static const tusb_desc_device_t g_device = {
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE, .idVendor = CV_USB_VID, .idProduct = CV_USB_PID,
     .bcdDevice = 0x0100, .iManufacturer = 1, .iProduct = 2, .iSerialNumber = 0, .bNumConfigurations = 1
 };
-#define TXN 16U
+#define TXN 48U
 static uint8_t g_tx[TXN][64];
 static unsigned g_head, g_count;
 static bool g_on;

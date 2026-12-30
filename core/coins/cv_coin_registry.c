@@ -2,12 +2,13 @@
  * @file cv_coin_registry.c
  * @brief Hardened multi-coin adapter registry, strict clear-signing parsers,
  *        and audited-library address derivation & signing for:
- *          - Bitcoin (SegWit BIP-84 / Taproot BIP-86 via libsecp256k1)
+ *          - Bitcoin (cv_btc.c)
  *          - Ethereum (EIP-1559 + ERC-20 via libsecp256k1 + Keccak-256)
  *          - Solana (Ed25519 SLIP-0010 via libsodium)
  */
 
 #include "cv_coin_registry.h"
+#include "cv_btc.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -77,18 +78,19 @@ static void eth_format_eip55(const uint8_t addr20[20], char *out, size_t out_max
 }
 
 /**
- * @brief Bounded Base58 encoder for 32-byte Solana public keys.
+ * @brief Bounded Base58 encoder: 32-byte Solana keys, 25-byte Bitcoin addresses.
  */
-static bool base58_encode_32(const uint8_t in[32], char *out, size_t out_max)
+static bool base58_encode_32(const uint8_t in[32], char *out, size_t out_max) { return cv_base58_encode(in, 32U, out, out_max); }
+bool cv_base58_encode(const uint8_t *in, size_t in_len, char *out, size_t out_max)
 {
     static const char ALPHABET[] =
         "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-    if (out == NULL || out_max < 45U) {
+    if (out == NULL || out_max < 45U || in_len > 32U) {
         return false;
     }
 
     size_t zeros = 0U;
-    while (zeros < 32U && in[zeros] == 0U) {
+    while (zeros < in_len && in[zeros] == 0U) {
         zeros++;
     }
 
@@ -96,7 +98,7 @@ static bool base58_encode_32(const uint8_t in[32], char *out, size_t out_max)
     memset(buf, 0, sizeof(buf));
     size_t length = 0U;
 
-    for (size_t i = zeros; i < 32U; i++) {
+    for (size_t i = zeros; i < in_len; i++) {
         uint32_t carry = in[i];
         size_t j = 0U;
         for (size_t k = sizeof(buf); k > 0U && (carry != 0U || j < length); k--, j++) {
@@ -141,7 +143,7 @@ static uint32_t bech32_polymod_step(uint32_t pre)
            (((b >> 4) & 1U) ? 0x2a1462b3U : 0U);
 }
 
-static bool segwit_addr_encode(
+bool cv_segwit_encode(
     const char *hrp,
     uint8_t witver,
     const uint8_t *witprog,
@@ -337,148 +339,6 @@ static void format_eth_wei_u256(const uint8_t *be, size_t len, char *out, size_t
         }
     }
 }
-
-/* =========================================================================
- * 1. BITCOIN ADAPTER (SegWit BIP-84 & Taproot BIP-86)
- * =========================================================================
- * Strict unsigned BTC clear-signing envelope:
- *   [0]            version/flags (0x84 = BIP-84 SegWit, 0x86 = BIP-86 Taproot)
- *   [1..8]         amount_sats (uint64 LE)
- *   [9..16]        fee_sats (uint64 LE)
- *   [17]           recipient_len (ASCII Bech32/Bech32m address, 14..90)
- *   [18..18+L-1]   recipient_addr (strict lowercase Bech32/Bech32m ASCII)
- *   [18+L..18+L+31] 32-byte BIP-143 / BIP-341 sighash digest (exact length)
- */
-/*
- * DISABLED ON PURPOSE. The envelope above carries a host-supplied sighash, so the
- * amount and address on the display are not bound to what gets signed: a hostile
- * host can show 0.00001 BTC and obtain a signature that empties the wallet.
- * Re-enable only once the device parses the full transaction (PSBT), verifies
- * input amounts and change, and computes the BIP-143/BIP-341 sighash itself.
- */
-static cv_coin_err_t btc_parse_tx(
-    const uint8_t *raw_tx,
-    size_t raw_tx_len,
-    cv_clear_sign_summary_t *summary)
-{
-    (void)raw_tx;
-    (void)raw_tx_len;
-    if (summary == NULL) {
-        return CV_COIN_ERR_INVALID_ARG;
-    }
-    memset(summary, 0, sizeof(*summary));
-    snprintf(summary->network, sizeof(summary->network), "Bitcoin (receive only)");
-    summary->warning_flags = CV_WARN_BLIND_SIGN_BLOCKED;
-    return CV_COIN_ERR_BLIND_SIGN_REFUSED;
-}
-
-#if defined(CV_USE_SECP256K1)
-static bool btc_taproot_tweak_hash(const uint8_t xonly32[32], uint8_t tweak_out[32])
-{
-    static const uint8_t TAG[] = "TapTweak";
-    uint8_t tag_hash[32];
-    mbedtls_sha256_context ctx;
-    mbedtls_sha256_init(&ctx);
-
-    bool ok = (mbedtls_sha256(TAG, sizeof(TAG) - 1U, tag_hash, 0) == 0) &&
-              (mbedtls_sha256_starts(&ctx, 0) == 0) &&
-              (mbedtls_sha256_update(&ctx, tag_hash, 32U) == 0) &&
-              (mbedtls_sha256_update(&ctx, tag_hash, 32U) == 0) &&
-              (mbedtls_sha256_update(&ctx, xonly32, 32U) == 0) &&
-              (mbedtls_sha256_finish(&ctx, tweak_out) == 0);
-    mbedtls_sha256_free(&ctx);
-    return ok;
-}
-#endif
-
-static cv_coin_err_t btc_derive_address(
-    const cv_hd_key_t *hd_key,
-    uint32_t address_type,
-    char *addr_out,
-    size_t addr_max_len)
-{
-    if (hd_key == NULL || addr_out == NULL || addr_max_len < 64U) {
-        return CV_COIN_ERR_INVALID_ARG;
-    }
-#if defined(CV_USE_SECP256K1)
-    secp256k1_context *ctx = cv_secp256k1_context();
-    if (ctx == NULL) {
-        return CV_COIN_ERR_SIGN_FAIL;
-    }
-
-    cv_coin_err_t ret = CV_COIN_ERR_SIGN_FAIL;
-    if (address_type == 86U) {
-        /* BIP-86 Taproot: P = internal_key + H_TapTweak(xonly(internal_key))*G */
-        secp256k1_keypair kp;
-        secp256k1_xonly_pubkey xonly;
-        uint8_t xbytes[32];
-        uint8_t tweak[32];
-        secp256k1_pubkey tweaked_pub;
-        secp256k1_xonly_pubkey out_xonly;
-        uint8_t out_xbytes[32];
-
-        if (secp256k1_keypair_create(ctx, &kp, hd_key->privkey) == 1 &&
-            secp256k1_keypair_xonly_pub(ctx, &xonly, NULL, &kp) == 1 &&
-            secp256k1_xonly_pubkey_serialize(ctx, xbytes, &xonly) == 1 &&
-            btc_taproot_tweak_hash(xbytes, tweak) &&
-            secp256k1_xonly_pubkey_tweak_add(ctx, &tweaked_pub, &xonly, tweak) == 1 &&
-            secp256k1_xonly_pubkey_from_pubkey(ctx, &out_xonly, NULL, &tweaked_pub) == 1 &&
-            secp256k1_xonly_pubkey_serialize(ctx, out_xbytes, &out_xonly) == 1 &&
-            segwit_addr_encode("bc", 1U, out_xbytes, 32U, addr_out, addr_max_len)) {
-            ret = CV_COIN_OK;
-        }
-        cv_secure_zeroize(&kp, sizeof(kp));
-        cv_secure_zeroize(tweak, sizeof(tweak));
-    } else {
-        /* BIP-84 Native SegWit P2WPKH: bc1q + HASH160(compressed_pubkey) */
-        secp256k1_pubkey pub;
-        uint8_t comp[33];
-        size_t comp_len = sizeof(comp);
-        uint8_t sha[32];
-        uint8_t h160[20];
-
-        if (secp256k1_ec_pubkey_create(ctx, &pub, hd_key->privkey) == 1 &&
-            secp256k1_ec_pubkey_serialize(ctx, comp, &comp_len, &pub,
-                                          SECP256K1_EC_COMPRESSED) == 1 &&
-            mbedtls_sha256(comp, 33U, sha, 0) == 0 &&
-            mbedtls_ripemd160(sha, 32U, h160) == 0 &&
-            segwit_addr_encode("bc", 0U, h160, 20U, addr_out, addr_max_len)) {
-            ret = CV_COIN_OK;
-        }
-    }
-    secp256k1_context_destroy(ctx);
-    return ret;
-#else
-    (void)address_type;
-    return CV_COIN_ERR_SIGN_FAIL;
-#endif
-}
-
-static cv_coin_err_t btc_sign_tx(
-    const cv_hd_key_t *hd_key,
-    const uint8_t *raw_tx,
-    size_t raw_tx_len,
-    uint8_t *sig_out,
-    size_t *sig_len_io)
-{
-    (void)hd_key;
-    (void)raw_tx;
-    (void)raw_tx_len;
-    (void)sig_out;
-    (void)sig_len_io;
-    return CV_COIN_ERR_BLIND_SIGN_REFUSED; /* see btc_parse_tx */
-}
-
-static const cv_coin_adapter_t g_btc_adapter = {
-    .coin_id = CV_COIN_ID_BTC,
-    .slip44_coin_type = 0U,
-    .curve = CV_CURVE_SECP256K1,
-    .symbol = "BTC",
-    .name = "Bitcoin",
-    .parse_tx = btc_parse_tx,
-    .derive_address = btc_derive_address,
-    .sign_tx = btc_sign_tx
-};
 
 /* =========================================================================
  * 2. ETHEREUM ADAPTER (EIP-1559 Type-2 + ERC-20 Clear-Signing)
@@ -1121,7 +981,9 @@ cv_coin_err_t cv_coin_registry_init(void)
     g_adapter_count = 0U;
     memset(g_adapters, 0, sizeof(g_adapters));
 
-    cv_coin_err_t rc = cv_coin_register(&g_btc_adapter);
+    cv_coin_err_t rc = cv_coin_register(&cv_btc_adapter);
+    if (rc != CV_COIN_OK) return rc;
+    rc = cv_coin_register(&cv_btc_test_adapter);
     if (rc != CV_COIN_OK) return rc;
     rc = cv_coin_register(&g_eth_adapter);
     if (rc != CV_COIN_OK) return rc;

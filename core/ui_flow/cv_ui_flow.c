@@ -612,7 +612,7 @@ void cv_seed_verify_render(const cv_seed_verify_t *v, cv_ui_screen_t *out_screen
 }
 
 /* =========================================================================
- * 4. Trezor-Style Scrambled 0-9 Blind PIN Matrix (4-8 digits)
+ * 4. Trezor-Style Scrambled 0-9 Blind PIN Matrix (4-50 digits)
  * ========================================================================= */
 void cv_pin_matrix_zeroize(cv_pin_matrix_t *m)
 {
@@ -705,7 +705,7 @@ void cv_pin_matrix_render(const cv_pin_matrix_t *m, cv_ui_screen_t *out_screen)
     }
     const char *title = "Enter PIN";
     if (m->purpose == CV_PIN_PURPOSE_SETUP_NEW) {
-        title = "Set New PIN (4-8)";
+        title = "Set New PIN (4-50)";
     } else if (m->purpose == CV_PIN_PURPOSE_SETUP_CONFIRM) {
         title = "Confirm New PIN";
     }

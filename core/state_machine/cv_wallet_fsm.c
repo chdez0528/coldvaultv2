@@ -72,6 +72,11 @@ static bool fsm_validate_derivation_path(
         return false;
     }
 
+    /* Coins that check their own change work on exactly one account */
+    if (adapter->parse_keyed != NULL) {
+        return path_len == 3U && purpose == (84U | CV_BIP32_HARDENED) && account == CV_BIP32_HARDENED;
+    }
+
     /* Allow only standard BIP-44/49/84/86 purposes */
     uint32_t raw_purpose = purpose & ~CV_BIP32_HARDENED;
     if (raw_purpose != 44U && raw_purpose != 49U &&
@@ -319,7 +324,17 @@ void cv_fsm_handle_event(cv_wallet_fsm_t *fsm, const cv_fsm_event_t *evt)
                 }
 
                 cv_clear_sign_summary_t summary;
-                cv_coin_err_t perr = adapter->parse_tx(req->raw_tx, req->raw_tx_len, &summary);
+                cv_coin_err_t perr = CV_COIN_ERR_SIGN_FAIL;
+                memset(&summary, 0, sizeof(summary));
+                if (adapter->parse_keyed != NULL) {
+                    cv_hd_key_t account;
+                    if (cv_hd_derive_path(fsm->session_seed, adapter->curve, req->path, req->path_len, &account) == CV_CRYPTO_OK) {
+                        perr = adapter->parse_keyed(&account, req->raw_tx, req->raw_tx_len, &summary);
+                    }
+                    cv_hd_key_zeroize(&account);
+                } else {
+                    perr = adapter->parse_tx(req->raw_tx, req->raw_tx_len, &summary);
+                }
                 if (perr != CV_COIN_OK || (summary.warning_flags & CV_WARN_BLIND_SIGN_BLOCKED) != 0U) {
                     cv_secure_zeroize(&summary, sizeof(summary));
                     if (fsm->cb != NULL && fsm->cb->host_send_error != NULL) {
@@ -549,7 +564,7 @@ bool cv_fsm_setup_submit_verify(
         fsm->setup_verified  = true;
         fsm->setup_flow.step = CV_SETUP_STEP_SET_PIN;
         (void)cv_pin_matrix_generate(&fsm->pin_matrix, CV_PIN_PURPOSE_SETUP_NEW, trng);
-        fsm_notify_ui(fsm, "Seed Verified - Set 4-8 Digit PIN");
+        fsm_notify_ui(fsm, "Seed Verified - Set 4-50 Digit PIN");
         if (all_passed_out != NULL) {
             *all_passed_out = true;
         }

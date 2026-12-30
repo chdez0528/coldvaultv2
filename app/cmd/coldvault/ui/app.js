@@ -40,7 +40,7 @@ const screens = {
     h('h2', {}, 'No hardware yet?'), h('p', {}, 'The simulator runs the same firmware on your screen, with test coins.'),
     h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, () => api('simulator')) }, 'Open the simulator'))],
   setup: () => [h('h1', {}, 'Set up your wallet on the device'), h('p', {}, 'Everything secret happens there. This app never sees your words or your PIN.'),
-    h('ol', {}, ...['Choose New wallet, or Restore wallet if you already have your words.', 'Write the 24 words on paper, in order. Do not photograph them.', 'Pick the right word three times to prove your copy is good.', 'Choose a PIN of 4 to 8 digits. Longer is safer. Eight wrong tries erase the device.'].map(t => h('li', {}, t)))],
+    h('ol', {}, ...['Choose New wallet, or Restore wallet if you already have your words.', 'Write the 24 words on paper, in order. Do not photograph them.', 'Pick the right word three times to prove your copy is good.', 'Choose a PIN of 4 to 50 digits. Longer is safer, 6 or more is a good start. Eight wrong tries erase the device.'].map(t => h('li', {}, t)))],
   unlock: () => [h('h1', {}, 'Unlock your ColdVault'), h('p', {}, 'Enter your PIN on the device. Left and right change the digit, OK adds it, and holding OK finishes.')],
 
   wallet: () => [h('h1', {}, 'Wallet'), net(), h('div', {}, S.assets.map(a => h('div.row', {},

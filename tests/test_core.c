@@ -14,6 +14,7 @@
 #include <secp256k1_schnorrsig.h>
 #include <sodium.h>
 
+#include "cv_btc.h"
 #include "cv_coin_registry.h"
 #include "cv_entropy_bip39.h"
 #include "cv_pin_vault.h"
@@ -215,6 +216,69 @@ static void test_crypto_vectors(void)
     cv_secure_zeroize(seed, sizeof(seed));
 }
 
+/* Previous transaction: one input, a 300-byte script, outputs of 1 and 0.5 BTC. */
+static size_t make_prev(uint8_t *b, uint8_t salt)
+{
+    size_t p = 0U;
+    memset(b, 0, 600U);
+    b[p] = 2U; p += 4U;
+    b[p++] = 1U; memset(b + p, salt, 32U); p += 36U;
+    b[p++] = 0xFDU; b[p++] = 0x2CU; b[p++] = 0x01U; p += 300U;
+    memset(b + p, 0xFF, 4U); p += 4U;
+    b[p++] = 2U;
+    const uint64_t a[2] = { 100000000ULL, 50000000ULL };
+    for (unsigned i = 0U; i < 2U; i++) {
+        for (unsigned j = 0U; j < 8U; j++) { b[p++] = (uint8_t)(a[i] >> (8U * j)); }
+        b[p++] = 22U; b[p + 1U] = 20U; p += 22U;
+    }
+    return p + 4U;
+}
+static void btc_payment(const cv_coin_adapter_t *btc, const cv_hd_key_t *acct)
+{
+    uint8_t prev[600], txid[32], tx[256], keep;
+    size_t n = make_prev(prev, 7U), p = 0U, sl = CV_MAX_SIG_LEN;
+    cv_clear_sign_summary_t s;
+    static uint8_t sig[CV_MAX_SIG_LEN];
+    crypto_hash_sha256(txid, prev, n); crypto_hash_sha256(txid, txid, 32U);
+    memset(tx, 0, sizeof(tx));
+    tx[p++] = 1U; tx[p++] = 2U;
+    memcpy(tx + p, txid, 32U); p += 32U; p += 4U; tx[p++] = 0U; tx[p++] = 5U; p += 3U;                /* vout 0, key 0/5 */
+    memcpy(tx + p, txid, 32U); p += 32U; tx[p] = 1U; p += 4U; tx[p++] = 1U; tx[p++] = 9U; p += 3U;     /* vout 1, key 1/9 */
+    tx[p++] = 2U;
+    size_t amount_at = p;
+    for (unsigned j = 0U; j < 8U; j++) { tx[p++] = (uint8_t)(120000000ULL >> (8U * j)); }
+    tx[p++] = 0U; tx[p++] = 34U; tx[p] = 0x51U; tx[p + 1U] = 32U; memset(tx + p + 2U, 0x11, 32U); p += 34U;
+    for (unsigned j = 0U; j < 8U; j++) { tx[p++] = (uint8_t)(29999000ULL >> (8U * j)); }
+    tx[p++] = 1U; tx[p++] = 3U; p += 3U;
+
+    CHECK(btc->parse_tx(tx, p, &s) != CV_COIN_OK);
+    CHECK(btc->parse_keyed(acct, tx, p, &s) == CV_COIN_ERR_BLIND_SIGN_REFUSED);   /* no proof of the amounts */
+    CHECK(cv_btc_prev(CV_BTC_PREV_CLEAR | CV_BTC_PREV_START | CV_BTC_PREV_END, 0U, prev, n));
+    CHECK(btc->parse_keyed(acct, tx, p, &s) != CV_COIN_OK);                       /* one of two is not enough */
+    CHECK(cv_btc_prev(CV_BTC_PREV_START, 1U, prev, 0U));
+    for (size_t i = 0U; i < n; i++) { CHECK_QUIET(cv_btc_prev((i + 1U == n) ? CV_BTC_PREV_END : 0U, 0U, prev + i, 1U)); }
+    CHECK(btc->parse_keyed(acct, tx, p, &s) == CV_COIN_OK);
+    CHECK(strcmp(s.amount, "1.20000000 BTC") == 0 && strcmp(s.fee, "0.00001000 BTC") == 0 && s.warning_flags == 0U);
+    CHECK(strcmp(s.network, "Bitcoin") == 0 && strncmp(s.recipient, "bc1pzyg3zyg3zyg3", 16U) == 0);
+    /* more than comes in; an extra byte; a second payment instead of change */
+    keep = tx[amount_at + 3U]; tx[amount_at + 3U] = 9U; CHECK(btc->parse_keyed(acct, tx, p, &s) != CV_COIN_OK); tx[amount_at + 3U] = keep;
+    CHECK(btc->parse_keyed(acct, tx, p + 1U, &s) != CV_COIN_OK && btc->parse_keyed(acct, tx, p - 1U, &s) != CV_COIN_OK);
+    CHECK(btc->sign_tx(acct, tx, p, sig, &sl) == CV_COIN_OK && sl == 2U * CV_BTC_SIG_LEN);
+    CHECK(btc->sign_tx(acct, tx, p, sig, &sl) != CV_COIN_OK);                     /* amounts are used once */
+
+    /* a changed amount changes the txid, so it no longer matches the input */
+    CHECK(cv_btc_prev(CV_BTC_PREV_CLEAR | CV_BTC_PREV_START | CV_BTC_PREV_END, 1U, prev, n));
+    prev[n - 4U - 62U + 3U] ^= 1U;
+    CHECK(cv_btc_prev(CV_BTC_PREV_START | CV_BTC_PREV_END, 0U, prev, n));
+    CHECK(btc->parse_keyed(acct, tx, p, &s) == CV_COIN_ERR_BLIND_SIGN_REFUSED);
+    /* cut off, overlong, wanted output missing, witness form */
+    CHECK(!cv_btc_prev(CV_BTC_PREV_START | CV_BTC_PREV_END, 0U, prev, n - 1U));
+    CHECK(!cv_btc_prev(CV_BTC_PREV_START | CV_BTC_PREV_END, 0U, prev, n + 1U));
+    CHECK(!cv_btc_prev(CV_BTC_PREV_START | CV_BTC_PREV_END, 2U, prev, n));
+    prev[4] = 0U; CHECK(!cv_btc_prev(CV_BTC_PREV_START | CV_BTC_PREV_END, 0U, prev, n));
+    CHECK(!cv_btc_prev(0U, 0U, prev, 1U));
+}
+
 /* =========================================================================
  * 2. Coins: BTC / ETH / SOL Clear-Signing + Real Crypto Signing + Exploit Tests
  * ========================================================================= */
@@ -231,35 +295,22 @@ static void test_coins_and_signing(void)
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "", seed) == CV_CRYPTO_OK);
 
-    /* --- BTC SegWit & Taproot --- */
+    /* --- BTC: BIP-84 published addresses, then a full payment --- */
     uint32_t btc84_path[5] = { 84U|CV_BIP32_HARDENED, 0U|CV_BIP32_HARDENED, 0U|CV_BIP32_HARDENED, 0U, 0U };
-    cv_hd_key_t k_btc;
+    cv_hd_key_t k_btc, acct;
     CHECK(cv_hd_derive_path(seed, CV_CURVE_SECP256K1, btc84_path, 5U, &k_btc) == CV_CRYPTO_OK);
     char btc_addr[96];
     CHECK(btc->derive_address(&k_btc, 84U, btc_addr, sizeof(btc_addr)) == CV_COIN_OK);
-    CHECK(strcmp(btc_addr, "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu") == 0); /* BIP-84 vector */
-    char tap_addr[96];
-    CHECK(btc->derive_address(&k_btc, 86U, tap_addr, sizeof(tap_addr)) == CV_COIN_OK);
-    CHECK(strncmp(tap_addr, "bc1p", 4U) == 0);
-
-    /* REGRESSION: a host-supplied sighash must never be signed, whatever is displayed */
-    uint8_t btc_tx[128];
-    size_t alen = strlen(btc_addr);
-    memset(btc_tx, 0, sizeof(btc_tx));
-    btc_tx[0] = 0x84U;
-    btc_tx[1] = 0xE8U; btc_tx[2] = 0x03U; /* claims 1000 sats */
-    btc_tx[9] = 200U;
-    btc_tx[17] = (uint8_t)alen;
-    memcpy(btc_tx + 18U, btc_addr, alen);
-    memset(btc_tx + 18U + alen, 0xEE, 32U);
-    size_t btc_tx_len = 18U + alen + 32U;
+    CHECK(strcmp(btc_addr, "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu") == 0);
+    btc84_path[3] = 1U;
+    CHECK(cv_hd_derive_path(seed, CV_CURVE_SECP256K1, btc84_path, 5U, &k_btc) == CV_CRYPTO_OK);
+    CHECK(btc->derive_address(&k_btc, 84U, btc_addr, sizeof(btc_addr)) == CV_COIN_OK);
+    CHECK(strcmp(btc_addr, "bc1q8c6fshw2dlwun7ekn9qwf37cu2rn755upcp6el") == 0);
     cv_clear_sign_summary_t sum;
-    uint8_t sig[96];
+    uint8_t sig[CV_MAX_SIG_LEN];
     size_t sig_len = sizeof(sig);
-    memset(sig, 0, sizeof(sig));
-    CHECK(btc->parse_tx(btc_tx, btc_tx_len, &sum) == CV_COIN_ERR_BLIND_SIGN_REFUSED);
-    CHECK((sum.warning_flags & CV_WARN_BLIND_SIGN_BLOCKED) != 0U);
-    CHECK(btc->sign_tx(&k_btc, btc_tx, btc_tx_len, sig, &sig_len) == CV_COIN_ERR_BLIND_SIGN_REFUSED);
+    CHECK(cv_hd_derive_path(seed, CV_CURVE_SECP256K1, btc84_path, 3U, &acct) == CV_CRYPTO_OK);
+    btc_payment(btc, &acct);
     CHECK(sodium_is_zero(sig, sizeof(sig)));
 
     /* --- ETH EIP-1559 + ERC-20 + uint256 Spoofing Prevention --- */
@@ -773,15 +824,15 @@ static void test_interactive_setup_and_blind_pin(void)
     CHECK(!m.active && is_all_zero(&m, sizeof(m)));
     cv_memzero(decoded, sizeof(decoded));
 
-    /* Reject <4 or >8 digits and still wipe matrix */
+    /* Reject <4 or >50 digits and still wipe matrix */
     CHECK(cv_pin_matrix_generate(&m, CV_PIN_PURPOSE_UNLOCK, &trng));
     uint8_t too_short[3] = { 0U, 1U, 2U };
     CHECK(!cv_pin_matrix_decode(&m, too_short, 3U, decoded, sizeof(decoded)));
     CHECK(!m.active && is_all_zero(&m, sizeof(m)));
 
     CHECK(cv_pin_matrix_generate(&m, CV_PIN_PURPOSE_UNLOCK, &trng));
-    uint8_t too_long[9] = { 0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U };
-    CHECK(!cv_pin_matrix_decode(&m, too_long, 9U, decoded, sizeof(decoded)));
+    uint8_t too_long[51] = { 0U };
+    CHECK(!cv_pin_matrix_decode(&m, too_long, 51U, decoded, sizeof(decoded)));
     CHECK(!m.active && is_all_zero(&m, sizeof(m)));
 
     /* 3. Full FSM First-Time Setup Gate -> Seed View -> 3-Word Verify -> Blind PIN -> Unlock */

@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "cv_board.h"
+#include "cv_btc.h"
 #include "cv_coin_registry.h"
 #include "cv_gfx.h"
 #include "cv_version.h"
@@ -40,7 +41,7 @@ static struct {
     unsigned words_total, words_done;
     /* pin */
     cv_pin_purpose_t purpose;
-    uint8_t pin[8];
+    uint8_t pin[CV_PIN_MATRIX_MAX_DIGITS];
     unsigned pin_len, digit;
     uint64_t wait_until;
     uint32_t wait_shown;
@@ -62,9 +63,9 @@ static void to(scr_t s) { A.scr = s; A.dirty = true; }
 /* ---------------------------------------------------------------- replies */
 static void reply(uint16_t cmd, const uint8_t *d, size_t n)
 {
-    uint8_t pk[4U * CV_WIRE_PKT_SIZE];
+    static uint8_t pk[40U * CV_WIRE_PKT_SIZE];     /* the longest is 20 Bitcoin signatures */
     size_t cnt = 0U;
-    if (cv_wire_encode_packets(cmd, 0U, d, (uint16_t)n, pk, 4U, &cnt) != CV_WIRE_OK) { return; }
+    if (cv_wire_encode_packets(cmd, 0U, d, (uint16_t)n, pk, 40U, &cnt) != CV_WIRE_OK) { return; }
     for (size_t i = 0U; i < cnt; i++) { A.pf->send_packet(pk + (i * CV_WIRE_PKT_SIZE)); }
 }
 static void fail(int code, const char *why)
@@ -269,17 +270,23 @@ static void draw(void)
                 snprintf(t, sizeof(t), "Wait %lu s", (unsigned long)((A.wait_until - n + 999U) / 1000U));
                 cv_gfx_center(104, 3, t, RED);
             } else {
-                for (unsigned i = 0U; i < 8U; i++) {
-                    cv_gfx_rect(22 + ((int)i * 25), 62, 16, (i < A.pin_len) ? 16 : 3, (i < A.pin_len) ? WHITE : GREY);
+                if (A.pin_len <= 8U) {
+                    for (unsigned i = 0U; i < 8U; i++) {
+                        cv_gfx_rect(22 + ((int)i * 25), 62, 16, (i < A.pin_len) ? 16 : 3, (i < A.pin_len) ? WHITE : GREY);
+                    }
+                } else {
+                    for (unsigned i = 0U; i < A.pin_len; i++) {
+                        cv_gfx_rect(21 + ((int)(i % 25U) * 8), 58 + ((int)(i / 25U) * 12), 6, 8, WHITE);
+                    }
                 }
-                if (A.pin_len < 8U) {
+                if (A.pin_len < sizeof(A.pin)) {
                     t[0] = (char)('0' + A.digit); t[1] = '\0';
                     cv_gfx_rect(92, 100, 56, 68, AMBER);
                     cv_gfx_center(108, 7, t, BLACK);
                 }
             }
             if (A.pin_msg[0] != '\0') { cv_gfx_center(190, 1, A.pin_msg, RED); }
-            else if (A.purpose != CV_PIN_PURPOSE_UNLOCK) { cv_gfx_center(190, 1, "4 to 8 digits. OK adds a digit.", GREY); }
+            else if (A.purpose != CV_PIN_PURPOSE_UNLOCK) { cv_gfx_center(190, 1, "4 to 50 digits. OK adds a digit.", GREY); }
             break;
         }
         case S_HOME: {
@@ -388,7 +395,7 @@ static void pin_submit(void)
         return;
     }
     const cv_trng_hal_t *rng = A.pf->vault->trng;
-    uint8_t pos[8];
+    uint8_t pos[CV_PIN_MATRIX_MAX_DIGITS];
     uint32_t left = 0U, wait = 0U;
     /* The FSM takes positions on a scrambled pad; map our digits onto it. */
     if (A.purpose != CV_PIN_PURPOSE_SETUP_CONFIRM &&
@@ -530,7 +537,7 @@ static void press(cv_key_t k)        /* short press */
         case S_PIN:
             if (A.wait_until > now() || A.deferred != D_NONE) { break; }
             if (!ok) { A.digit = (A.digit + 10U + (unsigned)step) % 10U; break; }
-            if (A.pin_len < 8U) { A.pin[A.pin_len++] = (uint8_t)A.digit; A.pin_msg[0] = '\0'; new_digit(); }
+            if (A.pin_len < sizeof(A.pin)) { A.pin[A.pin_len++] = (uint8_t)A.digit; A.pin_msg[0] = '\0'; new_digit(); }
             break;
         case S_HOME:
             if (!ok) { A.sel = (A.sel + 3U + (unsigned)step) % 3U; }
@@ -601,8 +608,10 @@ static void host_address(const uint8_t *d, size_t n)
     if (n < 4U || !read_path(d + 3, n - 3U, &used) || used != n - 3U) { fail(-1, "Bad request"); return; }
     const cv_coin_adapter_t *coin = cv_coin_find_by_id((uint16_t)(((uint16_t)d[0] << 8) | d[1]));
     /* Only this coin's own BIP-44 branch may be exported. */
-    if (coin == NULL || A.req.path_len < 3U || A.req.path[0] != (44U | CV_BIP32_HARDENED) ||
-        A.req.path[1] != (coin->slip44_coin_type | CV_BIP32_HARDENED)) {
+    bool btc = coin != NULL && coin->parse_keyed != NULL;
+    if (coin == NULL || A.req.path_len < 3U || A.req.path[0] != ((btc ? 84U : 44U) | CV_BIP32_HARDENED) ||
+        A.req.path[1] != (coin->slip44_coin_type | CV_BIP32_HARDENED) ||
+        (btc && (A.req.path_len != 5U || A.req.path[2] != CV_BIP32_HARDENED || A.req.path[3] > 1U || A.req.path[4] >= CV_BTC_MAX_INDEX))) {
         fail(-1, "Unsupported coin or path");
         return;
     }
@@ -615,6 +624,28 @@ static void host_address(const uint8_t *d, size_t n)
     A.coin = coin;
     A.pending = CV_APP_ADDRESS;
     if (d[2] != 0U) { to(S_ADDRESS); } else { done((const uint8_t *)A.address, strlen(A.address)); }
+}
+static void host_account(const uint8_t *d, size_t n)
+{
+    uint8_t out[CV_BTC_ACCOUNT_LEN];
+    const cv_coin_adapter_t *coin = (n == 2U) ? cv_coin_find_by_id((uint16_t)(((uint16_t)d[0] << 8) | d[1])) : NULL;
+    if (coin == NULL || coin->parse_keyed == NULL) { fail(-1, "Bad request"); return; }
+    const uint32_t path[3] = { 84U | CV_BIP32_HARDENED, coin->slip44_coin_type | CV_BIP32_HARDENED, CV_BIP32_HARDENED };
+    cv_hd_key_t k;
+    bool ok = cv_hd_derive_path(A.fsm.session_seed, coin->curve, path, 3U, &k) == CV_CRYPTO_OK && cv_btc_account(&k, out) == CV_COIN_OK;
+    cv_hd_key_zeroize(&k);
+    if (!ok) { fail(-1, "Could not derive the account"); return; }
+    A.pending = CV_APP_ACCOUNT;
+    done(out, sizeof(out));
+}
+static void host_prev(const uint8_t *d, size_t n)
+{
+    if (n < 5U || !cv_btc_prev(d[0], ((uint32_t)d[1] << 24) | ((uint32_t)d[2] << 16) | ((uint32_t)d[3] << 8) | d[4], d + 5, n - 5U)) {
+        fail(-1, "Unreadable previous transaction");
+        return;
+    }
+    A.pending = CV_APP_PREV;
+    done(NULL, 0U);
 }
 static void host_sign(const uint8_t *d, size_t n)
 {
@@ -676,13 +707,15 @@ static void host_message(const cv_wire_msg_t *m)
         reply(CV_APP_UPDATE | 0x8000U, NULL, 0U);
         return;
     }
-    if (m->cmd_id != CV_APP_ADDRESS && m->cmd_id != CV_APP_SIGN) { refuse(-1, "Unknown command"); return; }
+    if (m->cmd_id != CV_APP_ADDRESS && m->cmd_id != CV_APP_SIGN && m->cmd_id != CV_APP_ACCOUNT && m->cmd_id != CV_APP_PREV) { refuse(-1, "Unknown command"); return; }
     if (A.fsm.state != CV_STATE_IDLE || !A.fsm.seed_loaded || A.scr == S_ERASE || A.scr == S_UPDATE || A.scr == S_ADDRESS) {
         refuse(-5, unlocked ? "The device is busy" : "Unlock the device first");
         return;
     }
     if (A.pending != 0U) { refuse(-5, "The device is busy"); return; }
     if (m->cmd_id == CV_APP_ADDRESS) { host_address(m->payload, m->payload_len); }
+    else if (m->cmd_id == CV_APP_ACCOUNT) { host_account(m->payload, m->payload_len); }
+    else if (m->cmd_id == CV_APP_PREV) { host_prev(m->payload, m->payload_len); }
     else { host_sign(m->payload, m->payload_len); }
 }
 
