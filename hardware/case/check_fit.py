@@ -10,9 +10,9 @@ PARTS = [('board', (0, 42), (0, 42), (0, Z)),
     ('USB-C socket', (0, 7.35), (10.03, 18.97), (-C.USB, 0)), ('Bluetooth module', (14.5, 27.5), (21.9, 40.0), (-2.2, 0)),
     ('diode D1', (26.7, 31.9), (9.9, 12.5), (-2.4, 0)), ('diode D2', (34.1, 39.3), (8.5, 11.1), (-2.4, 0)),
     ('switch SW4', (38.2, 41.0), (31.7, 38.3), (-1.5, 0)), ('charger U2', (38.0, 41.0), (1.9, 4.9), (-1.3, 0)), ('main chip', (16.5, 23.5), (12.6, 19.6), (-0.7, 0)),
-    ('battery wires', (33.8, 41.4), (20, 30), (-2.0, 0)), ('wires to the battery', (34, 40), (-1.6, -0.1), (-2.5, 4.5)),
+    ('battery wires', (33.8, 41.4), (20, 30), (-2.0, 0)), ('wires to the battery', (40.1, 42.0), (18, 28), (-5, -0.5)),
     ('screen connector', (14.5, 27.5), (15.6, 20.6), (Z, Z + C.FPC)), ('screen', (21 - C.PANEL[0] / 2, 21 + C.PANEL[0] / 2), C.PY, (Z + C.FPC + 0.05, Z + C.FPC + C.GLASS + 0.05)),
-    ('battery 603040', (0, 42), (-31.6, -1.6), (-3.2, 3.0))]
+    ('battery 303030', (C.CELL_AT[0], C.CELL_AT[0] + C.CELL[0]), (C.CELL_AT[1], C.CELL_AT[1] + C.CELL[1]), (C.Z0 + 0.02, C.Z0 + C.SWELL + C.CELL[2]))]
 PARTS += [(f'button {i + 1}', (x - 2.6, x + 2.6), (3.4, 8.6), (Z, Z + C.BUTTON)) for i, (x, _) in enumerate(C.BUT)]
 def points(b, n=0.25):
     g = np.meshgrid(*[np.linspace(a + 0.02, z - 0.02, max(3, int((z - a) / n))) for a, z in b], indexing='ij')
@@ -27,6 +27,9 @@ P = points((C.OX, C.OY, (C.BOT, C.TOP + 0.4)), 0.3)
 for a, fa, b_, fb in (('front', C.front, 'back', C.back), ('front', C.front, 'buttons', C.buttons)):
     d = np.maximum(fa(P), fb(P)).min()
     if d < -0.02: bad += 1; print(f'COLLISION {a} with {b_}, {-d:.2f} mm deep')
+B = dict((n, b) for n, *b in PARTS)
+for n, b in B.items():                      # the battery against everything on the board
+    if n != 'battery 303030' and all(min(p[1], q[1]) - max(p[0], q[0]) > 0.001 for p, q in zip(b, B['battery 303030'])): bad += 1; print('COLLISION battery with', n)
 print('no collisions' if not bad else f'{bad} collisions')
 
 def render(scene, view, scale, size, name, light=(-0.35, 0.55, 0.75)):
@@ -57,10 +60,10 @@ if __name__ == '__main__' and len(sys.argv) > 1:
     o = sys.argv[1]; al = (C.OX, C.OY, (C.BOT, C.TOP + 0.5)); h = 0.2
     F, B, K = C.mesh(C.front, al, h), C.mesh(C.back, al, h), C.mesh(C.buttons, ((9, 34), (2, 10), (Z, C.TOP + 0.5)), 0.1)
     dark, warm, green, black, silver, foil = (0.17, 0.19, 0.22), (0.95, 0.62, 0.16), (0.08, 0.36, 0.25), (0.05, 0.05, 0.06), (0.75, 0.76, 0.78), (0.62, 0.64, 0.68)
-    col = {'board': green, 'screen': black, 'battery 603040': foil, 'USB-C socket': silver, 'Bluetooth module': silver}
+    col = {'board': green, 'screen': black, 'battery 303030': foil, 'USB-C socket': silver, 'Bluetooth module': silver}
     inner = lambda dz: [(cuboid(b)[0] + [0, 0, dz(n)], cuboid(b)[1], col.get(n, black)) for n, *b in PARTS if 'wires' not in n]
     render([(*F, dark), (*B, dark), (*K, warm)] + inner(lambda n: 0), (0, 0), 24, (1200, 2000), o + '/front.png')
     render([(*F, dark), (*B, dark), (*K, warm)] + inner(lambda n: 0), (-52, -28), 22, (1500, 1700), o + '/angle.png')
     render([(*F, dark), (*B, dark), (*K, warm)] + inner(lambda n: 0), (0, 90), 22, (500, 1900), o + '/side.png')
-    lift = {'screen': 24, 'battery 603040': 12}
-    render([(F[0] + [0, 0, 40], F[1], dark), (K[0] + [0, 0, 56], K[1], warm), (B[0] - [0, 0, 16], B[1], dark)] + inner(lambda n: lift.get(n, 6)), (-62, -30), 15, (1500, 1900), o + '/exploded.png')
+    lift = {'screen': 24, 'battery 303030': -8}
+    render([(F[0] + [0, 0, 40], F[1], dark), (K[0] + [0, 0, 56], K[1], warm), (B[0] - [0, 0, 26], B[1], dark)] + inner(lambda n: lift.get(n, 6)), (-62, -30), 15, (1500, 1900), o + '/exploded.png')
