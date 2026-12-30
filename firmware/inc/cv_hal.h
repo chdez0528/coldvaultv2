@@ -3,18 +3,21 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "stm32u5xx.h"
-
-void *memcpy(void *d, const void *s, size_t n);
-void *memset(void *d, int c, size_t n);
 
 typedef enum { CV_BTN_SW1 = 1, CV_BTN_SW2 = 2, CV_BTN_SW3 = 4 } cv_btn_t;
 
 /* system.c */
 void     sys_init(void);
+void     sys_clocks(void);           /* 160 MHz; also needed after every stop */
 uint32_t sys_ms(void);
+uint64_t sys_ms64(void);
 void     sys_delay_ms(uint32_t ms);
 void     sys_delay_us(uint32_t us);
+void     sys_restart(void) __attribute__((noreturn));
+void     sys_stop_until_key(void);   /* deepest sleep that keeps RAM */
+void     sys_mpu(void);
 void     pin_mode(GPIO_TypeDef *p, unsigned n, unsigned mode, unsigned af, bool od, unsigned pull);
 void     pin_write(GPIO_TypeDef *p, unsigned n, bool v);
 bool     pin_read(GPIO_TypeDef *p, unsigned n);
@@ -27,20 +30,29 @@ unsigned rdp_level(void);            /* 0 open, 1 protected, 2 locked for good *
 int      rng_init(void);
 int      cv_platform_random(uint8_t *out, size_t len);
 
-/* i2c.c: 7-bit addresses, 0 on ACK/success */
+/* i2c.c: 7-bit addresses, 0 on success, -1 on no answer or error */
 void     i2c_init(I2C_TypeDef *i2c);
 int      i2c_write(I2C_TypeDef *i2c, uint8_t addr, const uint8_t *d, size_t n);
 int      i2c_read(I2C_TypeDef *i2c, uint8_t addr, uint8_t *d, size_t n);
 
-/* atecc.c */
-int      atecc_info(uint8_t rev[4]);
-int      atecc_config_locked(bool *locked);
-int      atecc_random(uint8_t out[32]);
-
 /* lcd.c */
 void     lcd_init(void);
-void     lcd_fill(uint16_t color);
-void     lcd_text(unsigned x, unsigned y, unsigned scale, const char *s, uint16_t fg, uint16_t bg);
+void     lcd_show(const uint16_t *fb);   /* whole 240x240 RGB565 frame */
+void     lcd_power(bool on);
+
+/* flash.c: refuses any address outside the range this image may write */
+int      flash_erase_page(uint32_t addr);
+int      flash_write(uint32_t addr, const void *data, size_t len); /* 16-byte units */
+int      flash_seal(void);               /* option bytes, permanent */
+bool     flash_is_sealed(void);
+
+/* usb.c */
+void     usb_start(void);
+void     usb_poll(void);
+void     usb_send(const uint8_t pkt[64]);
+bool     usb_busy(void);                 /* packets still queued */
+bool     usb_active(void);               /* enumerated by a computer */
+void     usb_received(const uint8_t pkt[64]);   /* provided by the image */
 
 #define PIN_IN 0U
 #define PIN_OUT 1U

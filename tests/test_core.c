@@ -48,6 +48,7 @@ int cv_platform_random(uint8_t *out, size_t len)
     return 0;
 }
 
+#define CHECK_QUIET(c) do { if (!(c)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 static uint32_t g_mock_counter = 100U;
 static uint64_t g_mock_time_ms = 10000U;
 static uint8_t  g_mock_nvs_blob[sizeof(cv_vault_record_t)];
@@ -379,7 +380,8 @@ static void test_pin_vault(void)
         .trng                   = &trng,
         .nvs_load_blob          = mock_nvs_load,
         .nvs_save_blob          = mock_nvs_save,
-        .nvs_erase              = mock_nvs_erase
+        .nvs_erase              = mock_nvs_erase,
+        .se_enroll              = NULL
     };
 
     g_mock_counter = 100U;
@@ -790,7 +792,7 @@ static void test_interactive_setup_and_blind_pin(void)
         mock_se050_derive, mock_atecc_derive,
         mock_counter_read, mock_counter_inc,
         mock_se_wipe, mock_uid, mock_uptime, &trng,
-        mock_nvs_load, mock_nvs_save, mock_nvs_erase
+        mock_nvs_load, mock_nvs_save, mock_nvs_erase, NULL
     };
     CHECK(cv_vault_init(&vhal) == CV_VAULT_OK);
 
@@ -948,8 +950,115 @@ static void test_regressions(void)
 
     /* The vault must not start without storage */
     cv_vault_hal_t h = { mock_se050_derive, mock_atecc_derive, mock_counter_read, mock_counter_inc,
-                         mock_se_wipe, mock_uid, mock_uptime, &trng, NULL, NULL, NULL };
+                         mock_se_wipe, mock_uid, mock_uptime, &trng, NULL, NULL, NULL, NULL };
     CHECK(cv_vault_init(&h) == CV_VAULT_ERR_INVALID_ARG);
+}
+
+/* =========================================================================
+ * 10. Firmware 1.0 audit: each check failed before its fix
+ * ========================================================================= */
+static uint8_t g_enrolled[32];
+static unsigned g_chip_tries;
+static int chip_enroll(const uint8_t *k, size_t n) { (void)n; memcpy(g_enrolled, k, 32U); g_chip_tries = 0U; return 0; }
+static int chip_derive(const uint8_t *k, size_t n, uint8_t out[32])
+{
+    if (g_chip_tries >= CV_PIN_MAX_ATTEMPTS || memcmp(k, g_enrolled, 32U) != 0) { g_chip_tries++; return 1; }
+    g_chip_tries = 0U;
+    return mock_se050_derive(k, n, out);
+}
+static int wipe_fails(void) { return -1; }
+
+static size_t approve_tx(uint8_t *t, uint8_t first_amount_byte, size_t at)
+{
+    static const uint8_t head[] = { 0x02, 0xf8, 0x6b, 0x01, 0x80, 0x01, 0x02, 0x82, 0xea, 0x60, 0x94 };
+    memcpy(t, head, sizeof(head));
+    size_t p = sizeof(head);
+    memset(t + p, 0x22, 20U); p += 20U;
+    t[p++] = 0x80U; t[p++] = 0xb8U; t[p++] = 68U;
+    static const uint8_t sel[4] = { 0x09, 0x5e, 0xa7, 0xb3 };
+    memcpy(t + p, sel, 4U);
+    memset(t + p + 4U, 0, 64U);
+    memset(t + p + 16U, 0x33, 20U);
+    t[p + 36U + at] = first_amount_byte;
+    p += 68U;
+    t[p++] = 0xc0U;
+    t[2] = (uint8_t)(p - 3U);
+    return p;
+}
+
+static void test_audit_v1(void)
+{
+    cv_trng_hal_t trng = { mock_se050_rng, mock_atecc_rng };
+    cv_vault_hal_t h = { chip_derive, mock_atecc_derive, mock_counter_read, mock_counter_inc,
+                         mock_se_wipe, mock_uid, mock_uptime, &trng,
+                         mock_nvs_load, mock_nvs_save, mock_nvs_erase, chip_enroll };
+    uint8_t seed[64], out[64];
+    uint32_t rem = 0U, wait = 0U;
+    randombytes_buf(seed, sizeof(seed));
+    mock_nvs_erase();
+    g_mock_time_ms = 1000000U;
+    CHECK(cv_vault_init(&h) == CV_VAULT_OK);
+    CHECK(cv_vault_status() == CV_VAULT_ERR_NOT_PROVISIONED);
+    CHECK(cv_vault_provision("8302", 4U, seed) == CV_VAULT_OK);
+    CHECK(cv_vault_unlock("8302", 4U, out, &rem, &wait) == CV_VAULT_OK && memcmp(seed, out, 64U) == 0);
+
+    /* The chip refusing a PIN is a wrong PIN, not a chip fault */
+    CHECK(cv_vault_unlock("8303", 4U, out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN && rem == 7U && wait == 1000U);
+
+    /* Someone who can rewrite flash resets our count; the chip must still stop them */
+    cv_vault_record_t good;
+    CHECK(cv_vault_wipe() == CV_VAULT_OK);
+    CHECK(cv_vault_provision("8302", 4U, seed) == CV_VAULT_OK);
+    memcpy(&good, g_mock_nvs_blob, sizeof(good));
+    for (unsigned i = 0U; i < 8U; i++) {
+        g_mock_time_ms += 200000U;
+        CHECK(cv_vault_unlock("8303", 4U, out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN);
+        good.counter_baseline = g_mock_counter;
+        memcpy(g_mock_nvs_blob, &good, sizeof(good));
+    }
+    g_mock_time_ms += 200000U;
+    CHECK(cv_vault_unlock("8302", 4U, out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN);
+
+    /* A damaged record is not an empty device */
+    g_mock_nvs_blob[0] ^= 0xFFU;
+    CHECK(cv_vault_status() == CV_VAULT_ERR_STORAGE_FAIL);
+
+    /* An erase that did not finish must not be reported as done */
+    h.se_wipe_slots = wipe_fails;
+    CHECK(cv_vault_init(&h) == CV_VAULT_OK);
+    CHECK(cv_vault_provision("8302", 4U, seed) == CV_VAULT_OK);
+    g_mock_counter += 8U;
+    CHECK(cv_vault_unlock("8302", 4U, out, &rem, &wait) == CV_VAULT_ERR_WIPE_FAIL);
+
+    /* Approvals one unit short of "everything" need the same warning */
+    const cv_coin_adapter_t *eth = cv_coin_find_by_id(CV_COIN_ID_ETH);
+    cv_clear_sign_summary_t sum;
+    uint8_t tx[160];
+    size_t n = approve_tx(tx, 0x7fU, 0U);
+    CHECK(eth->parse_tx(tx, n, &sum) == CV_COIN_OK);
+    CHECK((sum.warning_flags & CV_WARN_UNLIMITED_APPROVAL) != 0U && strcmp(sum.amount, "UNLIMITED") == 0);
+    n = approve_tx(tx, 5U, 31U);
+    CHECK(eth->parse_tx(tx, n, &sum) == CV_COIN_OK && (sum.warning_flags & CV_WARN_UNLIMITED_APPROVAL) == 0U);
+
+    /* Going back during setup must wipe the words */
+    static cv_wallet_fsm_t fsm;
+    cv_fsm_init(&fsm, NULL);
+    fsm.state = CV_STATE_ONBOARDING;
+    CHECK(cv_fsm_setup_start(&fsm, CV_SETUP_MODE_BIP39_24, &trng));
+    cv_fsm_setup_abort(&fsm);
+    CHECK(fsm.onboarding_mnemonic[0] == '\0');
+
+    /* Every wallet is different: no repeats, and every bit moves */
+    enum { N = 2000 };
+    static uint8_t ent[N][32];
+    unsigned ones[256] = { 0U };
+    for (unsigned i = 0U; i < N; i++) {
+        CHECK_QUIET(cv_generate_conditioned_entropy(&trng, NULL, 0U, ent[i], 32U) == CV_CRYPTO_OK);
+        for (unsigned j = 0U; j < i; j++) { CHECK_QUIET(memcmp(ent[i], ent[j], 32U) != 0); }
+        for (unsigned b = 0U; b < 256U; b++) { ones[b] += ((unsigned)ent[i][b / 8U] >> (b % 8U)) & 1U; }
+    }
+    for (unsigned b = 0U; b < 256U; b++) { CHECK_QUIET(ones[b] > 850U && ones[b] < 1150U); }
+    g_passed++;
 }
 
 int main(void)
@@ -964,6 +1073,7 @@ int main(void)
     test_trezor_ui_flow();
     test_interactive_setup_and_blind_pin();
     test_regressions();
+    test_audit_v1();
     printf("ALL COLDVAULT SECURITY & CRYPTO TESTS PASSED (%d assertions)\n", g_passed);
     return 0;
 }

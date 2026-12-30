@@ -20,6 +20,7 @@
 #define CV_APP_SIGN     0x0020U /* u16 coin, u8 n, u32 path[n], raw tx  -> signature */
 #define CV_APP_LOCK     0x0030U
 #define CV_APP_CANCEL   0x0031U
+#define CV_APP_UPDATE   0x003FU /* ask to restart into the update screen */
 #define CV_APP_ERROR    0xFFFFU /* i8 code, ASCII reason */
 
 typedef enum { CV_KEY_LEFT = 0, CV_KEY_RIGHT = 1, CV_KEY_OK = 2 } cv_key_t;
@@ -28,6 +29,8 @@ typedef struct {
     const cv_vault_hal_t *vault;
     void (*send_packet)(const uint8_t pkt[64]);
     bool simulated;
+    const char *notice;             /* shown on the first screen, or NULL */
+    void (*enter_update)(void);     /* restart into the update screen, or NULL */
 } cv_app_platform_t;
 
 bool cv_app_init(const cv_app_platform_t *p);
@@ -36,4 +39,5 @@ void cv_app_tick(void);
 void cv_app_rx(const uint8_t pkt[64]);
 const uint16_t *cv_app_framebuffer(void); /* RGB565 */
 bool cv_app_take_dirty(void);
+bool cv_app_can_sleep(void);              /* nothing secret or pending in RAM */
 #endif

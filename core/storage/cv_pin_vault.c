@@ -14,7 +14,13 @@
 #include "mbedtls/md.h"
 #include "mbedtls/pkcs5.h"
 
+/*
+ * The PIN is short, so stretching alone cannot protect it: the secret held by
+ * the secure element does. The board build lowers this so unlocking stays quick.
+ */
+#ifndef CV_PIN_PBKDF2_ITERS
 #define CV_PIN_PBKDF2_ITERS     (100000U)
+#endif
 #define CV_KEK_LEN              (32U)
 
 static const uint8_t CV_HKDF_INFO_KEK[]      = "ColdVault-Vault-KEK-v1";
@@ -91,6 +97,7 @@ static cv_vault_err_t build_vault_aad(uint32_t version, uint8_t aad_out[12])
  *        both hardware Secure Elements (SE050 + ATECC608B).
  */
 static cv_vault_err_t derive_vault_keys(
+    bool enroll,
     const char *pin,
     size_t pin_len,
     const uint8_t salt[CV_VAULT_SALT_LEN],
@@ -130,8 +137,17 @@ static cv_vault_err_t derive_vault_keys(
     }
 
     /* 2. Mix with both hardware Secure Elements (defense-in-depth) */
-    if (g_hal->se050_derive_secret(pin_key, sizeof(pin_key), se050_sec) != 0 ||
-        g_hal->atecc_derive_secret(pin_key, sizeof(pin_key), atecc_sec) != 0) {
+    if (enroll && g_hal->se_enroll != NULL &&
+        g_hal->se_enroll(pin_key, sizeof(pin_key)) != 0) {
+        ret = CV_VAULT_ERR_SE_FAIL;
+        goto cleanup;
+    }
+    int se_rc = g_hal->se050_derive_secret(pin_key, sizeof(pin_key), se050_sec);
+    if (se_rc != 0) {
+        ret = (se_rc == 1) ? CV_VAULT_ERR_WRONG_PIN : CV_VAULT_ERR_SE_FAIL;
+        goto cleanup;
+    }
+    if (g_hal->atecc_derive_secret(pin_key, sizeof(pin_key), atecc_sec) != 0) {
         ret = CV_VAULT_ERR_SE_FAIL;
         goto cleanup;
     }
@@ -185,12 +201,20 @@ cv_vault_err_t cv_vault_init(const cv_vault_hal_t *hal)
     return CV_VAULT_OK;
 }
 
-bool cv_vault_is_provisioned(void)
+cv_vault_err_t cv_vault_status(void)
 {
     cv_vault_record_t rec;
-    bool ok = (vault_load_record(&rec) == CV_VAULT_OK);
+    cv_vault_err_t rc = vault_load_record(&rec);
     cv_secure_zeroize(&rec, sizeof(rec));
-    return ok;
+    return rc;
+}
+
+bool cv_vault_is_provisioned(void) { return cv_vault_status() == CV_VAULT_OK; }
+
+/** Erase after too many tries. Only a finished erase may be reported as one. */
+static cv_vault_err_t wipe_result(void)
+{
+    return (cv_vault_wipe() == CV_VAULT_OK) ? CV_VAULT_ERR_WIPED : CV_VAULT_ERR_WIPE_FAIL;
 }
 
 cv_vault_err_t cv_vault_provision(
@@ -238,7 +262,7 @@ cv_vault_err_t cv_vault_provision(
     rec.counter_baseline = hw_counter;
     rec.nvs_fail_count = 0U;
 
-    ret = derive_vault_keys(pin, pin_len, rec.salt, rec.pbkdf2_iters,
+    ret = derive_vault_keys(true, pin, pin_len, rec.salt, rec.pbkdf2_iters,
                             kek, rec.pin_verifier);
     if (ret != CV_VAULT_OK) {
         goto cleanup;
@@ -278,14 +302,13 @@ static cv_vault_err_t handle_failed_unlock(
     uint32_t *backoff_ms_out)
 {
     if (effective_fails >= CV_PIN_MAX_ATTEMPTS) {
-        (void)cv_vault_wipe();
         if (remaining_attempts != NULL) {
             *remaining_attempts = 0U;
         }
         if (backoff_ms_out != NULL) {
             *backoff_ms_out = 0U;
         }
-        return CV_VAULT_ERR_WIPED;
+        return wipe_result();
     }
 
     uint32_t delay_ms = cv_vault_backoff_ms(effective_fails);
@@ -351,14 +374,13 @@ cv_vault_err_t cv_vault_unlock(
 
     if (pre_hw_counter < rec.counter_baseline) {
         /* Impossible on hardware monotonic counter -> NVS tampered */
-        (void)cv_vault_wipe();
         if (remaining_attempts != NULL) {
             *remaining_attempts = 0U;
         }
         if (backoff_ms_out != NULL) {
             *backoff_ms_out = 0U;
         }
-        ret = CV_VAULT_ERR_WIPED;
+        ret = wipe_result();
         goto cleanup;
     }
 
@@ -367,14 +389,13 @@ cv_vault_err_t cv_vault_unlock(
                                        ? pre_hw_fails
                                        : rec.nvs_fail_count;
     if (pre_effective_fails >= CV_PIN_MAX_ATTEMPTS) {
-        (void)cv_vault_wipe();
         if (remaining_attempts != NULL) {
             *remaining_attempts = 0U;
         }
         if (backoff_ms_out != NULL) {
             *backoff_ms_out = 0U;
         }
-        ret = CV_VAULT_ERR_WIPED;
+        ret = wipe_result();
         goto cleanup;
     }
 
@@ -422,8 +443,13 @@ cv_vault_err_t cv_vault_unlock(
     }
 
     /* Derive candidate KEK and PIN verifier */
-    ret = derive_vault_keys(pin, pin_len, rec.salt, rec.pbkdf2_iters,
+    ret = derive_vault_keys(false, pin, pin_len, rec.salt, rec.pbkdf2_iters,
                             kek, computed_verifier);
+    if (ret == CV_VAULT_ERR_WRONG_PIN) {
+        ret = handle_failed_unlock(effective_fails, CV_VAULT_ERR_WRONG_PIN,
+                                   remaining_attempts, backoff_ms_out);
+        goto cleanup;
+    }
     if (ret != CV_VAULT_OK) {
         goto cleanup;
     }

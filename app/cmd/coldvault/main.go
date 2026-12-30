@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -45,6 +46,14 @@ func main() {
 		"POST /api/refresh": func(*http.Request) (any, error) { s.Refresh(); return done(nil) },
 		"POST /api/lock":    func(*http.Request) (any, error) { return done(s.Lock()) },
 		"POST /api/cancel":  func(*http.Request) (any, error) { s.Cancel(); return done(nil) },
+		"POST /api/update": func(r *http.Request) (any, error) {
+			img, err := io.ReadAll(r.Body)
+			if err != nil {
+				return nil, errors.New("this file is too large to be ColdVault firmware")
+			}
+			return done(s.Update(img))
+		},
+		"POST /api/updated": func(*http.Request) (any, error) { s.ClearUpdate(); return done(nil) },
 		"POST /api/testsol": func(r *http.Request) (any, error) { return done(s.TestSol(r.Context())) },
 		"POST /api/network": func(r *http.Request) (any, error) {
 			b, err := shell.Body[struct{ Name string }](r)

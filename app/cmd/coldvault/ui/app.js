@@ -21,10 +21,14 @@ const go = v => { view = v; drawn = ''; paint(); };
 const asset = id => S.assets.find(a => a.id === id);
 
 function device() {
-  const d = S.device;
+  const d = S.device, u = S.update;
+  if (u && u.stage === 'ask') return ['Update\nfirmware?', 'Hold OK on the device to restart it for the update.', true];
+  if (u && u.stage === 'confirm') return ['Install\n' + u.version + '?', 'Hold OK on the device to install.', true];
+  if (u && ['sending', 'installing'].includes(u.stage)) return ['Updating', 'Keep the cable in.', false];
   if (S.waiting === 'sign') return ['Check and\nhold OK', 'Compare every line on the device with this screen. Hold OK to approve.', true];
   if (S.waiting === 'address') return ['Compare the\naddress', 'Press OK on the device if both addresses match.', true];
   if (!S.connected) return ['Not\nconnected', S.problem ? cap(S.problem) : 'Plug in your ColdVault.', false];
+  if (d.updater) return ['Update\nscreen', 'Choose a firmware file in Settings.', true];
   const what = d.simulated ? 'Simulator, firmware ' + d.firmware : 'Firmware ' + d.firmware;
   if (!d.initialized) return ['Set up\non device', what, true];
   if (!d.unlocked) return ['Enter PIN\non device', what, true];
@@ -89,7 +93,26 @@ const screens = {
   settings: () => [h('h1', {}, 'Settings'), h('h2', {}, 'Network'), h('div.seg', { role: 'group', 'aria-label': 'Network' }, ...[['mainnet', 'Real money'], ['testnet', 'Test networks']].map(([k, t]) =>
       h('button', { 'aria-pressed': String(S.network === k), onclick: e => act(e, async () => { await api('network', { Name: k }); await tick(); }) }, t))),
     h('p.soft', {}, 'The simulator always uses test networks.'),
+    h('h2', {}, 'Firmware'), S.connected && !S.device.simulated ? h('div', {}, h('p', {}, S.device.updater ? 'The device is waiting for a firmware file.' : 'This device runs version ' + S.device.firmware + '.'),
+      h('p.soft', {}, 'Choose a firmware file from the maker, ending in .cvf. The device checks its signature and refuses anything else. Your wallet stays on the device, but have your written words at hand.'),
+      h('input', { type: 'file', accept: '.cvf', id: 'fw', 'aria-label': 'Firmware file' }),
+      h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, update) }, 'Update firmware'))) : h('p.soft', {}, S.connected ? 'The simulator is updated together with this app.' : 'Connect your ColdVault to update it.'),
     h('h2', {}, 'Privacy'), h('p', {}, 'To show balances, this app asks public servers run by PublicNode and the Solana Foundation. They can see your addresses and your internet address, but never your words, PIN or keys.')],
+};
+async function update() {
+  const f = document.querySelector('#fw').files[0];
+  if (!f) throw new Error('Choose a firmware file first');
+  const r = await fetch('/api/update', { method: 'POST', headers: { 'X-ColdVault': token }, body: await f.arrayBuffer() }), j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+}
+screens.update = () => {
+  const u = S.update, finish = () => act({ target: {} }, async () => { await api('updated'); await tick(); });
+  const text = { ask: 'Hold OK on the device. It restarts and waits for the new firmware.', confirm: `The device now shows version ${u.version}. Hold OK on it to install.`, sending: 'Sending the firmware. The old version stays until the new one is complete and checked.',
+    installing: 'Installing. Keep the cable in. The device restarts by itself.', done: `Version ${u.version} is installed. Enter your PIN on the device as usual.` }[u.stage];
+  return [h('h1', {}, u.stage === 'done' ? 'Update finished' : u.stage === 'failed' ? 'Not updated' : 'Update to ' + u.version),
+    u.stage === 'failed' ? h('p.err', {}, cap(u.error)) : h('p', { role: 'status' }, text),
+    ['sending', 'installing'].includes(u.stage) && h('progress', { max: 100, value: u.percent, 'aria-label': 'Update progress' }),
+    ['done', 'failed'].includes(u.stage) && h('div.foot', {}, h('button.btn.main', { onclick: finish }, 'Close'))];
 };
 const net = () => h('p.net', {}, S.test ? h('b', {}, 'Test networks. These coins have no value. ') : null, h('button.link', { onclick: e => { api('refresh'); e.target.textContent = 'Updating…'; } }, 'Update balances'));
 const back = () => h('button.btn', { onclick: () => go({ name: 'wallet' }) }, 'Back');
@@ -112,7 +135,9 @@ function paint() {
   if (!free && !ready) { name = !S.connected ? 'connect' : !S.device.initialized ? 'setup' : 'unlock'; if (view.name !== 'activity') view = { name: 'wallet' }; }
   if (view.id && !asset(view.id) && !free) { view = { name: 'wallet' }; name = ready ? 'wallet' : name; }
   // Redraw only when something on this screen changed, so typing is never lost.
-  const live = { wallet: S.assets, activity: S.activity, settings: S.network }[name];
+  if (S.update) name = 'update';
+  else if (S.connected && S.device.updater && name !== 'activity') { view = { name: 'settings' }; name = 'settings'; }
+  const live = { update: S.update, wallet: S.assets, activity: S.activity, settings: [S.network, S.connected, S.device && S.device.updater, S.device && S.device.firmware] }[name];
   const key = JSON.stringify([name, view, live, S.test]);
   document.querySelectorAll('nav button').forEach(b => b.toggleAttribute('aria-current', b.dataset.v === (['activity', 'settings'].includes(view.name) ? view.name : 'wallet')));
   if (key === drawn) return;

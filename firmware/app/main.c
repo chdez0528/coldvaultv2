@@ -1,0 +1,209 @@
+/* ColdVault device firmware: brings up the board, then runs core/app. */
+#include "cv_app.h"
+#include "cv_board.h"
+#include "cv_chips.h"
+#include "cv_entropy_bip39.h"
+#include "cv_gfx.h"
+#include "cv_hal.h"
+#include "cv_layout.h"
+#include "cv_wallet_fsm.h"
+#include "mbedtls/sha256.h"
+
+#define WHITE 0xFFFFU
+#define AMBER 0xFD20U
+#define RED   0xF9A6U
+#define GREEN 0x4EE9U
+#define SCREEN_OFF_MS 90000U
+
+uintptr_t __stack_chk_guard = 0x5AC3F00DU;
+void __stack_chk_fail(void) { sys_restart(); }
+
+static cv_device_t g_dev __attribute__((section(".secret")));
+
+/* ------------------------------------------------------------- libraries */
+void random_buffer(uint8_t *o, size_t n) { if (cv_platform_random(o, n) != 0) { sys_restart(); } }
+void randombytes_buf(void *const o, const size_t n) { random_buffer(o, n); }
+
+/* --------------------------------------------------------- vault hardware */
+static int se_derive(const uint8_t *k, size_t n, uint8_t out[32]) { return se050_derive(g_dev.pin_object, k, n, out); }
+static int se_enroll(const uint8_t *k, size_t n)
+{
+    /* A new pair of objects for every wallet. The number is stored first, so a
+     * power cut can only waste one, never reuse it. */
+    cv_device_t d = g_dev;
+    d.pin_object++;
+    int rc = store_save(STORE_DEVICE, &d, sizeof(d));
+    if (rc == 0) { (void)se050_forget(g_dev.pin_object); g_dev = d; rc = se050_enroll(d.pin_object, k, n); }
+    cv_secure_zeroize(&d, sizeof(d));
+    return rc;
+}
+static int at_derive(const uint8_t *k, size_t n, uint8_t out[32]) { return (n == 32U) ? atecc_mac(k, out) : -1; }
+static int counter_read(uint32_t *v) { return atecc_counter(false, v); }
+static int counter_inc(uint32_t *v) { return atecc_counter(true, v); }
+static int chips_wipe(void) { return se050_forget(g_dev.pin_object); }
+static int device_uid(uint8_t out[8])
+{
+    uint8_t d[32];
+    if (mbedtls_sha256((const uint8_t *)UID_BASE, 12U, d, 0) != 0) { return -1; }
+    memcpy(out, d, 8U);
+    return 0;
+}
+static int v_load(void *o, size_t *n) { return store_load(STORE_VAULT, o, *n); }
+static int v_save(const void *o, size_t n) { return store_save(STORE_VAULT, o, n); }
+static int v_erase(void) { return store_erase(STORE_VAULT); }
+static const cv_trng_hal_t g_rng = { se050_random, atecc_random };
+static const cv_vault_hal_t g_hal = { se_derive, at_derive, counter_read, counter_inc, chips_wipe, device_uid,
+                                      sys_ms64, &g_rng, v_load, v_save, v_erase, se_enroll };
+
+static void enter_update(void)
+{
+    volatile uint32_t *f = (volatile uint32_t *)BOOT_FLAG_ADDR;
+    f[0] = BOOT_FLAG_A; f[1] = BOOT_FLAG_B;
+    __DSB();
+    sys_restart();
+}
+static const cv_app_platform_t g_pf = {
+    .vault = &g_hal, .send_packet = usb_send, .simulated = false,
+#ifdef CV_RELEASE
+    .notice = NULL,
+#else
+    .notice = "DEVELOPMENT BUILD. Not locked, not for real money.",
+#endif
+    .enter_update = enter_update
+};
+
+/* --------------------------------------------------------- plain screens */
+static void screen(const char *title, uint16_t c, const char *text, const char *foot)
+{
+    cv_gfx_clear(0U);
+    cv_gfx_center(12, 2, title, c);
+    (void)cv_gfx_wrap(18, 56, 2, 208, text, WHITE);
+    if (foot != NULL) { cv_gfx_center(224, 1, foot, WHITE); }
+    lcd_show(cv_fb);
+}
+static void __attribute__((noreturn)) stop(const char *text)
+{
+    screen("Stopped", RED, text, "hold > at start to update");
+    for (;;) { sys_delay_ms(1000U); }
+}
+static void hold_ok(uint32_t ms)
+{
+    while (buttons_read() != 0U) { sys_delay_ms(20U); }
+    uint32_t t = sys_ms();
+    for (;;) { if (buttons_read() != CV_BTN_SW2) { t = sys_ms(); } if (sys_ms() - t >= ms) { return; } sys_delay_ms(10U); }
+}
+
+/* --------------------------------------------------------- factory setup */
+static void save_device(void) { if (store_save(STORE_DEVICE, &g_dev, sizeof(g_dev)) != 0) { stop("Flash write failed."); } }
+static void factory(void)
+{
+    if (g_dev.stage == 0U) {
+        screen("Factory setup", AMBER, "Gives both security chips their own keys. This cannot be undone.", "hold OK to start");
+        hold_ok(3000U);
+        /* Channel keys from this chip's generator, whitened with the SE050's. */
+        uint8_t a[48];
+        if (cv_platform_random((uint8_t *)g_dev.scp, 48U) != 0 || se050_open(se050_factory_keys) != 0 || se050_random(a, 48U) != 0) {
+            stop("SE050 does not answer to its factory keys.");
+        }
+        for (unsigned i = 0U; i < 48U; i++) { ((uint8_t *)g_dev.scp)[i] ^= a[i]; }
+        cv_secure_zeroize(a, sizeof(a));
+        g_dev.stage = 1U;
+        save_device();                                 /* saved before the chip learns them */
+    }
+    screen("Factory setup", AMBER, "Working. Keep the power on.", NULL);
+    if (g_dev.stage == 1U) {
+        /* After a power cut the chip may already have the new keys. */
+        if (se050_open((const uint8_t (*)[16])g_dev.scp) != 0 &&
+            (se050_replace_keys(se050_factory_keys, (const uint8_t (*)[16])g_dev.scp) != 0 ||
+             se050_open((const uint8_t (*)[16])g_dev.scp) != 0)) { stop("The SE050 keys could not be replaced."); }
+        g_dev.stage = 2U;
+        save_device();
+    }
+    if (g_dev.stage == 2U) {
+        uint8_t k[32], b[32];
+        if (cv_platform_random(k, 32U) != 0 || se050_random(b, 32U) != 0) { stop("Random generator failed."); }
+        for (unsigned i = 0U; i < 32U; i++) { k[i] ^= b[i]; }
+        int rc = atecc_setup(k);
+        cv_secure_zeroize(k, sizeof(k)); cv_secure_zeroize(b, sizeof(b));
+        if (rc != 0) { stop("The ATECC608B could not be set up."); }
+        g_dev.stage = 3U;
+        save_device();
+    }
+}
+#ifdef CV_RELEASE
+static void seal(void)
+{
+    if (flash_is_sealed()) { return; }
+    screen("Seal device", RED, "Locks the bootloader and debug port for good. Only signed updates work after this.", "hold OK to seal");
+    hold_ok(5000U);
+    screen("Seal device", AMBER, "Sealing.", NULL);
+    (void)flash_seal();                                /* restarts on success */
+    stop("Sealing failed. Do not ship this unit.");
+}
+#endif
+
+/* ------------------------------------------------------------------ main */
+void usb_received(const uint8_t p[64]) { cv_app_rx(p); }
+
+int main(void)
+{
+    sys_init();
+    sys_mpu();
+    board_init();
+    if (rng_init() == 0) { (void)cv_platform_random((uint8_t *)&__stack_chk_guard, sizeof(__stack_chk_guard)); }
+    lcd_init();
+    i2c_init(I2C1);
+    i2c_init(I2C2);
+    uint8_t probe[4];
+    if (cv_platform_random(probe, 4U) != 0) { stop("The random generator failed."); }
+
+    int rc = store_load(STORE_DEVICE, &g_dev, sizeof(g_dev));
+    if (rc < 0) { stop("The device keys are damaged."); }
+    if (rc == 1) { memset(&g_dev, 0, sizeof(g_dev)); }
+    if (g_dev.stage != 3U) { factory(); }
+#ifdef CV_RELEASE
+    seal();
+#endif
+    if (se050_open((const uint8_t (*)[16])g_dev.scp) != 0) { stop("Security chip SE050 failed its check."); }
+    if (atecc_check_setup() != 0) { stop("Security chip ATECC608B failed its check."); }
+
+    (void)cv_app_init(&g_pf);
+    usb_start();
+
+    unsigned raw = 0U, stable = 0U;
+    uint32_t since = sys_ms(), tick = sys_ms(), awake = sys_ms();
+    bool screen_on = true, swallow = false;
+    for (;;) {
+        usb_poll();
+        uint32_t now = sys_ms();
+        if (now - tick >= 10U) {
+            tick = now;
+            unsigned b = buttons_read();
+            if (b != raw) { raw = b; since = now; }
+            if (raw != stable && now - since >= CV_BTN_DEBOUNCE_MS) {
+                unsigned ch = raw ^ stable;
+                stable = raw;
+                awake = now;
+                if (!screen_on) { lcd_power(true); screen_on = true; swallow = true; lcd_show(cv_fb); }
+                if (!swallow) {                        /* the press that wakes the screen does nothing else */
+                    if (ch & CV_BTN_SW1) { cv_app_key(CV_KEY_LEFT, (stable & CV_BTN_SW1) != 0U); }
+                    if (ch & CV_BTN_SW2) { cv_app_key(CV_KEY_OK, (stable & CV_BTN_SW2) != 0U); }
+                    if (ch & CV_BTN_SW3) { cv_app_key(CV_KEY_RIGHT, (stable & CV_BTN_SW3) != 0U); }
+                }
+                if (stable == 0U) { swallow = false; }
+            }
+            cv_app_tick();
+        }
+        if (cv_app_take_dirty()) {
+            awake = sys_ms();
+            if (!screen_on) { lcd_power(true); screen_on = true; }
+            lcd_show(cv_fb);
+        }
+        if (screen_on && cv_app_can_sleep() && sys_ms() - awake >= SCREEN_OFF_MS) { lcd_power(false); screen_on = false; }
+        if (!screen_on && !usb_power_present() && cv_app_can_sleep() && buttons_read() == 0U) {
+            se050_sleep();
+            sys_stop_until_key();
+        }
+        __WFI();
+    }
+}

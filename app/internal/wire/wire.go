@@ -16,6 +16,10 @@ const (
 	Sign    = 0x0020
 	Lock    = 0x0030
 	Cancel  = 0x0031
+	Update  = 0x003F // app: restart into the update screen
+	Begin   = 0x0040 // update screen: header, then chunks, then commit
+	Chunk   = 0x0041
+	Commit  = 0x0042
 	Error   = 0xFFFF
 	Reply   = 0x8000
 )

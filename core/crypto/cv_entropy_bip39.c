@@ -979,6 +979,22 @@ cleanup:
     return ret;
 }
 
+#if defined(CV_USE_SECP256K1)
+/* A context blinded with fresh randomness, against power and timing leaks. */
+secp256k1_context *cv_secp256k1_context(void)
+{
+    uint8_t blind[32];
+    secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+    if (ctx != NULL &&
+        (platform_fill_random(blind, sizeof(blind)) != 0 || secp256k1_context_randomize(ctx, blind) != 1)) {
+        secp256k1_context_destroy(ctx);
+        ctx = NULL;
+    }
+    cv_secure_zeroize(blind, sizeof(blind));
+    return ctx;
+}
+#endif
+
 #if !defined(CV_USE_LIBWALLY) && defined(CV_USE_SECP256K1)
 static cv_crypto_err_t bip32_secp256k1_derive(
     const uint8_t seed[CV_BIP39_SEED_LEN],
@@ -992,7 +1008,7 @@ static cv_crypto_err_t bip32_secp256k1_derive(
         return CV_CRYPTO_ERR_DERIVE_FAIL;
     }
 
-    secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_SIGN);
+    secp256k1_context *ctx = cv_secp256k1_context();
     if (ctx == NULL) {
         return CV_CRYPTO_ERR_DERIVE_FAIL;
     }

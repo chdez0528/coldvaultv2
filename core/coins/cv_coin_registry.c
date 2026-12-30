@@ -401,7 +401,7 @@ static cv_coin_err_t btc_derive_address(
         return CV_COIN_ERR_INVALID_ARG;
     }
 #if defined(CV_USE_SECP256K1)
-    secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_SIGN);
+    secp256k1_context *ctx = cv_secp256k1_context();
     if (ctx == NULL) {
         return CV_COIN_ERR_SIGN_FAIL;
     }
@@ -793,15 +793,15 @@ static cv_coin_err_t eth_parse_tx(
                  "Token: %s", contract_eip55);
         summary->extra_line_count = 1U;
 
-        /* Detect unlimited MAX_UINT256 approval */
-        bool all_ff = true;
-        for (size_t i = 36U; i < 68U; i++) {
-            if (data[i] != 0xFFU) {
-                all_ff = false;
+        /* No token has 2^96 units to spend: anything that large is "unlimited". */
+        bool huge = false;
+        for (size_t i = 36U; i < 56U; i++) {
+            if (data[i] != 0U) {
+                huge = true;
                 break;
             }
         }
-        if (is_approve && all_ff) {
+        if (is_approve && huge) {
             summary->warning_flags |= CV_WARN_UNLIMITED_APPROVAL;
             snprintf(summary->amount, sizeof(summary->amount), "UNLIMITED");
         } else {
@@ -842,7 +842,7 @@ static cv_coin_err_t eth_derive_address(
         return CV_COIN_ERR_INVALID_ARG;
     }
 #if defined(CV_USE_SECP256K1)
-    secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_SIGN);
+    secp256k1_context *ctx = cv_secp256k1_context();
     if (ctx == NULL) {
         return CV_COIN_ERR_SIGN_FAIL;
     }
@@ -888,7 +888,7 @@ static cv_coin_err_t eth_sign_tx(
     uint8_t digest[32];
     cv_keccak256(raw_tx, raw_tx_len, digest);
 
-    secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_SIGN);
+    secp256k1_context *ctx = cv_secp256k1_context();
     if (ctx == NULL) {
         return CV_COIN_ERR_SIGN_FAIL;
     }
@@ -899,9 +899,18 @@ static cv_coin_err_t eth_sign_tx(
 
     if (secp256k1_ecdsa_sign_recoverable(ctx, &rsig, digest, hd_key->privkey, NULL, NULL) == 1 &&
         secp256k1_ecdsa_recoverable_signature_serialize_compact(ctx, sig_out, &recid, &rsig) == 1) {
-        sig_out[64] = (uint8_t)recid; /* EIP-1559 y_parity (0 or 1) */
-        *sig_len_io = 65U;
-        ret = CV_COIN_OK;
+        /* Check the result before it leaves: a glitched signature can leak the key. */
+        secp256k1_pubkey own, got;
+        if (secp256k1_ec_pubkey_create(ctx, &own, hd_key->privkey) == 1 &&
+            secp256k1_ecdsa_recover(ctx, &got, &rsig, digest) == 1 &&
+            secp256k1_ec_pubkey_cmp(ctx, &own, &got) == 0) {
+            sig_out[64] = (uint8_t)recid; /* EIP-1559 y_parity (0 or 1) */
+            *sig_len_io = 65U;
+            ret = CV_COIN_OK;
+        }
+    }
+    if (ret != CV_COIN_OK) {
+        cv_secure_zeroize(sig_out, 65U);
     }
 
     cv_secure_zeroize(&rsig, sizeof(rsig));
@@ -1078,9 +1087,12 @@ static cv_coin_err_t sol_sign_tx(
 
     if (crypto_sign_ed25519_seed_keypair(pk, sk, hd_key->privkey) == 0 &&
         crypto_sign_ed25519_detached(sig_out, &siglen, raw_tx, raw_tx_len, sk) == 0 &&
-        siglen == 64ULL) {
+        siglen == 64ULL &&
+        crypto_sign_ed25519_verify_detached(sig_out, raw_tx, raw_tx_len, pk) == 0) {
         *sig_len_io = 64U;
         ret = CV_COIN_OK;
+    } else {
+        cv_secure_zeroize(sig_out, 64U);
     }
 
     cv_secure_zeroize(sk, sizeof(sk));

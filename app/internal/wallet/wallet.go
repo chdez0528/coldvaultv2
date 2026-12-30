@@ -82,6 +82,14 @@ type Quote struct {
 	sol     *chain.SolTx
 }
 
+// Progress of a firmware update: ask, confirm, sending, installing, done or failed.
+type Progress struct {
+	Stage   string `json:"stage"`
+	Version string `json:"version"`
+	Percent int    `json:"percent"`
+	Error   string `json:"error,omitempty"`
+}
+
 type State struct {
 	Connected bool           `json:"connected"`
 	Problem   string         `json:"problem,omitempty"`
@@ -92,6 +100,7 @@ type State struct {
 	Activity  []Entry        `json:"activity"`
 	Waiting   string         `json:"waiting"` // what the device is asking: "", address, sign
 	Updated   time.Time      `json:"updated"`
+	Update    *Progress      `json:"update,omitempty"`
 }
 
 type Service struct {
@@ -108,6 +117,7 @@ type Service struct {
 	entries []Entry
 	quote   *Quote
 	waiting string
+	update  *Progress
 	updated time.Time
 	refresh chan struct{}
 	ethPath []uint32
@@ -142,7 +152,7 @@ func (s *Service) State() State {
 	defer s.mu.Unlock()
 	n := s.net()
 	r := State{Connected: s.dev != nil && s.st != nil, Problem: s.problem, Device: s.st, Network: n.Name, Test: n.Test,
-		Assets: append([]Asset{}, s.assets...), Activity: []Entry{}, Waiting: s.waiting, Updated: s.updated}
+		Assets: append([]Asset{}, s.assets...), Activity: []Entry{}, Waiting: s.waiting, Updated: s.updated, Update: s.update}
 	for i := len(s.entries) - 1; i >= 0; i-- {
 		if e := s.entries[i]; e.Net == n.Name && s.mine(e.From) {
 			r.Activity = append(r.Activity, e)
@@ -183,6 +193,10 @@ func (s *Service) drop(problem string) {
 
 func (s *Service) poll() {
 	s.mu.Lock()
+	if s.update != nil && s.update.running() {
+		s.mu.Unlock() // the update has the device to itself
+		return
+	}
 	d := s.dev
 	s.mu.Unlock()
 	if d != nil && d.Dead() {

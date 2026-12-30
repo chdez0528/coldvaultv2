@@ -221,6 +221,12 @@ cv_crypto_err_t cv_hd_derive_path(
     size_t path_len,
     cv_hd_key_t *key_out);
 
+#if defined(CV_USE_SECP256K1)
+struct secp256k1_context_struct;
+/** Blinded libsecp256k1 context, or NULL. Free with secp256k1_context_destroy(). */
+struct secp256k1_context_struct *cv_secp256k1_context(void);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

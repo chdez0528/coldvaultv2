@@ -142,6 +142,9 @@ void cv_fsm_handle_event(cv_wallet_fsm_t *fsm, const cv_fsm_event_t *evt);
 void cv_fsm_lock_and_wipe_ram(cv_wallet_fsm_t *fsm);
 
 
+/** @brief Abandon first-time setup and wipe the words and PIN from RAM. */
+void cv_fsm_setup_abort(cv_wallet_fsm_t *fsm);
+
 /**
  * @brief Returns true ONLY when the wallet has completed mandatory recovery
  *        seed setup + verification + PIN setup and is currently unlocked.

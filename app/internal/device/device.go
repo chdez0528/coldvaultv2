@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -50,6 +51,7 @@ type Status struct {
 	Unlocked    bool   `json:"unlocked"`
 	Busy        bool   `json:"busy"`
 	Firmware    string `json:"firmware"`
+	Updater     bool   `json:"updater"` // showing the update screen
 	ID          string `json:"id"`
 }
 
@@ -169,8 +171,8 @@ func (d *Device) Status() (s Status, ok bool, err error) {
 	if len(b) != 14 || b[0] != 2 {
 		return s, false, errors.New("this app does not support the device's firmware version")
 	}
-	return Status{b[1]&1 != 0, b[1]&2 != 0, b[1]&4 != 0, b[1]&8 != 0,
-		string([]byte{'0' + b[3], '.', '0' + b[4], '.', '0' + b[5]}), hex.EncodeToString(b[6:14])}, true, nil
+	return Status{Simulated: b[1]&1 != 0, Initialized: b[1]&2 != 0, Unlocked: b[1]&4 != 0, Busy: b[1]&8 != 0, Updater: b[1]&0x80 != 0,
+		Firmware: fmt.Sprintf("%d.%d.%d", b[3], b[4], b[5]), ID: hex.EncodeToString(b[6:14])}, true, nil
 }
 
 func path(p []uint32) []byte {

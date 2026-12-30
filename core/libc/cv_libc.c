@@ -28,7 +28,10 @@ _Noreturn void abort(void) { __builtin_trap(); }
 
 /* First fit, fixed pool. Freed blocks are wiped: they may have held keys. */
 typedef struct blk { size_t size; struct blk *next; size_t used, pad; } blk_t;
-static _Alignas(16) unsigned char g_pool[96U * 1024U];
+#ifndef CV_POOL_SIZE
+#define CV_POOL_SIZE (96U * 1024U)
+#endif
+static _Alignas(16) unsigned char g_pool[CV_POOL_SIZE];
 static blk_t *g_head;
 void *malloc(size_t n)
 {

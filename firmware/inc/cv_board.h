@@ -20,8 +20,10 @@
  * PB0 backlight (active high through Q1) */
 #define CV_DISP_WIDTH            240U
 #define CV_DISP_HEIGHT           240U
+#define CV_DISP_MADCTL           0x00U   /* 0xC0 turns the picture upside down */
 
-/* Buttons. SW1 is ACTIVE HIGH and shared with BOOT0 (PH3); SW2 (PB4) and SW3
+/* Left to right with the buttons below the screen: SW1 back, SW2 OK, SW3 next.
+ * Holding SW3 while the device starts opens the update screen. SW1 is ACTIVE HIGH and shared with BOOT0 (PH3); SW2 (PB4) and SW3
  * (PB5) are active low. SW1+SW2 together pull NRST low through Q2. */
 #define CV_BTN_DEBOUNCE_MS       35U
 #define CV_BTN_CONFIRM_HOLD_MS   1500U

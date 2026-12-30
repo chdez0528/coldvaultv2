@@ -41,7 +41,7 @@ static int nload(void *o, size_t *n)
 static int nsave(const void *o, size_t n) { return h_save(0, o, (int)n); }
 static int nerase(void) { return h_erase(0); }
 static const cv_trng_hal_t g_rng = { rng, rng };
-static const cv_vault_hal_t g_hal = { d1, d2, cread, cinc, wipe, uid, up, &g_rng, nload, nsave, nerase };
+static const cv_vault_hal_t g_hal = { d1, d2, cread, cinc, wipe, uid, up, &g_rng, nload, nsave, nerase, NULL };
 
 EXPORT("sim_init") int sim_init(void)
 {
@@ -54,6 +54,7 @@ EXPORT("sim_init") int sim_init(void)
     g_pf.vault = &g_hal;
     g_pf.send_packet = (void (*)(const uint8_t *))h_packet;
     g_pf.simulated = true;
+    g_pf.notice = "Simulator. Never type a real recovery phrase here.";
     return cv_app_init(&g_pf) ? 0 : -1;
 }
 EXPORT("sim_key") void sim_key(int k, int down) { cv_app_key((cv_key_t)k, down != 0); }

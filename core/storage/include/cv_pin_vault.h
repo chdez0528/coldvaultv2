@@ -51,7 +51,8 @@ typedef enum {
     CV_VAULT_ERR_SE_FAIL = -6,
     CV_VAULT_ERR_STORAGE_FAIL = -7,
     CV_VAULT_ERR_CRYPTO_FAIL = -8,
-    CV_VAULT_ERR_AUTH_FAIL = -9
+    CV_VAULT_ERR_AUTH_FAIL = -9,
+    CV_VAULT_ERR_WIPE_FAIL = -10     /**< The limit was reached but the erase did not finish */
 } cv_vault_err_t;
 
 /**
@@ -59,7 +60,10 @@ typedef enum {
  *        hardware-enforced monotonic PIN failure counting.
  */
 typedef struct {
-    /** Derive or fetch a 32-byte hardware-bound secret from NXP SE050 (SCP03). */
+    /**
+     * Derive a 32-byte secret from NXP SE050 (SCP03). Returns 0, 1 if the chip
+     * itself refused the PIN, or -1 on any other failure.
+     */
     int (*se050_derive_secret)(const uint8_t *pin_key, size_t pin_key_len,
                                uint8_t out_secret[CV_VAULT_SE_SECRET_LEN]);
     /** Derive or fetch a 32-byte hardware-bound secret from Microchip ATECC608B. */
@@ -85,6 +89,11 @@ typedef struct {
     int (*nvs_load_blob)(void *out, size_t *len_io);
     int (*nvs_save_blob)(const void *in, size_t len);
     int (*nvs_erase)(void);
+    /**
+     * Optional. Creates the PIN-gated secret inside the secure element for a new
+     * wallet, so the element counts and limits the tries itself.
+     */
+    int (*se_enroll)(const uint8_t *pin_key, size_t pin_key_len);
 } cv_vault_hal_t;
 
 /**
@@ -111,6 +120,9 @@ cv_vault_err_t cv_vault_init(const cv_vault_hal_t *hal);
  * @brief Returns true if an encrypted master seed record exists in vault_nvs.
  */
 bool cv_vault_is_provisioned(void);
+
+/** OK, NOT_PROVISIONED (nothing stored) or STORAGE_FAIL (stored but unreadable). */
+cv_vault_err_t cv_vault_status(void);
 
 /**
  * @brief Compute mandatory exponential backoff delay in milliseconds for

@@ -419,6 +419,15 @@ static void fsm_wipe_onboarding_secrets(cv_wallet_fsm_t *fsm)
     cv_pin_matrix_zeroize(&fsm->pin_matrix);
 }
 
+void cv_fsm_setup_abort(cv_wallet_fsm_t *fsm)
+{
+    if (fsm != NULL && fsm->state == CV_STATE_ONBOARDING) {
+        fsm_wipe_onboarding_secrets(fsm);
+        fsm->setup_verified    = false;
+        fsm->seed_pages_viewed = false;
+    }
+}
+
 bool cv_fsm_is_wallet_ready(const cv_wallet_fsm_t *fsm)
 {
     if (fsm == NULL) {

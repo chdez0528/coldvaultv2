@@ -1,0 +1,6 @@
+ENTRY(Reset_Handler)
+STACK = 24K;
+MEMORY { FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 64K
+         RAM (rw)   : ORIGIN = 0x20000010, LENGTH = 192K - 16
+         SRAM2 (rw) : ORIGIN = 0x20030000, LENGTH = 64K }
+INCLUDE sections.ld

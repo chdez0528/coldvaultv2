@@ -334,7 +334,7 @@ func TestWholeWallet(t *testing.T) {
 	if st := s.State(); st.Device.Initialized || len(st.Assets) != 0 || !st.Test {
 		t.Fatalf("fresh device: %+v", st)
 	}
-	words := p.create("1234")
+	words := p.create("1357")
 	until(t, "balances", func() bool { st := s.State(); return len(st.Assets) == 3 && st.Assets[2].Balance != "" })
 	st := s.State()
 	if st.Assets[0].Balance != "1" || st.Assets[1].Balance != "2" || st.Assets[2].Balance != "5" {
@@ -468,14 +468,14 @@ func TestWholeWallet(t *testing.T) {
 	}
 	p.want("Enter PIN")
 	time.Sleep(1200 * time.Millisecond)
-	p.pin("1234")
+	p.pin("1357")
 	p.want("ColdVault")
 	until(t, "unlock", func() bool { a := s.State().Assets; return len(a) == 3 && a[0].Address == me && a[1].Address == sol })
 	p.port.Unplug()
 
 	// The written words bring the same wallet back on another device
 	p2 := newPerson(t, t.TempDir(), addr)
-	p2.restore(words, "4321")
+	p2.restore(words, "4826")
 	until(t, "restored wallet", func() bool { a := s.State().Assets; return len(a) == 3 && a[0].Address == me && a[1].Address == sol })
 	p2.port.Unplug()
 }
@@ -487,7 +487,7 @@ func TestEightWrongPINsErase(t *testing.T) {
 	const addr = "127.0.0.1:47992"
 	p := newPerson(t, t.TempDir(), addr)
 	defer p.port.Unplug()
-	p.restore(strings.Fields(strings.Repeat("abandon ", 11)+"about"), "1234")
+	p.restore(strings.Fields(strings.Repeat("abandon ", 11)+"about"), "1357")
 	s := service(t, addr, &node{chainID: "0xaa36a7"})
 	until(t, "address", func() bool {
 		a := s.State().Assets

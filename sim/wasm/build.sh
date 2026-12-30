@@ -12,7 +12,7 @@ for f in core/*/*.c core/trezor_crypto/src/*.c sim/wasm/sim.c; do cc $DEF $INC -
 for f in aes cipher cipher_wrap constant_time gcm hkdf md pkcs5 platform_util ripemd160 sha256 sha512; do cc $DEF $INC -I$S/mbedtls/library -c $S/mbedtls/library/$f.c; done
 for f in secp256k1 precomputed_ecmult precomputed_ecmult_gen; do
   cc -DUSE_FORCE_WIDEMUL_INT64=1 -DENABLE_MODULE_RECOVERY=1 -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_SCHNORRSIG=1 -DECMULT_WINDOW_SIZE=4 -DCOMB_BLOCKS=11 -DCOMB_TEETH=6 -I$S/secp256k1/include -c $S/secp256k1/src/$f.c; done
-for f in crypto_core/ed25519/ref10/ed25519_ref10 crypto_sign/ed25519/ref10/keypair crypto_sign/ed25519/ref10/sign crypto_hash/sha512/cp/hash_sha512_cp crypto_verify/verify; do
+for f in crypto_core/ed25519/ref10/ed25519_ref10 crypto_sign/ed25519/ref10/keypair crypto_sign/ed25519/ref10/sign crypto_sign/ed25519/ref10/open crypto_hash/sha512/cp/hash_sha512_cp crypto_verify/verify; do
   cc -DCONFIGURED=1 -DSODIUM_STATIC -Dsodium_misuse=abort -include stdlib.h -I$N/include/sodium -I$N/include -c $N/$f.c; done
 wasm-ld --no-entry --gc-sections --strip-all -z stack-size=131072 --stack-first $O/*.o -o app/internal/simdev/device.wasm
 ls -l app/internal/simdev/device.wasm

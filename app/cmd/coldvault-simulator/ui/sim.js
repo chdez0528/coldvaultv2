@@ -26,7 +26,7 @@ async function screen() {
 
 // One request at a time, so a press never overtakes its release.
 let queue = Promise.resolve();
-const held = [false, false, false], buttons = [...document.querySelectorAll('#keys button')];
+const held = [false, false, false], buttons = [...document.querySelectorAll('#keys button')].sort((a, b) => a.dataset.k - b.dataset.k); // same order as on the board
 function key(k, down) {
   if (held[k] === down) return;
   held[k] = down;

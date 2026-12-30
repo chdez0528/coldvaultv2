@@ -32,7 +32,11 @@ func Serve(addr string, ui fs.FS, api map[string]Handler, raw map[string]http.Ha
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+			limit := int64(16 << 10)
+			if r.URL.Path == "/api/update" {
+				limit = 1 << 20 // a firmware file
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 			h(w, r)
 		}
 	}

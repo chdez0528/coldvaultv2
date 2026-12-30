@@ -1,0 +1,228 @@
+/*
+ * SE050C1 over NXP's nano package, always inside an SCP03 channel.
+ *
+ * Each wallet gets its own pair of objects, never reused:
+ *   U  a PIN object. The chip compares it, counts wrong tries and dies after 8.
+ *      Without the PIN nobody may delete or overwrite it, so tries cannot be bought back
+ *      by replacing it, not even with full control of the MCU.
+ *   S  32 random bytes. Readable only in a session opened with U. Deleting S
+ *      is how a wallet is erased.
+ */
+#include "cv_chips.h"
+#include "cv_entropy_bip39.h"
+#include "cv_hal.h"
+#include "cv_pin_vault.h"
+#include "mbedtls/aes.h"
+#include "mbedtls/md.h"
+#include "mbedtls/sha256.h"
+#include "se05x_APDU_apis.h"
+
+/* Published by NXP for every SE050C1 (AN12436). Replaced during factory setup. */
+const uint8_t se050_factory_keys[3][16] = {
+    { 0x85, 0x2B, 0x59, 0x62, 0xE9, 0xCC, 0xE5, 0xD0, 0xBE, 0x74, 0x6B, 0x83, 0x3B, 0xCC, 0x62, 0x87 },
+    { 0xDB, 0x0A, 0xA3, 0x19, 0xA4, 0x08, 0x69, 0x6C, 0x8E, 0x10, 0x7A, 0xB4, 0xE3, 0xC2, 0x6B, 0x47 },
+    { 0x4C, 0x2F, 0x75, 0xC6, 0xA2, 0x78, 0xA4, 0xAE, 0xE5, 0xC9, 0xAF, 0x7C, 0x50, 0xEE, 0xA8, 0x0C } };
+
+#define ID_U(n) (0x43000000U | (((n) & 0x7FFFFFU) << 1))
+#define ID_S(n) (ID_U(n) | 1U)
+#define KEY_VERSION 0x0BU
+
+static Se05xSession_t g_s;
+static uint8_t g_keys[3][16];
+static bool g_have_keys, g_open;
+
+static void set_keys(const uint8_t k[3][16])
+{
+    memcpy(g_keys, k, sizeof(g_keys));
+    g_s.pScp03_enc_key = g_keys[0]; g_s.pScp03_mac_key = g_keys[1]; g_s.pScp03_dek_key = g_keys[2];
+    g_s.scp03_enc_key_len = g_s.scp03_mac_key_len = g_s.scp03_dek_key_len = 16U;
+}
+static int open_session(bool security_domain)
+{
+    pin_write(GPIOB, 15U, false); sys_delay_ms(3U);    /* ENA low resets the chip */
+    pin_write(GPIOB, 15U, true);  sys_delay_ms(10U);
+    uint8_t k[3][16];
+    memcpy(k, g_keys, sizeof(k));
+    memset(&g_s, 0, sizeof(g_s));
+    set_keys(k);
+    cv_secure_zeroize(k, sizeof(k));
+    g_s.skip_applet_select = security_domain ? 1U : 0U;
+    g_open = Se05x_API_SessionOpen(&g_s) == SM_OK && g_s.scp03_session == 1U;
+    return g_open ? 0 : -1;
+}
+void se050_sleep(void)
+{
+    g_open = false;                                    /* the next command opens a new channel */
+    cv_secure_zeroize(&g_s, sizeof(g_s));
+    pin_write(GPIOB, 15U, false);
+}
+int se050_open(const uint8_t keys[3][16])
+{
+    set_keys(keys);
+    g_have_keys = true;
+    return open_session(false);
+}
+static bool ready(void) { return g_have_keys && (g_open || open_session(false) == 0); }
+
+static smStatus_t send(uint8_t cla, uint8_t ins, uint8_t p1, uint8_t p2, const uint8_t *d, size_t n, uint8_t *r, size_t *rn)
+{
+    const tlvHeader_t h = { { cla, ins, p1, p2 } };
+    if (n > MAX_APDU_BUFFER - 64U) { return SM_NOT_OK; }
+    if (n > 0U) { memcpy(g_s.apdu_buffer, d, n); }
+    size_t got = sizeof(g_s.apdu_buffer);
+    smStatus_t rc = DoAPDUTxRx(&g_s, &h, g_s.apdu_buffer, n, g_s.apdu_buffer, &got, 0U);
+    if (rc == SM_NOT_OK) { g_open = false; }           /* channel lost: open a new one next time */
+    if (rc == SM_OK) {
+        if (got < 2U) { return SM_NOT_OK; }
+        rc = (smStatus_t)(((unsigned)g_s.apdu_buffer[got - 2U] << 8) | g_s.apdu_buffer[got - 1U]);
+        got -= 2U;
+        if (r != NULL) { if (got > *rn) { return SM_NOT_OK; } memcpy(r, g_s.apdu_buffer, got); *rn = got; }
+    }
+    cv_secure_zeroize(g_s.apdu_buffer, sizeof(g_s.apdu_buffer));
+    return rc;
+}
+
+static int ecb(const uint8_t k[16], const uint8_t in[16], uint8_t out[16])
+{
+    mbedtls_aes_context a;
+    mbedtls_aes_init(&a);
+    int rc = mbedtls_aes_setkey_enc(&a, k, 128U);
+    if (rc == 0) { rc = mbedtls_aes_crypt_ecb(&a, MBEDTLS_AES_ENCRYPT, in, out); }
+    mbedtls_aes_free(&a);
+    return rc;
+}
+/* GlobalPlatform PUT KEY, as in NXP's ex_se05x_rotate_scp03_keys.c. */
+int se050_replace_keys(const uint8_t old[3][16], const uint8_t new_[3][16])
+{
+    uint8_t c[1U + (3U * 23U)], want[10], r[32], one[16], kcv[16];
+    size_t rn = sizeof(r), p = 0U;
+    set_keys(old);
+    if (open_session(true) != 0) { return -1; }
+    memset(one, 1, sizeof(one));
+    c[p++] = KEY_VERSION; want[0] = KEY_VERSION;
+    int rc = 0;
+    for (unsigned i = 0U; i < 3U && rc == 0; i++) {
+        c[p] = 0x88U; c[p + 1U] = 17U; c[p + 2U] = 16U;
+        rc = ecb(old[2], new_[i], c + p + 3U);
+        if (rc == 0) { rc = ecb(new_[i], one, kcv); }
+        c[p + 19U] = 3U;
+        memcpy(c + p + 20U, kcv, 3U);
+        memcpy(want + 1U + (3U * i), kcv, 3U);
+        p += 23U;
+    }
+    if (rc == 0) { rc = (send(0x80U, 0xD8U, KEY_VERSION, 0x81U, c, p, r, &rn) == SM_OK && rn >= 10U && memcmp(r, want, 10U) == 0) ? 0 : -1; }
+    cv_secure_zeroize(c, sizeof(c));
+    g_open = false;
+    return rc;
+}
+int se050_random(uint8_t *out, size_t len)
+{
+    for (unsigned t = 0U; t < 2U; t++) {
+        const uint8_t q[4] = { 0x41U, 2U, 0U, (uint8_t)len };
+        uint8_t r[80];
+        size_t rn = sizeof(r);
+        if (len == 0U || len > 64U || !ready()) { continue; }
+        smStatus_t s = send(0x80U, 0x04U, 0x00U, 0x49U, q, 4U, r, &rn);
+        bool ok = s == SM_OK && rn >= 2U && r[0] == 0x41U;
+        size_t h = (ok && r[1] == 0x82U) ? 4U : 2U, n = ok ? ((h == 4U) ? ((size_t)r[2] << 8 | r[3]) : r[1]) : 0U;
+        if (ok && n == len && rn == h + len) { memcpy(out, r + h, len); cv_secure_zeroize(r, sizeof(r)); return 0; }
+    }
+    return -1;
+}
+
+static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
+static void user_id(const uint8_t *pin_key, size_t n, uint8_t out[16])
+{
+    static const uint8_t tag[] = "ColdVault-SE050-PIN-v1";
+    uint8_t d[32];
+    (void)mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), pin_key, n, tag, sizeof(tag) - 1U, d);
+    memcpy(out, d, 16U);
+    cv_secure_zeroize(d, sizeof(d));
+}
+static size_t policy(uint8_t *p, uint32_t who, uint32_t rights)
+{ p[0] = 8U; put32(p + 1, who); put32(p + 5, rights); return 9U; }
+
+/* Runs one command inside applet session sid (UM11225/AN12413 ProcessSessionCmd). */
+static smStatus_t in_session(const uint8_t sid[8], const uint8_t *apdu, size_t n, uint8_t *r, size_t *rn)
+{
+    uint8_t c[80];
+    if (n > sizeof(c) - 12U) { return SM_NOT_OK; }
+    c[0] = 0x10U; c[1] = 8U; memcpy(c + 2, sid, 8U);
+    c[10] = 0x41U; c[11] = (uint8_t)n; memcpy(c + 12, apdu, n);
+    smStatus_t rc = send(0x80U, 0x05U, 0x00U, 0x00U, c, 12U + n, r, rn);
+    cv_secure_zeroize(c, sizeof(c));
+    return rc;
+}
+
+int se050_enroll(uint32_t obj, const uint8_t *pin_key, size_t n)
+{
+    uint8_t c[96], secret[32], a[32], uid[16];
+    size_t p;
+    int rc = -1;
+    if (!ready() || cv_platform_random(secret, 32U) != 0 || se050_random(a, 32U) != 0) { return -1; }
+    for (unsigned i = 0U; i < 32U; i++) { secret[i] ^= a[i]; }
+    user_id(pin_key, n, uid);
+
+    /* U: the only right granted is to delete it after entering this same PIN. */
+    p = 0U; c[p++] = 0x11U; c[p++] = 9U; p += policy(c + p, ID_U(obj), POLICY_OBJ_ALLOW_DELETE);
+    c[p++] = 0x12U; c[p++] = 2U; c[p++] = 0U; c[p++] = CV_PIN_MAX_ATTEMPTS;
+    c[p++] = 0x41U; c[p++] = 4U; put32(c + p, ID_U(obj)); p += 4U;
+    c[p++] = 0x42U; c[p++] = 16U; memcpy(c + p, uid, 16U); p += 16U;
+    if (send(0x80U, 0x41U, 0x07U, 0x00U, c, p, NULL, NULL) != SM_OK) { goto out; }
+
+    /* S: reading needs a session opened with U; anyone may delete it. */
+    p = 0U; c[p++] = 0x11U; c[p++] = 18U;
+    p += policy(c + p, ID_U(obj), POLICY_OBJ_ALLOW_READ);
+    p += policy(c + p, 0U, POLICY_OBJ_ALLOW_DELETE);
+    c[p++] = 0x41U; c[p++] = 4U; put32(c + p, ID_S(obj)); p += 4U;
+    c[p++] = 0x43U; c[p++] = 2U; c[p++] = 0U; c[p++] = 32U;
+    c[p++] = 0x44U; c[p++] = 32U; memcpy(c + p, secret, 32U); p += 32U;
+    if (send(0x80U, 0x01U, 0x06U, 0x00U, c, p, NULL, NULL) == SM_OK) { rc = 0; }
+out:
+    cv_secure_zeroize(c, sizeof(c)); cv_secure_zeroize(secret, sizeof(secret));
+    cv_secure_zeroize(a, sizeof(a)); cv_secure_zeroize(uid, sizeof(uid));
+    return rc;
+}
+
+int se050_derive(uint32_t obj, const uint8_t *pin_key, size_t n, uint8_t out[32])
+{
+    uint8_t q[6] = { 0x41U, 4U }, sid[8], v[5U + 18U], rd[5U + 10U], r[64];
+    size_t sn = sizeof(r), rn;
+    int rc = -1;
+    if (!ready()) { return -1; }
+    put32(q + 2, ID_U(obj));
+    if (send(0x80U, 0x04U, 0x00U, 0x1BU, q, 6U, r, &sn) != SM_OK || sn != 10U || r[0] != 0x41U || r[1] != 8U) { return -1; }
+    memcpy(sid, r + 2, 8U);
+
+    v[0] = 0x80U; v[1] = 0x04U; v[2] = 0x00U; v[3] = 0x2CU; v[4] = 18U; v[5] = 0x41U; v[6] = 16U;
+    user_id(pin_key, n, v + 7);
+    smStatus_t s = in_session(sid, v, sizeof(v), NULL, NULL);
+    cv_secure_zeroize(v, sizeof(v));
+    if (s != SM_OK) { return (s == SM_NOT_OK) ? -1 : 1; }  /* the chip answered: wrong PIN */
+
+    rd[0] = 0x80U; rd[1] = 0x02U; rd[2] = 0x00U; rd[3] = 0x00U; rd[4] = 10U;
+    rd[5] = 0x41U; rd[6] = 4U; put32(rd + 7, ID_S(obj)); rd[11] = 0x43U; rd[12] = 2U; rd[13] = 0U; rd[14] = 32U;
+    rn = sizeof(r);
+    s = in_session(sid, rd, sizeof(rd), r, &rn);
+    size_t h = (s == SM_OK && rn >= 4U && r[1] == 0x82U) ? 4U : 2U;
+    if (s == SM_OK && rn == h + 32U && r[0] == 0x41U && r[h - 1U] == 32U) {
+        rc = mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), r + h, 32U, pin_key, n, out);
+    }
+    cv_secure_zeroize(r, sizeof(r));
+    const uint8_t cl[4] = { 0x80U, 0x04U, 0x00U, 0x1CU };
+    (void)in_session(sid, cl, 4U, NULL, NULL);
+    return (rc == 0) ? 0 : -1;
+}
+int se050_forget(uint32_t obj)
+{
+    uint8_t c[6] = { 0x41U, 4U }, r[8];
+    for (unsigned t = 0U; t < 3U; t++) {
+        size_t rn = sizeof(r);
+        if (!ready()) { continue; }
+        put32(c + 2, ID_S(obj));
+        (void)send(0x80U, 0x04U, 0x00U, 0x28U, c, 6U, NULL, NULL);
+        /* Believe only the chip's own answer that the object is gone. */
+        if (ready() && send(0x80U, 0x04U, 0x00U, 0x27U, c, 6U, r, &rn) == SM_OK && rn == 3U && r[0] == 0x41U && r[2] == 2U) { return 0; }
+    }
+    return -1;
+}
