@@ -94,6 +94,8 @@ typedef struct {
      * wallet, so the element counts and limits the tries itself.
      */
     int (*se_enroll)(const uint8_t *pin_key, size_t pin_key_len);
+    /** Optional. 0 if the secure element answers. Asked before a try is counted. */
+    int (*se_ready)(void);
 } cv_vault_hal_t;
 
 /**

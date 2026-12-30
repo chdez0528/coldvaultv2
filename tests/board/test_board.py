@@ -173,6 +173,12 @@ def t_off(b):
     b.press(R, 2300); b.want('Enter PIN', 5000); assert b.lcd_on() and b.usb_joined()
     unlock(b, '8642'); b.want('Ready', 60000); print('   holding the right button switches off and on, and locks')
 
+def t_dead_chip(b):
+    b.press(R); b.press(OK); b.want('Enter PIN'); n = b.at.count; b.se.dead = True
+    for _ in range(9): pin(b, '8642'); b.want('Chip fault', 60000); b.run(300)
+    assert b.at.count == n, 'a chip fault used up PIN tries'; b.se.dead = False
+    pin(b, '8642'); b.want('Ready', 60000); print('   nine right PINs with a dead SE050 cost no tries; the wallet opens once it answers')
+
 def t_eight_wrong(b):
     b.press(R); b.press(OK); u, s = [k for k, o in b.se.obj.items() if o['kind'] == 'pin'][0], [k for k, o in b.se.obj.items() if o['kind'] == 'file'][0]
     b.want('Enter PIN')
@@ -195,7 +201,7 @@ def t_flash_rollback():
         pin(b, '9191'); b.until(lambda: 'Wrong PIN' in b.screen or 'erased' in b.screen, 60000, 'answer')
         b.flash[:] = saved; b.at.count = 1; b.power_on(); b.want('Enter PIN'); b.run(300)
     b.run(130000 if 'Wait' in b.screen else 0)
-    pin(b, '8642'); b.until(lambda: 'tries left' in b.screen or 'erased' in b.screen or 'error' in b.screen, 200000, 'answer')
+    pin(b, '8642'); b.until(lambda: 'tries left' in b.screen or 'erased' in b.screen or 'fault' in b.screen, 200000, 'answer')
     assert 'Ready' not in b.screen
     print('   restoring flash and faking the counter does not buy extra tries:', b.screen.split(' | ')[-1])
 
@@ -203,6 +209,6 @@ if __name__ == '__main__':
     print('1 first start'); b, w = t_first_day()
     print('2 restart'); t_restart_and_lock(b)
     print('3 signing'); b = t_known_wallet_and_signing()
-    print('4 identity, tokens, power'); t_identity(b); t_tokens(b); t_off(b)
+    print('4 identity, tokens, power'); t_identity(b); t_tokens(b); t_off(b); t_dead_chip(b)
     print('5 wrong PINs'); t_eight_wrong(b)
     print('6 flash rollback'); t_flash_rollback()

@@ -1016,7 +1016,7 @@ static void test_regressions(void)
 
     /* The vault must not start without storage */
     cv_vault_hal_t h = { mock_se050_derive, mock_atecc_derive, mock_counter_read, mock_counter_inc,
-                         mock_se_wipe, mock_uid, mock_uptime, &trng, NULL, NULL, NULL, NULL };
+                         mock_se_wipe, mock_uid, mock_uptime, &trng, NULL, NULL, NULL, NULL, NULL, NULL };
     CHECK(cv_vault_init(&h) == CV_VAULT_ERR_INVALID_ARG);
 }
 
@@ -1057,7 +1057,7 @@ static void test_audit_v1(void)
     cv_trng_hal_t trng = { mock_se050_rng, mock_atecc_rng };
     cv_vault_hal_t h = { chip_derive, mock_atecc_derive, mock_counter_read, mock_counter_inc,
                          mock_se_wipe, mock_uid, mock_uptime, &trng,
-                         mock_nvs_load, mock_nvs_save, mock_nvs_erase, chip_enroll };
+                         mock_nvs_load, mock_nvs_save, mock_nvs_erase, chip_enroll, NULL };
     uint8_t seed[64], out[64];
     uint32_t rem = 0U, wait = 0U;
     randombytes_buf(seed, sizeof(seed));

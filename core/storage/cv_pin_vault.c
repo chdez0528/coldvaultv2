@@ -416,6 +416,15 @@ cv_vault_err_t cv_vault_unlock(
     }
 
     /*
+     * A dead or loose SE050 must not eat the owner's tries: eight of them would
+     * erase the wallet although every PIN was right. This reveals nothing.
+     */
+    if (g_hal->se_ready != NULL && g_hal->se_ready() != 0) {
+        ret = CV_VAULT_ERR_SE_FAIL;
+        goto cleanup;
+    }
+
+    /*
      * ANTI-GLITCH / ANTI-ROLLBACK INVARIANT:
      * Increment the hardware ATECC608B monotonic counter BEFORE checking the PIN.
      * Even if an attacker cuts power mid-verification, the hardware counter has

@@ -461,7 +461,7 @@ static void pin_submit(void)
         if (rc == CV_VAULT_ERR_WRONG_PIN) {
             snprintf(A.pin_msg, sizeof(A.pin_msg), "Wrong PIN. %lu tries left.", (unsigned long)left);
         } else if (rc != CV_VAULT_ERR_BACKOFF_ACTIVE) {
-            snprintf(A.pin_msg, sizeof(A.pin_msg), "Security chip error (%d)", (int)rc);
+            snprintf(A.pin_msg, sizeof(A.pin_msg), "Chip fault %d. Restart it, then retry.", -(int)rc);
         }
         pin_start(CV_PIN_PURPOSE_UNLOCK);
     } else if (A.purpose == CV_PIN_PURPOSE_SETUP_NEW) {

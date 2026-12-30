@@ -45,6 +45,7 @@ static int at_derive(const uint8_t *k, size_t n, uint8_t out[32]) { return (n ==
 static int counter_read(uint32_t *v) { return atecc_counter(false, v); }
 static int counter_inc(uint32_t *v) { return atecc_counter(true, v); }
 static int chips_wipe(void) { return se050_forget(g_dev.pin_object); }
+static int se_ready(void) { uint8_t r[8]; return se050_random(r, sizeof(r)); }
 static int device_uid(uint8_t out[8])
 {
     uint8_t d[32];
@@ -57,7 +58,7 @@ static int v_save(const void *o, size_t n) { return store_save(STORE_VAULT, o, n
 static int v_erase(void) { return store_erase(STORE_VAULT); }
 static const cv_trng_hal_t g_rng = { se050_random, atecc_random };
 static const cv_vault_hal_t g_hal = { se_derive, at_derive, counter_read, counter_inc, chips_wipe, device_uid,
-                                      sys_ms64, &g_rng, v_load, v_save, v_erase, se_enroll };
+                                      sys_ms64, &g_rng, v_load, v_save, v_erase, se_enroll, se_ready };
 
 static void enter_update(void)
 {
