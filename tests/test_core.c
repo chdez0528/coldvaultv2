@@ -300,8 +300,9 @@ static void test_coins_and_signing(void)
     }
 
     CHECK(eth->parse_tx(eth_tx, p, &sum) == CV_COIN_OK);
-    /* CRITICAL VERIFICATION: 25 ETH MUST display as "25.000000 ETH", NOT truncated! */
-    CHECK(strcmp(sum.amount, "25.000000 ETH") == 0);
+    /* CRITICAL VERIFICATION: 25 ETH MUST display as "25.0 ETH", NOT truncated! */
+    CHECK(strcmp(sum.amount, "25.0 ETH") == 0);
+    CHECK(strcmp(sum.fee, "Max 0.000042 ETH") == 0);
 
     /* Reject trailing byte after RLP */
     eth_tx[p] = 0x00U;

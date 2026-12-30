@@ -1,0 +1,71 @@
+// Package shell serves a UI on loopback and shows it in a native window.
+package shell
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"io/fs"
+	"net"
+	"net/http"
+)
+
+type Handler func(r *http.Request) (any, error)
+
+// Serve starts the UI. Every /api call needs the token, which only our own
+// window receives, in the URL fragment. The Host check stops DNS rebinding.
+func Serve(addr string, ui fs.FS, api map[string]Handler, raw map[string]http.HandlerFunc) (string, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	var t [24]byte
+	if _, err := rand.Read(t[:]); err != nil {
+		return "", err
+	}
+	token, host := hex.EncodeToString(t[:]), ln.Addr().String()
+	files, mux := http.FileServerFS(ui), http.NewServeMux()
+	guard := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-ColdVault")), []byte(token)) != 1 {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+			h(w, r)
+		}
+	}
+	for p, h := range raw {
+		mux.HandleFunc(p, guard(h))
+	}
+	for p, h := range api {
+		mux.HandleFunc(p, guard(func(w http.ResponseWriter, r *http.Request) {
+			v, err := h(r)
+			w.Header().Set("Content-Type", "application/json")
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				v = map[string]string{"error": err.Error()}
+			}
+			json.NewEncoder(w).Encode(v)
+		}))
+	}
+	mux.Handle("/", files)
+	go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != host {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		h := w.Header()
+		h.Set("Cache-Control", "no-store")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		mux.ServeHTTP(w, r)
+	}))
+	return "http://" + host + "/#" + token, nil
+}
+
+func Body[T any](r *http.Request) (v T, err error) {
+	err = json.NewDecoder(r.Body).Decode(&v)
+	return
+}

@@ -158,6 +158,12 @@ bool cv_fsm_setup_start(
     const cv_trng_hal_t *trng);
 
 /**
+ * @brief Load a recovery phrase typed on the device. Checksum must be valid.
+ *        On success the FSM is ready for CV_PIN_PURPOSE_SETUP_NEW.
+ */
+bool cv_fsm_restore(cv_wallet_fsm_t *fsm, const char *mnemonic);
+
+/**
  * @brief Mark all seed pages viewed on the 240x240 display and start the
  *        3-word unbiased random backup verification challenge.
  */

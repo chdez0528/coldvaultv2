@@ -1,0 +1,125 @@
+'use strict';
+const token = location.hash.slice(1), $ = s => document.querySelector(s);
+async function api(path, body) {
+  const r = await fetch('/api/' + path, { method: path === 'state' ? 'GET' : 'POST', headers: { 'X-ColdVault': token }, body: path === 'state' ? undefined : JSON.stringify(body || {}) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  return j;
+}
+// All text goes through textContent, so nothing from a node or device can become markup.
+function h(tag, props, ...kids) {
+  const [t, ...cls] = tag.split('.'), e = document.createElement(t);
+  if (cls.length) e.className = cls.join(' ');
+  for (const [k, v] of Object.entries(props || {})) k.startsWith('on') ? e.addEventListener(k.slice(2), v) : k in e ? e[k] = v : e.setAttribute(k, v);
+  e.append(...kids.flat().filter(k => k != null && k !== false));
+  return e;
+}
+const cap = s => s && s[0].toUpperCase() + s.slice(1) + (/[.!?)]$/.test(s) ? '' : '.');
+
+let S = null, view = { name: 'wallet' }, drawn = '';
+const go = v => { view = v; drawn = ''; paint(); };
+const asset = id => S.assets.find(a => a.id === id);
+
+function device() {
+  const d = S.device;
+  if (S.waiting === 'sign') return ['Check and\nhold OK', 'Compare every line on the device with this screen. Hold OK to approve.', true];
+  if (S.waiting === 'address') return ['Compare the\naddress', 'Press OK on the device if both addresses match.', true];
+  if (!S.connected) return ['Not\nconnected', S.problem ? cap(S.problem) : 'Plug in your ColdVault.', false];
+  const what = d.simulated ? 'Simulator, firmware ' + d.firmware : 'Firmware ' + d.firmware;
+  if (!d.initialized) return ['Set up\non device', what, true];
+  if (!d.unlocked) return ['Enter PIN\non device', what, true];
+  return ['Ready', what, false];
+}
+
+const screens = {
+  connect: () => [h('h1', {}, 'Connect your ColdVault'), h('p', {}, 'Plug it into this computer with a USB cable. It appears here by itself.'),
+    h('h2', {}, 'No hardware yet?'), h('p', {}, 'The simulator runs the same firmware on your screen, with test coins.'),
+    h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, () => api('simulator')) }, 'Open the simulator'))],
+  setup: () => [h('h1', {}, 'Set up your wallet on the device'), h('p', {}, 'Everything secret happens there. This app never sees your words or your PIN.'),
+    h('ol', {}, ...['Choose New wallet, or Restore wallet if you already have your words.', 'Write the 24 words on paper, in order. Do not photograph them.', 'Pick the right word three times to prove your copy is good.', 'Choose a PIN of 4 to 8 digits. Longer is safer. Eight wrong tries erase the device.'].map(t => h('li', {}, t)))],
+  unlock: () => [h('h1', {}, 'Unlock your ColdVault'), h('p', {}, 'Enter your PIN on the device. Left and right change the digit, OK adds it, and holding OK finishes.')],
+
+  wallet: () => [h('h1', {}, 'Wallet'), net(), h('div', {}, S.assets.map(a => h('div.row', {},
+      h('div', {}, h('div.name', {}, a.name), a.error && h('div.err', {}, cap(a.error))),
+      h('div.bal', {}, a.balance || '…', ' ', h('small', {}, a.symbol)),
+      h('div.acts', {}, h('button.btn', { onclick: () => go({ name: 'receive', id: a.id }) }, 'Receive'),
+        h('button.btn', { disabled: !a.balance || a.balance === '0', onclick: () => go({ name: 'send', id: a.id }) }, 'Send'),
+        S.test && a.id === 'sol' && h('button.btn', { onclick: e => act(e, () => api('testsol')) }, 'Get 1 test SOL'),
+        S.test && a.id === 'eth' && h('button.btn', { onclick: () => api('faucet') }, 'Get test ETH'))))),
+    !S.assets.length && h('p.soft', {}, 'Reading your addresses…')],
+
+  receive: () => {
+    const a = asset(view.id), img = h('img', { alt: 'QR code of the address' }), note = h('div', { role: 'status' });
+    fetch('/api/qr', { method: 'POST', headers: { 'X-ColdVault': token }, body: JSON.stringify({ Text: a.address }) }).then(r => r.text()).then(t => img.src = 'data:image/svg+xml,' + encodeURIComponent(t));
+    return [h('h1', {}, 'Receive ' + a.symbol), h('p', {}, `Send only ${a.symbol} on ${a.coin === 'eth' ? asset('eth').name : asset('sol').name} to this address.`),
+      h('div.recv', {}, img, h('div', {}, h('div.addr', {}, a.address), h('div.foot', {},
+        h('button.btn.main', { onclick: e => act(e, async () => { await api('verify', { Asset: a.id }); note.replaceChildren(h('p.ok', {}, 'The device shows the same address.')); }) }, 'Check on the device'),
+        h('button.btn', { onclick: async e => { await navigator.clipboard.writeText(a.address); e.target.textContent = 'Copied'; } }, 'Copy')), note)),
+      h('div.foot', {}, back())];
+  },
+
+  send: () => {
+    const a = asset(view.id), to = h('input', { id: 'to', spellcheck: false, autocomplete: 'off', value: view.to || '' }), amt = h('input', { id: 'amt', inputMode: 'decimal', autocomplete: 'off', value: view.amount || '' });
+    const f = async e => { const q = await api('prepare', { Asset: a.id, To: to.value, Amount: amt.value.trim() === 'Everything' ? 'max' : amt.value }); go({ name: 'review', q, id: a.id, to: to.value, amount: amt.value }); };
+    return [h('h1', {}, 'Send ' + a.symbol), h('p.soft', {}, `You have ${a.balance} ${a.symbol} on ${a.name}.`),
+      h('label', { htmlFor: 'to' }, 'To address'), to, h('label', { htmlFor: 'amt' }, 'Amount in ' + a.symbol),
+      h('div.amt', {}, amt, h('button.btn', { onclick: () => amt.value = 'Everything' }, 'All')),
+      h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, f) }, 'Review'), back())];
+  },
+
+  review: () => {
+    const q = view.q;
+    return [h('h1', {}, 'Review the payment'), h('p', {}, 'After you continue, check the same details on your ColdVault. If they differ, reject it there.'),
+      h('dl', {}, h('dt', {}, 'Amount'), h('dd.big', {}, q.amount + ' ' + q.symbol), h('dt', {}, 'To'), h('dd.addr', {}, q.to), h('dt', {}, 'Network'), h('dd', {}, q.network), h('dt', {}, 'Fee, at most'), h('dd', {}, q.fee + ' ' + q.feeSymbol)),
+      h('div.foot', {}, h('button.btn.main', { onclick: async () => { go({ name: 'signing', q }); try { const e = await api('send', { ID: q.id }); go({ name: 'sent', e }); } catch (x) { go({ name: 'nope', msg: x.message }); } } }, 'Continue on the device'),
+        h('button.btn', { onclick: () => go({ name: 'send', id: view.id, to: view.to, amount: view.amount }) }, 'Change'))];
+  },
+  signing: () => [h('h1', {}, 'Check your ColdVault'), h('p', {}, 'Approve only if the device shows exactly this:'),
+    h('dl', {}, h('dt', {}, 'Amount'), h('dd.big', {}, view.q.amount + ' ' + view.q.symbol), h('dt', {}, 'To'), h('dd.addr', {}, view.q.to)),
+    h('div.foot', {}, h('button.btn', { onclick: () => api('cancel') }, 'Cancel payment'))],
+  sent: () => [h('h1', {}, 'Payment sent'), h('p', {}, `${view.e.amount} ${view.e.symbol} is on its way. It usually confirms within a minute.`), h('p.addr', {}, view.e.hash),
+    h('div.foot', {}, h('button.btn.main', { onclick: () => go({ name: 'wallet' }) }, 'Done'), h('button.link', { onclick: () => api('explorer', { Hash: view.e.hash }) }, 'See it on the public explorer'))],
+  nope: () => [h('h1', {}, 'Not sent'), h('p.err', {}, cap(view.msg)), h('div.foot', {}, h('button.btn.main', { onclick: () => go({ name: 'wallet' }) }, 'Back to wallet'))],
+
+  activity: () => [h('h1', {}, 'Activity'), net(), S.activity.length ? h('div', {}, S.activity.map(e => h('div.row.tx', {},
+      h('div', {}, h('div.name', {}, `Sent ${e.amount} ${e.symbol}`), h('div.to', {}, 'To ' + e.to), h('div.to', {}, new Date(e.time).toLocaleString())),
+      h('div', {}, h('div.' + e.status, {}, { pending: 'Waiting', confirmed: 'Confirmed', failed: 'Failed' }[e.status]), h('button.link', { onclick: () => api('explorer', { Hash: e.hash }) }, 'Explorer')))))
+    : h('p', {}, 'Payments you send from this app are listed here. Received payments show up in your balance.')],
+
+  settings: () => [h('h1', {}, 'Settings'), h('h2', {}, 'Network'), h('div.seg', { role: 'group', 'aria-label': 'Network' }, ...[['mainnet', 'Real money'], ['testnet', 'Test networks']].map(([k, t]) =>
+      h('button', { 'aria-pressed': String(S.network === k), onclick: e => act(e, async () => { await api('network', { Name: k }); await tick(); }) }, t))),
+    h('p.soft', {}, 'The simulator always uses test networks.'),
+    h('h2', {}, 'Privacy'), h('p', {}, 'To show balances, this app asks public servers run by PublicNode and the Solana Foundation. They can see your addresses and your internet address, but never your words, PIN or keys.')],
+};
+const net = () => h('p.net', {}, S.test ? h('b', {}, 'Test networks. These coins have no value. ') : null, h('button.link', { onclick: e => { api('refresh'); e.target.textContent = 'Updating…'; } }, 'Update balances'));
+const back = () => h('button.btn', { onclick: () => go({ name: 'wallet' }) }, 'Back');
+
+async function act(e, f) {
+  const b = e.target; b.disabled = true;
+  document.querySelectorAll('main > .err').forEach(x => x.remove());
+  try { await f(e); } catch (x) { $('#main').append(h('p.err', { role: 'alert' }, cap(x.message))); }
+  b.disabled = false;
+}
+
+function paint() {
+  if (!S) return;
+  const [lcd, where, ask] = device();
+  $('#lcd').textContent = lcd; $('#where').textContent = where; document.body.classList.toggle('ask', ask);
+  const ready = S.connected && S.device.unlocked;
+  $('#lock').hidden = !ready;
+  const free = view.name === 'settings' || view.name === 'nope' || view.name === 'sent' || view.name === 'signing';
+  let name = view.name;
+  if (!free && !ready) { name = !S.connected ? 'connect' : !S.device.initialized ? 'setup' : 'unlock'; if (view.name !== 'activity') view = { name: 'wallet' }; }
+  if (view.id && !asset(view.id) && !free) { view = { name: 'wallet' }; name = ready ? 'wallet' : name; }
+  // Redraw only when something on this screen changed, so typing is never lost.
+  const live = { wallet: S.assets, activity: S.activity, settings: S.network }[name];
+  const key = JSON.stringify([name, view, live, S.test]);
+  document.querySelectorAll('nav button').forEach(b => b.toggleAttribute('aria-current', b.dataset.v === (['activity', 'settings'].includes(view.name) ? view.name : 'wallet')));
+  if (key === drawn) return;
+  drawn = key;
+  $('#main').replaceChildren(...screens[name]().flat().filter(Boolean));
+}
+async function tick() { try { S = await api('state'); } catch { S = { connected: false, assets: [], activity: [], waiting: '', problem: 'The app stopped. Close it and open it again' }; } paint(); }
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => { if (view.name !== 'signing') go({ name: b.dataset.v }); });
+$('#lock').onclick = e => act(e, () => api('lock'));
+(async () => { for (;;) { await tick(); await new Promise(f => setTimeout(f, 600)); } })();

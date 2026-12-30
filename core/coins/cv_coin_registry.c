@@ -321,14 +321,17 @@ static void format_eth_wei_u256(const uint8_t *be, size_t len, char *out, size_t
     } else {
         /* >= 1 ETH: split integer and fractional ETH (up to 6 frac digits) */
         size_t int_len = dlen - 18U;
-        if (int_len < 32U && int_len + 12U < out_max) {
+        if (int_len < 32U && int_len + 25U < out_max) {
             char int_part[32];
             memcpy(int_part, dec, int_len);
             int_part[int_len] = '\0';
-            char frac6[7];
-            memcpy(frac6, dec + int_len, 6U);
-            frac6[6] = '\0';
-            snprintf(out, out_max, "%s.%s ETH", int_part, frac6);
+            char frac[19];
+            memcpy(frac, dec + int_len, 18U);
+            frac[18] = '\0';
+            size_t end = 18U;
+            while (end > 1U && frac[end - 1U] == '0') { end--; }
+            frac[end] = '\0';
+            snprintf(out, out_max, "%s.%s ETH", int_part, frac);
         } else {
             snprintf(out, out_max, ">10^30 ETH");
         }
@@ -621,6 +624,35 @@ static bool validate_eth_access_list(const uint8_t *al_buf, size_t al_len)
     return true;
 }
 
+/* Tokens whose decimals the device knows itself. Anything else shows raw units. */
+typedef struct { uint64_t chain; const char *address; const char *symbol; unsigned decimals; } cv_token_t;
+static const cv_token_t g_tokens[] = {
+    { 1ULL,        "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "USDC", 6U },
+    { 1ULL,        "0xdAC17F958D2ee523a2206206994597C13D831ec7", "USDT", 6U },
+    { 11155111ULL, "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238", "USDC (test)", 6U },
+};
+static const cv_token_t *find_token(uint64_t chain, const char *eip55)
+{
+    for (size_t i = 0U; i < sizeof(g_tokens) / sizeof(g_tokens[0]); i++) {
+        if (g_tokens[i].chain == chain && strcmp(g_tokens[i].address, eip55) == 0) {
+            return &g_tokens[i];
+        }
+    }
+    return NULL;
+}
+static bool format_token(const char *dec, const cv_token_t *t, char *out, size_t max)
+{
+    size_t n = strlen(dec), d = t->decimals;
+    char padded[96];
+    if (n + d + 2U > sizeof(padded)) { return false; }
+    size_t zeros = (n <= d) ? (d + 1U - n) : 0U;
+    memset(padded, '0', zeros);
+    memcpy(padded + zeros, dec, n + 1U);
+    n += zeros;
+    int w = snprintf(out, max, "%.*s.%s %s", (int)(n - d), padded, padded + n - d, t->symbol);
+    return w > 0 && (size_t)w < max;
+}
+
 static cv_coin_err_t eth_parse_tx(
     const uint8_t *raw_tx,
     size_t raw_tx_len,
@@ -715,14 +747,13 @@ static cv_coin_err_t eth_parse_tx(
             if (total_fee_wei > 100000000000000000ULL) { /* > 0.1 ETH */
                 summary->warning_flags |= CV_WARN_HIGH_FEE;
             }
-            uint64_t fee_gwei = total_fee_wei / 1000000000ULL;
-            if (fee_gwei == 0ULL && total_fee_wei > 0ULL) {
-                snprintf(summary->fee, sizeof(summary->fee), "Max %llu wei",
-                         (unsigned long long)total_fee_wei);
-            } else {
-                snprintf(summary->fee, sizeof(summary->fee), "Max %llu Gwei",
-                         (unsigned long long)fee_gwei);
+            uint8_t fee_be[8];
+            for (unsigned i = 0U; i < 8U; i++) {
+                fee_be[i] = (uint8_t)(total_fee_wei >> (56U - (8U * i)));
             }
+            char eth[40];
+            format_eth_wei_u256(fee_be, sizeof(fee_be), eth, sizeof(eth));
+            snprintf(summary->fee, sizeof(summary->fee), "Max %s", eth);
         }
     }
 
@@ -776,7 +807,12 @@ static cv_coin_err_t eth_parse_tx(
         } else {
             /* Format full 256-bit ERC-20 amount without truncating high bytes */
             char dec[80];
-            if (format_u256_be_dec(data + 36U, 32U, dec, sizeof(dec)) &&
+            const cv_token_t *tok = find_token(chain_id, contract_eip55);
+            bool dec_ok = format_u256_be_dec(data + 36U, 32U, dec, sizeof(dec));
+            if (dec_ok && tok != NULL &&
+                format_token(dec, tok, summary->amount, sizeof(summary->amount))) {
+                /* exact amount in whole tokens */
+            } else if (dec_ok &&
                 strlen(dec) + 12U < sizeof(summary->amount)) {
                 snprintf(summary->amount, sizeof(summary->amount), "%.36s units", dec);
             } else {

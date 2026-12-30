@@ -1,0 +1,226 @@
+package chain
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math/big"
+	"strings"
+)
+
+type Token struct {
+	Symbol, Address string
+	Decimals        int
+}
+
+type Eth struct {
+	rpc
+	ChainID int64
+	Tokens  []Token
+}
+
+func NewEth(url string, chainID int64, tokens ...Token) *Eth {
+	e := &Eth{ChainID: chainID, Tokens: tokens}
+	e.URL = url
+	return e
+}
+
+// EthAddress checks length and, for mixed case, the checksum. It returns the
+// address in checksum form.
+func EthAddress(s string) (string, [20]byte, error) {
+	var a [20]byte
+	s = strings.TrimSpace(s)
+	h, ok := strings.CutPrefix(s, "0x")
+	b, err := hex.DecodeString(h)
+	if !ok || err != nil || len(b) != 20 {
+		return "", a, errors.New("this is not a valid Ethereum address")
+	}
+	copy(a[:], b)
+	low := hex.EncodeToString(b)
+	sum := Keccak256([]byte(low))
+	c := []byte(low)
+	for i := range c {
+		if c[i] >= 'a' && sum[i/2]>>(4*(1-i%2))&15 >= 8 {
+			c[i] -= 32
+		}
+	}
+	if h != low && h != strings.ToUpper(low) && h != string(c) {
+		return "", a, errors.New("this address has a typo: its checksum does not match")
+	}
+	return "0x" + string(c), a, nil
+}
+
+func (e *Eth) num(ctx context.Context, method string, p ...any) (*big.Int, error) {
+	var s string
+	if err := e.call(ctx, &s, method, p...); err != nil {
+		return nil, err
+	}
+	n, ok := new(big.Int).SetString(strings.TrimPrefix(s, "0x"), 16)
+	if !ok {
+		if s == "0x" {
+			return new(big.Int), nil
+		}
+		return nil, errors.New("the network node sent an unreadable answer")
+	}
+	return n, nil
+}
+
+func (e *Eth) Balance(ctx context.Context, addr string) (*big.Int, error) {
+	return e.num(ctx, "eth_getBalance", addr, "latest")
+}
+
+func (e *Eth) TokenBalance(ctx context.Context, t Token, addr string) (*big.Int, error) {
+	data := "0x70a08231" + strings.Repeat("0", 24) + strings.ToLower(addr[2:])
+	return e.num(ctx, "eth_call", map[string]string{"to": t.Address, "data": data}, "latest")
+}
+
+type EthTx struct {
+	Chain, Nonce, Tip, FeeCap, Gas, Value *big.Int
+	To                                    [20]byte
+	Data                                  []byte
+}
+
+func rlp(prefix byte, b []byte) []byte {
+	if prefix == 0x80 && len(b) == 1 && b[0] < 0x80 {
+		return b
+	}
+	if len(b) < 56 {
+		return append([]byte{prefix + byte(len(b))}, b...)
+	}
+	l := big.NewInt(int64(len(b))).Bytes()
+	return append(append([]byte{prefix + 55 + byte(len(l))}, l...), b...)
+}
+
+func (t *EthTx) encode(sig []byte) []byte {
+	var b []byte
+	for _, n := range []*big.Int{t.Chain, t.Nonce, t.Tip, t.FeeCap, t.Gas} {
+		b = append(b, rlp(0x80, n.Bytes())...)
+	}
+	b = append(b, rlp(0x80, t.To[:])...)
+	b = append(b, rlp(0x80, t.Value.Bytes())...)
+	b = append(b, rlp(0x80, t.Data)...)
+	b = append(b, 0xC0)
+	if sig != nil {
+		for _, v := range [][]byte{sig[64:], sig[:32], sig[32:64]} {
+			b = append(b, rlp(0x80, new(big.Int).SetBytes(v).Bytes())...)
+		}
+	}
+	return append([]byte{2}, rlp(0xC0, b)...)
+}
+
+// Unsigned is what the device reads, shows and hashes.
+func (t *EthTx) Unsigned() []byte { return t.encode(nil) }
+
+func (t *EthTx) MaxFee() *big.Int { return new(big.Int).Mul(t.Gas, t.FeeCap) }
+
+// Prepare prices a transfer. amount "max" sends everything left after the fee.
+func (e *Eth) Prepare(ctx context.Context, from, to, amount string, tok *Token) (*EthTx, *big.Int, error) {
+	fail := func(err error) (*EthTx, *big.Int, error) { return nil, nil, err }
+	_, dst, err := EthAddress(to)
+	if err != nil {
+		return fail(err)
+	}
+	id, err := e.num(ctx, "eth_chainId")
+	if err != nil {
+		return fail(err)
+	}
+	if id.Int64() != e.ChainID {
+		return fail(fmt.Errorf("the network node is on the wrong chain (%s, expected %d)", id, e.ChainID))
+	}
+	bal, err := e.Balance(ctx, from)
+	if err != nil {
+		return fail(err)
+	}
+	nonce, err := e.num(ctx, "eth_getTransactionCount", from, "pending")
+	if err != nil {
+		return fail(err)
+	}
+	var head struct{ BaseFeePerGas string }
+	if err := e.call(ctx, &head, "eth_getBlockByNumber", "latest", false); err != nil {
+		return fail(err)
+	}
+	base, ok := new(big.Int).SetString(strings.TrimPrefix(head.BaseFeePerGas, "0x"), 16)
+	if !ok {
+		return fail(errors.New("the network node did not report a fee"))
+	}
+	tip, err := e.num(ctx, "eth_maxPriorityFeePerGas")
+	if err != nil {
+		return fail(err)
+	}
+	t := &EthTx{Chain: big.NewInt(e.ChainID), Nonce: nonce, Tip: tip, To: dst, Value: new(big.Int),
+		FeeCap: new(big.Int).Add(new(big.Int).Lsh(base, 1), tip)}
+
+	sent := new(big.Int)
+	have, dec := bal, 18
+	if tok != nil {
+		if have, err = e.TokenBalance(ctx, *tok, from); err != nil {
+			return fail(err)
+		}
+		dec = tok.Decimals
+	}
+	max := amount == "max"
+	if max {
+		sent.Set(have)
+	} else if sent, err = ParseUnits(amount, dec); err != nil {
+		return fail(err)
+	}
+	if sent.Cmp(have) > 0 {
+		return fail(fmt.Errorf("you have %s, which is less than this amount", FormatUnits(have, dec)))
+	}
+	if sent.Sign() == 0 {
+		return fail(errors.New("there is nothing to send yet"))
+	}
+	call := map[string]string{"from": from, "to": to}
+	if tok != nil {
+		t.Data = append([]byte{0xa9, 0x05, 0x9c, 0xbb}, make([]byte, 64)...)
+		copy(t.Data[16:], dst[:])
+		sent.FillBytes(t.Data[36:])
+		if _, t.To, err = EthAddress(tok.Address); err != nil {
+			return fail(err)
+		}
+		call["to"], call["data"] = tok.Address, "0x"+hex.EncodeToString(t.Data)
+	} else {
+		v := sent
+		if max {
+			v = new(big.Int) // the real value depends on the gas we are about to learn
+		}
+		call["value"] = "0x" + v.Text(16)
+	}
+	if t.Gas, err = e.num(ctx, "eth_estimateGas", call); err != nil {
+		return fail(fmt.Errorf("the network would reject this: %w", err))
+	}
+	if t.Gas.Int64() != 21000 {
+		t.Gas.Div(t.Gas.Mul(t.Gas, big.NewInt(12)), big.NewInt(10))
+	}
+	need := t.MaxFee()
+	if tok == nil {
+		if max {
+			sent.Sub(sent, need)
+		}
+		t.Value = sent
+		need = new(big.Int).Add(need, sent)
+	}
+	if sent.Sign() <= 0 || need.Cmp(bal) > 0 {
+		return fail(fmt.Errorf("not enough ETH for the network fee (up to %s ETH)", FormatUnits(t.MaxFee(), 18)))
+	}
+	return t, sent, nil
+}
+
+func (e *Eth) Broadcast(ctx context.Context, t *EthTx, sig []byte) (string, error) {
+	if len(sig) != 65 || sig[64] > 1 {
+		return "", errors.New("the device returned an unusable signature")
+	}
+	var h string
+	err := e.call(ctx, &h, "eth_sendRawTransaction", "0x"+hex.EncodeToString(t.encode(sig)))
+	return h, err
+}
+
+// Confirmed reports done=false while the transaction is still pending.
+func (e *Eth) Confirmed(ctx context.Context, hash string) (done, ok bool, err error) {
+	var r *struct{ Status string }
+	if err = e.call(ctx, &r, "eth_getTransactionReceipt", hash); err != nil || r == nil {
+		return false, false, err
+	}
+	return true, r.Status == "0x1", nil
+}

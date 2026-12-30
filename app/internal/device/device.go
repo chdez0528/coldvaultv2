@@ -1,0 +1,209 @@
+// Package device talks to a ColdVault over USB, or to the simulator.
+package device
+
+import (
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net"
+	"sync"
+	"time"
+
+	"coldvault/app/internal/simdev"
+	"coldvault/app/internal/wire"
+)
+
+const (
+	ETH = 2
+	SOL = 3
+	H   = 0x80000000
+)
+
+var ErrTimeout = errors.New("the device did not answer")
+
+// Refused is an answer from the device that says no.
+type Refused struct {
+	Code int8
+	Msg  string
+}
+
+func (r *Refused) Error() string { return r.Msg }
+
+type link interface {
+	Send(wire.Packet) error
+	Recv() (wire.Packet, error)
+	Close() error
+}
+
+type tcpLink struct{ net.Conn }
+
+func (t tcpLink) Send(p wire.Packet) error { _, err := t.Write(p[:]); return err }
+func (t tcpLink) Recv() (p wire.Packet, err error) {
+	_, err = io.ReadFull(t, p[:])
+	return
+}
+
+type Status struct {
+	Simulated   bool   `json:"simulated"`
+	Initialized bool   `json:"initialized"`
+	Unlocked    bool   `json:"unlocked"`
+	Busy        bool   `json:"busy"`
+	Firmware    string `json:"firmware"`
+	ID          string `json:"id"`
+}
+
+type Device struct {
+	l    link
+	use  sync.Mutex // one exchange at a time
+	wr   sync.Mutex
+	msgs chan wire.Msg
+	dead chan struct{}
+	once sync.Once
+}
+
+// Open prefers a real device and falls back to a running simulator.
+func Open(simAddr string) (*Device, error) {
+	if l, err := openUSB(); err == nil {
+		return start(l), nil
+	}
+	c, err := net.DialTimeout("tcp", simAddr, 300*time.Millisecond)
+	if err != nil {
+		return nil, errors.New("no device")
+	}
+	return start(tcpLink{c}), nil
+}
+
+func OpenDefault() (*Device, error) { return Open(simdev.Addr) }
+
+func start(l link) *Device {
+	d := &Device{l: l, msgs: make(chan wire.Msg, 16), dead: make(chan struct{})}
+	go func() {
+		var r wire.Reader
+		for {
+			p, err := l.Recv()
+			if err != nil {
+				d.Close()
+				return
+			}
+			if m, err := r.Feed(p); err == nil && m != nil {
+				select {
+				case d.msgs <- *m:
+				case <-d.dead:
+					return
+				}
+			}
+		}
+	}()
+	return d
+}
+
+func (d *Device) Close() { d.once.Do(func() { close(d.dead); d.l.Close() }) }
+func (d *Device) Dead() bool {
+	select {
+	case <-d.dead:
+		return true
+	default:
+		return false
+	}
+}
+
+func (d *Device) send(m wire.Msg) error {
+	pk, err := wire.Encode(m)
+	if err != nil {
+		return err
+	}
+	d.wr.Lock()
+	defer d.wr.Unlock()
+	for _, p := range pk {
+		if err := d.l.Send(p); err != nil {
+			d.Close()
+			return errors.New("the device was disconnected")
+		}
+	}
+	return nil
+}
+
+func (d *Device) exchange(m wire.Msg, wait time.Duration) ([]byte, error) {
+	for len(d.msgs) > 0 {
+		<-d.msgs
+	}
+	if err := d.send(m); err != nil {
+		return nil, err
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	for {
+		select {
+		case r := <-d.msgs:
+			if r.Cmd == m.Cmd|wire.Reply {
+				return r.Data, nil
+			}
+			if r.Cmd == wire.Error && len(r.Data) > 0 {
+				return nil, &Refused{int8(r.Data[0]), string(r.Data[1:])}
+			}
+		case <-d.dead:
+			return nil, errors.New("the device was disconnected")
+		case <-t.C:
+			return nil, ErrTimeout
+		}
+	}
+}
+
+func (d *Device) do(m wire.Msg, wait time.Duration) ([]byte, error) {
+	d.use.Lock()
+	defer d.use.Unlock()
+	return d.exchange(m, wait)
+}
+
+// Status returns ok=false without error while the device is busy with a request.
+func (d *Device) Status() (s Status, ok bool, err error) {
+	if !d.use.TryLock() {
+		return s, false, nil
+	}
+	defer d.use.Unlock()
+	b, err := d.exchange(wire.Msg{Cmd: wire.Ping}, 15*time.Second)
+	if err != nil {
+		return s, false, err
+	}
+	if len(b) != 14 || b[0] != 2 {
+		return s, false, errors.New("this app does not support the device's firmware version")
+	}
+	return Status{b[1]&1 != 0, b[1]&2 != 0, b[1]&4 != 0, b[1]&8 != 0,
+		string([]byte{'0' + b[3], '.', '0' + b[4], '.', '0' + b[5]}), hex.EncodeToString(b[6:14])}, true, nil
+}
+
+func path(p []uint32) []byte {
+	b := []byte{byte(len(p))}
+	for _, v := range p {
+		b = binary.BigEndian.AppendUint32(b, v)
+	}
+	return b
+}
+
+// Address derives an address. With show, the person confirms it on the device.
+func (d *Device) Address(coin uint16, p []uint32, show bool) (string, error) {
+	b := binary.BigEndian.AppendUint16(nil, coin)
+	wait := 10 * time.Second
+	if show {
+		b, wait = append(b, 1), 130*time.Second
+	} else {
+		b = append(b, 0)
+	}
+	r, err := d.do(wire.Msg{Cmd: wire.Address, Data: append(b, path(p)...)}, wait)
+	return string(r), err
+}
+
+// Sign blocks until the person approves or rejects on the device.
+func (d *Device) Sign(coin uint16, p []uint32, raw []byte) ([]byte, error) {
+	b := append(binary.BigEndian.AppendUint16(nil, coin), path(p)...)
+	return d.do(wire.Msg{Cmd: wire.Sign, Data: append(b, raw...)}, 130*time.Second)
+}
+
+func (d *Device) Lock() error {
+	_, err := d.do(wire.Msg{Cmd: wire.Lock}, 5*time.Second)
+	return err
+}
+
+// Cancel withdraws a request that is waiting on the device.
+func (d *Device) Cancel() error { return d.send(wire.Msg{Cmd: wire.Cancel}) }

@@ -474,6 +474,20 @@ bool cv_fsm_setup_start(
     return true;
 }
 
+bool cv_fsm_restore(cv_wallet_fsm_t *fsm, const char *mnemonic)
+{
+    if (fsm == NULL || mnemonic == NULL || fsm->state != CV_STATE_ONBOARDING ||
+        strlen(mnemonic) >= sizeof(fsm->onboarding_mnemonic) ||
+        cv_bip39_validate_mnemonic(mnemonic) != CV_CRYPTO_OK) {
+        return false;
+    }
+    fsm_wipe_onboarding_secrets(fsm);
+    memcpy(fsm->onboarding_mnemonic, mnemonic, strlen(mnemonic) + 1U);
+    fsm->setup_verified = true;
+    fsm->setup_flow.step = CV_SETUP_STEP_SET_PIN;
+    return true;
+}
+
 bool cv_fsm_setup_mark_seed_viewed(
     cv_wallet_fsm_t *fsm,
     const cv_trng_hal_t *trng)

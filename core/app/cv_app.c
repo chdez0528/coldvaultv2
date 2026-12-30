@@ -1,0 +1,676 @@
+#include "cv_app.h"
+#include <stdio.h>
+#include <string.h>
+#include "cv_board.h"
+#include "cv_coin_registry.h"
+#include "cv_gfx.h"
+#include "cv_wallet_fsm.h"
+#include "cv_wire_proto.h"
+
+#define WHITE 0xFFFFU
+#define GREY  0x8C71U
+#define DARK  0x2124U
+#define AMBER 0xFD20U
+#define RED   0xF9A6U
+#define GREEN 0x4EE9U
+#define BLACK 0x0000U
+#define BACK_HOLD_MS 900U
+
+typedef enum {
+    S_HALT, S_WELCOME, S_INTRO, S_WORD, S_VERIFY, S_COUNT, S_TYPE, S_PIN, S_HOME, S_ERASE,
+    S_REVIEW, S_ADDRESS, S_NOTE, S_WIPED
+} scr_t;
+typedef enum { D_NONE, D_PIN } deferred_t;
+
+static struct {
+    const cv_app_platform_t *pf;
+    cv_wallet_fsm_t fsm;
+    cv_wire_reasm_t rx;
+    scr_t scr, note_next;
+    bool dirty, down[3], fired[3];
+    uint32_t down_ms[3];
+    unsigned sel, word_idx;
+    bool restoring;
+    /* restore typing */
+    char phrase[CV_BIP39_MAX_MNEMONIC_LEN];
+    char prefix[12];
+    unsigned words_total, words_done;
+    /* pin */
+    cv_pin_purpose_t purpose;
+    uint8_t pin[8];
+    unsigned pin_len, digit;
+    uint64_t wait_until;
+    uint32_t wait_shown;
+    char pin_msg[40];
+    deferred_t deferred;
+    unsigned defer_ticks;
+    /* host */
+    uint16_t pending;
+    cv_tx_request_t req;
+    char address[96];
+    const cv_coin_adapter_t *coin;
+    char note1[32], note2[96];
+    uint16_t note_color;
+} A;
+
+static uint64_t now(void) { return A.pf->vault->get_uptime_ms(); }
+static void to(scr_t s) { A.scr = s; A.dirty = true; }
+
+/* ---------------------------------------------------------------- replies */
+static void reply(uint16_t cmd, const uint8_t *d, size_t n)
+{
+    uint8_t pk[4U * CV_WIRE_PKT_SIZE];
+    size_t cnt = 0U;
+    if (cv_wire_encode_packets(cmd, 0U, d, (uint16_t)n, pk, 4U, &cnt) != CV_WIRE_OK) { return; }
+    for (size_t i = 0U; i < cnt; i++) { A.pf->send_packet(pk + (i * CV_WIRE_PKT_SIZE)); }
+}
+static void fail(int code, const char *why)
+{
+    uint8_t b[96];
+    size_t n = strlen(why);
+    if (n > sizeof(b) - 1U) { n = sizeof(b) - 1U; }
+    b[0] = (uint8_t)code;
+    memcpy(b + 1, why, n);
+    A.pending = 0U;
+    reply(CV_APP_ERROR, b, n + 1U);
+}
+static void done(const uint8_t *d, size_t n)
+{
+    uint16_t c = A.pending;
+    A.pending = 0U;
+    if (c != 0U) { reply((uint16_t)(c | 0x8000U), d, n); }
+}
+static void on_sig(uint16_t coin, const uint8_t *sig, size_t n) { (void)coin; done(sig, n); }
+static void on_err(int code, const char *why) { if (A.pending != 0U) { fail(code, why); } }
+static const cv_fsm_callbacks_t g_cb = { .host_send_signature = on_sig, .host_send_error = on_err };
+
+static void note(const char *a, const char *b, uint16_t color, scr_t next)
+{
+    snprintf(A.note1, sizeof(A.note1), "%s", a);
+    snprintf(A.note2, sizeof(A.note2), "%s", b);
+    A.note_color = color;
+    A.note_next = next;
+    to(S_NOTE);
+}
+
+/* ---------------------------------------------------------------- drawing */
+static void frame(const char *title, uint16_t c, const char *l, const char *ok, const char *r)
+{
+    cv_gfx_clear(BLACK);
+    cv_gfx_center(12, 2, title, c);
+    cv_gfx_rect(16, 34, 208, 1, DARK);
+    if (l != NULL) { (void)cv_gfx_text(6, 224, 1, l, GREY); }
+    if (ok != NULL) { cv_gfx_center(224, 1, ok, WHITE); }
+    if (r != NULL) { (void)cv_gfx_text(235 - ((int)strlen(r) * 6), 224, 1, r, GREY); }
+}
+static void menu(const char *const *items, unsigned n)
+{
+    for (unsigned i = 0U; i < n; i++) {
+        int y = 62 + ((int)i * 40);
+        if (i == A.sel) { cv_gfx_rect(12, y - 9, 216, 32, AMBER); }
+        cv_gfx_center(y, 2, items[i], (i == A.sel) ? BLACK : WHITE);
+    }
+}
+static void word_at(const char *m, unsigned idx, char out[16])
+{
+    unsigned i = 0U;
+    size_t n = 0U;
+    for (; *m != '\0' && i < idx; m++) { if (*m == ' ') { i++; } }
+    while (*m != '\0' && *m != ' ' && n < 15U) { out[n++] = *m++; }
+    out[n] = '\0';
+}
+/* Choices while typing a word: next letters, or whole words once few remain. */
+static unsigned choices(char out[26][12], bool *whole)
+{
+    size_t pl = strlen(A.prefix);
+    unsigned words = 0U, letters = 0U;
+    for (uint16_t i = 0U; i < 2048U; i++) {
+        const char *w = cv_bip39_word_at(i);
+        if (strncmp(w, A.prefix, pl) == 0) { words++; }
+    }
+    *whole = (pl >= 2U && words <= 8U) || words == 1U;
+    for (uint16_t i = 0U; i < 2048U; i++) {
+        const char *w = cv_bip39_word_at(i);
+        if (strncmp(w, A.prefix, pl) != 0) { continue; }
+        if (*whole) {
+            snprintf(out[letters++], 12U, "%s", w);
+        } else if (w[pl] != '\0' && (letters == 0U || out[letters - 1U][0] != w[pl])) {
+            out[letters][0] = w[pl];
+            out[letters++][1] = '\0';
+        }
+        if (letters == 26U) { break; }
+    }
+    return letters;
+}
+static unsigned pages(void) { return A.fsm.review_total_pages; }
+
+static void draw_review(void)
+{
+    const cv_clear_sign_summary_t *s = &A.fsm.pending_summary;
+    unsigned p = A.fsm.review_page, n = pages();
+    bool approve = strcmp(s->token_symbol, "APPROVE") == 0;
+    char t[40];
+    snprintf(t, sizeof(t), "%u of %u", p + 1U, n);
+    bool last = (p + 1U == n);
+    frame(last ? "Sign?" : "Review", AMBER, "hold < reject", last ? NULL : t, last ? "hold OK sign" : "next >");
+    if (p == 0U) {
+        cv_gfx_center(56, 1, approve ? "Allow spending of" : "You are sending", GREY);
+        (void)cv_gfx_wrap(18, 84, (strlen(s->amount) > 34U) ? 1 : 2, 208, s->amount,
+                          ((s->warning_flags & CV_WARN_UNLIMITED_APPROVAL) != 0U) ? RED : WHITE);
+        if ((s->warning_flags & CV_WARN_UNLIMITED_APPROVAL) != 0U) {
+            (void)cv_gfx_wrap(18, 130, 2, 208, "This lets them take all of this token.", RED);
+        }
+    } else if (p == 1U) {
+        cv_gfx_center(56, 1, approve ? "Spender" : "To", GREY);
+        (void)cv_gfx_wrap(18, 80, 2, 204, s->recipient, WHITE);
+    } else if (p == 2U) {
+        cv_gfx_center(56, 1, "Network", GREY);
+        (void)cv_gfx_wrap(18, 84, 2, 208, s->network, WHITE);
+    } else if (!last) {
+        cv_gfx_center(56, 1, "Details", GREY);
+        (void)cv_gfx_wrap(18, 80, 2, 204, s->extra_lines[p - 3U], WHITE);
+    } else {
+        cv_gfx_center(56, 1, "Network fee", GREY);
+        int y = cv_gfx_wrap(18, 84, 2, 208, s->fee, WHITE);
+        if ((s->warning_flags & CV_WARN_HIGH_FEE) != 0U) {
+            (void)cv_gfx_wrap(18, y + 14, 2, 208, "Warning: very high fee", RED);
+        }
+    }
+    if (A.down[CV_KEY_OK] && last) {
+        uint32_t held = (uint32_t)now() - A.down_ms[CV_KEY_OK];
+        int w = (int)((held * 208U) / CV_BTN_CONFIRM_HOLD_MS);
+        cv_gfx_rect(16, 206, (w > 208) ? 208 : w, 8, GREEN);
+    }
+}
+
+static void draw(void)
+{
+    char t[96];
+    switch (A.scr) {
+        case S_HALT:
+            frame("Stopped", RED, NULL, NULL, NULL);
+            (void)cv_gfx_wrap(18, 70, 2, 208, "A security check failed. Do not use this device.", WHITE);
+            break;
+        case S_WELCOME: {
+            static const char *const m[2] = { "New wallet", "Restore wallet" };
+            frame("ColdVault", AMBER, "<", "OK", ">");
+            menu(m, 2U);
+            if (A.pf->simulated) { (void)cv_gfx_wrap(18, 160, 1, 208, "Simulator. Never type a real recovery phrase here.", RED); }
+            break;
+        }
+        case S_INTRO:
+            frame("Your 24 words", AMBER, "hold < back", "OK", NULL);
+            (void)cv_gfx_wrap(18, 50, 2, 208, "Write them on paper. Anyone who has them has your money. They are never shown on your computer.", WHITE);
+            break;
+        case S_WORD: {
+            char w[16];
+            word_at(A.fsm.onboarding_mnemonic, A.word_idx, w);
+            frame("Write this down", AMBER, "< previous", NULL, "next >");
+            snprintf(t, sizeof(t), "Word %u of 24", A.word_idx + 1U);
+            cv_gfx_center(66, 2, t, GREY);
+            cv_gfx_center(112, 4, w, WHITE);
+            break;
+        }
+        case S_VERIFY: {
+            const cv_seed_verify_t *v = &A.fsm.seed_verify;
+            const char *m[4] = { v->options[0], v->options[1], v->options[2], v->options[3] };
+            snprintf(t, sizeof(t), "Word %u?", (unsigned)cv_seed_verify_current_position_1based(v));
+            frame(t, AMBER, "<", "OK", ">");
+            menu(m, 4U);
+            break;
+        }
+        case S_COUNT: {
+            static const char *const m[2] = { "12 words", "24 words" };
+            frame("How many?", AMBER, "hold < back", "OK", ">");
+            menu(m, 2U);
+            break;
+        }
+        case S_TYPE: {
+            char c[26][12];
+            bool whole = false;
+            unsigned n = choices(c, &whole);
+            snprintf(t, sizeof(t), "Word %u of %u", A.words_done + 1U, A.words_total);
+            frame(t, AMBER, "hold < undo", "OK", ">");
+            snprintf(t, sizeof(t), "%s_", A.prefix);
+            cv_gfx_center(58, 3, t, WHITE);
+            if (n > 0U) {
+                unsigned s = A.sel % n;
+                cv_gfx_rect(20, 112, 200, 48, AMBER);
+                cv_gfx_center(whole ? 126 : 122, whole ? 3 : 4, c[s], BLACK);
+                cv_gfx_center(180, 2, c[(s + 1U) % n], GREY);
+            }
+            break;
+        }
+        case S_PIN: {
+            const char *title = (A.purpose == CV_PIN_PURPOSE_UNLOCK) ? "Enter PIN"
+                              : (A.purpose == CV_PIN_PURPOSE_SETUP_NEW) ? "Choose a PIN" : "Repeat PIN";
+            frame(title, AMBER, "hold < undo", (A.pin_len >= 4U) ? "hold OK done" : NULL, "< >");
+            if (A.deferred == D_PIN) { cv_gfx_center(110, 3, "Checking", WHITE); break; }
+            uint64_t n = now();
+            if (A.wait_until > n) {
+                snprintf(t, sizeof(t), "Wait %lu s", (unsigned long)((A.wait_until - n + 999U) / 1000U));
+                cv_gfx_center(104, 3, t, RED);
+            } else {
+                for (unsigned i = 0U; i < 8U; i++) {
+                    cv_gfx_rect(22 + ((int)i * 25), 62, 16, (i < A.pin_len) ? 16 : 3, (i < A.pin_len) ? WHITE : GREY);
+                }
+                if (A.pin_len < 8U) {
+                    t[0] = (char)('0' + A.digit); t[1] = '\0';
+                    cv_gfx_rect(92, 100, 56, 68, AMBER);
+                    cv_gfx_center(108, 7, t, BLACK);
+                }
+            }
+            if (A.pin_msg[0] != '\0') { cv_gfx_center(190, 1, A.pin_msg, RED); }
+            else if (A.purpose != CV_PIN_PURPOSE_UNLOCK) { cv_gfx_center(190, 1, "4 to 8 digits. OK adds a digit.", GREY); }
+            break;
+        }
+        case S_HOME: {
+            static const char *const m[3] = { "Ready", "Lock now", "Erase device" };
+            frame("ColdVault", AMBER, "<", (A.sel == 0U) ? NULL : "OK", ">");
+            if (A.sel == 0U) {
+                cv_gfx_center(92, 4, "Ready", GREEN);
+                cv_gfx_center(146, 1, "Use the ColdVault app to send", GREY);
+                cv_gfx_center(160, 1, "and receive", GREY);
+            } else { menu(m, 3U); }
+            break;
+        }
+        case S_ERASE:
+            frame("Erase device?", RED, "hold < back", NULL, "hold OK erase");
+            (void)cv_gfx_wrap(18, 56, 2, 208, "This removes the wallet. Only your written words can bring it back.", WHITE);
+            break;
+        case S_REVIEW: draw_review(); break;
+        case S_ADDRESS:
+            frame("Your address", AMBER, "hold < differs", NULL, "OK matches");
+            cv_gfx_center(48, 1, A.coin->name, GREY);
+            (void)cv_gfx_wrap(18, 70, 2, 204, A.address, WHITE);
+            break;
+        case S_NOTE:
+            frame(A.note1, A.note_color, NULL, "OK", NULL);
+            (void)cv_gfx_wrap(18, 70, 2, 208, A.note2, WHITE);
+            break;
+        case S_WIPED:
+            frame("Device erased", RED, NULL, "hold OK", NULL);
+            (void)cv_gfx_wrap(18, 60, 2, 208, "Too many wrong PINs. Restore with your written words.", WHITE);
+            break;
+    }
+}
+
+/* ------------------------------------------------------------------ logic */
+static void new_digit(void)
+{
+    uint32_t d = 0U;   /* random start, so counting clicks reveals nothing */
+    A.digit = cv_csprng_uniform(A.pf->vault->trng, 10U, &d) ? (unsigned)d : 0U;
+}
+static void pin_start(cv_pin_purpose_t p)
+{
+    cv_memzero(A.pin, sizeof(A.pin));
+    A.pin_len = 0U;
+    A.purpose = p;
+    new_digit();
+    to(S_PIN);
+}
+static void typing_clear(void)
+{
+    cv_memzero(A.phrase, sizeof(A.phrase));
+    cv_memzero(A.prefix, sizeof(A.prefix));
+    A.words_done = 0U;
+}
+static void enter_state(void)      /* pick the screen that matches the FSM */
+{
+    A.sel = 0U;
+    switch (A.fsm.state) {
+        case CV_STATE_BOOT_VERIFY: to(S_HALT); break;
+        case CV_STATE_ONBOARDING:  to(S_WELCOME); break;
+        case CV_STATE_LOCKED:      pin_start(CV_PIN_PURPOSE_UNLOCK); break;
+        case CV_STATE_IDLE:        to(S_HOME); break;
+        case CV_STATE_WIPED:       to(S_WIPED); break;
+        default:                   to(S_REVIEW); break;
+    }
+}
+static void event(cv_fsm_event_type_t type, uint32_t hold)
+{
+    cv_fsm_event_t e;
+    memset(&e, 0, sizeof(e));
+    e.type = type;
+    e.now_ms = now();
+    e.data.hold_duration_ms = hold;
+    cv_fsm_handle_event(&A.fsm, &e);
+}
+
+static void pin_submit(void)
+{
+    const cv_trng_hal_t *rng = A.pf->vault->trng;
+    uint8_t pos[8];
+    uint32_t left = 0U, wait = 0U;
+    /* The FSM takes positions on a scrambled pad; map our digits onto it. */
+    if (A.purpose != CV_PIN_PURPOSE_SETUP_CONFIRM &&
+        !cv_fsm_pin_matrix_start(&A.fsm, A.purpose, rng)) {
+        note("Error", "The random generator or a security chip failed.", RED, S_HALT);
+        return;
+    }
+    for (unsigned i = 0U; i < A.pin_len; i++) {
+        for (uint8_t k = 0U; k < 10U; k++) { if (A.fsm.pin_matrix.digits[k] == A.pin[i]) { pos[i] = k; } }
+    }
+    cv_vault_err_t rc = cv_fsm_pin_matrix_submit(&A.fsm, A.purpose, pos, A.pin_len, rng, now(), &left, &wait);
+    cv_memzero(pos, sizeof(pos));
+    A.pin_msg[0] = '\0';
+    if (A.purpose == CV_PIN_PURPOSE_UNLOCK) {
+        if (rc == CV_VAULT_OK || rc == CV_VAULT_ERR_WIPED) { enter_state(); return; }
+        A.wait_until = now() + wait;
+        if (rc == CV_VAULT_ERR_WRONG_PIN) {
+            snprintf(A.pin_msg, sizeof(A.pin_msg), "Wrong PIN. %lu tries left.", (unsigned long)left);
+        } else if (rc != CV_VAULT_ERR_BACKOFF_ACTIVE) {
+            snprintf(A.pin_msg, sizeof(A.pin_msg), "Security chip error (%d)", (int)rc);
+        }
+        pin_start(CV_PIN_PURPOSE_UNLOCK);
+    } else if (A.purpose == CV_PIN_PURPOSE_SETUP_NEW) {
+        if (rc == CV_VAULT_OK) { pin_start(CV_PIN_PURPOSE_SETUP_CONFIRM); }
+        else { note("Error", "Could not start. Try again.", RED, S_WELCOME); }
+    } else if (rc == CV_VAULT_OK) {
+        typing_clear();
+        A.sel = 0U;
+        note(A.restoring ? "Wallet restored" : "Wallet created", "Keep your words offline and safe.", GREEN, S_HOME);
+    } else if (rc == CV_VAULT_ERR_WRONG_PIN) {
+        snprintf(A.pin_msg, sizeof(A.pin_msg), "The PINs did not match.");
+        pin_start(CV_PIN_PURPOSE_SETUP_NEW);
+    } else {
+        note("Error", "The wallet could not be saved.", RED, S_WELCOME);
+    }
+}
+
+static void type_ok(void)
+{
+    char c[26][12];
+    bool whole = false;
+    unsigned n = choices(c, &whole);
+    if (n == 0U) { return; }
+    unsigned s = A.sel % n;
+    A.sel = 0U;
+    if (!whole) {
+        size_t l = strlen(A.prefix);
+        if (l + 1U < sizeof(A.prefix)) { A.prefix[l] = c[s][0]; A.prefix[l + 1U] = '\0'; }
+        return;
+    }
+    size_t l = strlen(A.phrase);
+    snprintf(A.phrase + l, sizeof(A.phrase) - l, "%s%s", (l > 0U) ? " " : "", c[s]);
+    A.prefix[0] = '\0';
+    if (++A.words_done < A.words_total) { return; }
+    bool ok = cv_fsm_restore(&A.fsm, A.phrase);
+    typing_clear();
+    A.pin_msg[0] = '\0';
+    if (ok) { pin_start(CV_PIN_PURPOSE_SETUP_NEW); }
+    else { note("Check your words", "These words do not form a valid phrase. Nothing was saved.", RED, S_WELCOME); }
+}
+static void type_undo(void)
+{
+    size_t l = strlen(A.prefix);
+    A.sel = 0U;
+    if (l > 0U) { A.prefix[l - 1U] = '\0'; return; }
+    if (A.words_done == 0U) { typing_clear(); to(S_WELCOME); return; }
+    char *sp = strrchr(A.phrase, ' ');
+    if (sp != NULL) { *sp = '\0'; } else { A.phrase[0] = '\0'; }
+    A.words_done--;
+}
+static void erase(void)
+{
+    cv_fsm_lock_and_wipe_ram(&A.fsm);
+    bool ok = (cv_vault_wipe() == CV_VAULT_OK);
+    cv_fsm_init(&A.fsm, &g_cb);
+    event(ok ? CV_EVT_BOOT_OK : CV_EVT_BOOT_FAIL, 0U);
+    A.pin_msg[0] = '\0';
+    enter_state();
+}
+
+static void press(cv_key_t k)        /* short press */
+{
+    const cv_trng_hal_t *rng = A.pf->vault->trng;
+    int step = (k == CV_KEY_RIGHT) ? 1 : ((k == CV_KEY_LEFT) ? -1 : 0);
+    bool ok = (k == CV_KEY_OK);
+    switch (A.scr) {
+        case S_WELCOME:
+            if (!ok) { A.sel ^= 1U; break; }
+            A.restoring = (A.sel == 1U);
+            A.sel = 0U;
+            if (A.restoring) { to(S_COUNT); break; }
+            if (!cv_fsm_setup_start(&A.fsm, CV_SETUP_MODE_BIP39_24, rng)) {
+                note("Error", "The random generator failed. No wallet was made.", RED, S_WELCOME);
+                break;
+            }
+            to(S_INTRO);
+            break;
+        case S_INTRO: if (ok) { A.word_idx = 0U; to(S_WORD); } break;
+        case S_WORD:
+            if (step < 0) { if (A.word_idx > 0U) { A.word_idx--; } break; }
+            if (A.word_idx < 23U) { A.word_idx++; break; }
+            A.sel = 0U;
+            if (cv_fsm_setup_mark_seed_viewed(&A.fsm, rng)) { to(S_VERIFY); }
+            else { note("Error", "The random generator failed.", RED, S_WELCOME); }
+            break;
+        case S_VERIFY: {
+            if (!ok) { A.sel = (A.sel + 4U + (unsigned)step) % 4U; break; }
+            bool all = false;
+            uint8_t pick = (uint8_t)A.sel;
+            A.sel = 0U;
+            if (!cv_fsm_setup_submit_verify(&A.fsm, pick, rng, &all)) {
+                A.word_idx = 0U;
+                note("Not that one", "Go through your words again, then retry.", RED, S_WORD);
+            } else if (all) {
+                A.pin_msg[0] = '\0';
+                pin_start(CV_PIN_PURPOSE_SETUP_NEW);
+            }
+            break;
+        }
+        case S_COUNT:
+            if (!ok) { A.sel ^= 1U; break; }
+            A.words_total = (A.sel == 0U) ? 12U : 24U;
+            typing_clear();
+            A.sel = 0U;
+            to(S_TYPE);
+            break;
+        case S_TYPE: {
+            if (ok) { type_ok(); break; }
+            char c[26][12];
+            bool w = false;
+            unsigned n = choices(c, &w);
+            if (n > 0U) { A.sel = (A.sel % n + n + (unsigned)step) % n; }
+            break;
+        }
+        case S_PIN:
+            if (A.wait_until > now() || A.deferred != D_NONE) { break; }
+            if (!ok) { A.digit = (A.digit + 10U + (unsigned)step) % 10U; break; }
+            if (A.pin_len < 8U) { A.pin[A.pin_len++] = (uint8_t)A.digit; A.pin_msg[0] = '\0'; new_digit(); }
+            break;
+        case S_HOME:
+            if (!ok) { A.sel = (A.sel + 3U + (unsigned)step) % 3U; }
+            else if (A.sel == 1U) { event(CV_EVT_LOCK_NOW, 0U); enter_state(); }
+            else if (A.sel == 2U) { to(S_ERASE); }
+            break;
+        case S_REVIEW:
+            if (step != 0) { event((step > 0) ? CV_EVT_BTN_DOWN : CV_EVT_BTN_UP, 0U); }
+            break;
+        case S_ADDRESS:
+            if (ok) { done((const uint8_t *)A.address, strlen(A.address)); enter_state(); }
+            break;
+        case S_NOTE: if (ok) { A.sel = 0U; to(A.note_next); } break;
+        default: break;
+    }
+    A.dirty = true;
+}
+
+static void hold(cv_key_t k, uint32_t ms)
+{
+    A.dirty = true;
+    if (k == CV_KEY_LEFT) {
+        switch (A.scr) {
+            case S_INTRO: case S_COUNT: A.sel = 0U; to(S_WELCOME); break;
+            case S_TYPE: type_undo(); break;
+            case S_PIN: if (A.pin_len > 0U) { A.pin[--A.pin_len] = 0U; } break;
+            case S_ERASE: A.sel = 0U; to(S_HOME); break;
+            case S_REVIEW: event(CV_EVT_BTN_CANCEL, 0U); note("Rejected", "Nothing was signed.", AMBER, S_HOME); break;
+            case S_ADDRESS: fail(-4, "The address did not match on the device"); enter_state(); break;
+            default: break;
+        }
+    } else if (k == CV_KEY_OK) {
+        switch (A.scr) {
+            case S_PIN:
+                if (A.pin_len >= 4U && A.wait_until <= now()) { A.deferred = D_PIN; A.defer_ticks = 0U; }
+                break;
+            case S_ERASE: erase(); break;
+            case S_WIPED: event(CV_EVT_BTN_CONFIRM_HOLD, ms); enter_state(); break;
+            case S_REVIEW: {
+                if (!A.fsm.all_fields_viewed || A.fsm.review_page + 1U != pages()) { break; }
+                bool had = (A.pending != 0U);
+                event(CV_EVT_BTN_CONFIRM_HOLD, ms);
+                if (had && A.pending == 0U && A.fsm.state == CV_STATE_IDLE) { note("Signed", "Sent to the app.", GREEN, S_HOME); }
+                break;
+            }
+            default: break;
+        }
+    }
+}
+
+/* ------------------------------------------------------------------- host */
+static bool read_path(const uint8_t *d, size_t n, size_t *used)
+{
+    if (n < 1U || d[0] == 0U || d[0] > CV_MAX_DERIVATION_DEPTH || n < 1U + (4U * (size_t)d[0])) { return false; }
+    A.req.path_len = d[0];
+    for (size_t i = 0U; i < A.req.path_len; i++) {
+        const uint8_t *q = d + 1U + (4U * i);
+        A.req.path[i] = ((uint32_t)q[0] << 24) | ((uint32_t)q[1] << 16) | ((uint32_t)q[2] << 8) | q[3];
+    }
+    *used = 1U + (4U * A.req.path_len);
+    return true;
+}
+static void host_address(const uint8_t *d, size_t n)
+{
+    size_t used = 0U;
+    if (n < 4U || !read_path(d + 3, n - 3U, &used) || used != n - 3U) { fail(-1, "Bad request"); return; }
+    A.coin = cv_coin_find_by_id((uint16_t)(((uint16_t)d[0] << 8) | d[1]));
+    /* Only this coin's own BIP-44 branch may be exported. */
+    if (A.coin == NULL || A.req.path_len < 3U || A.req.path[0] != (44U | CV_BIP32_HARDENED) ||
+        A.req.path[1] != (A.coin->slip44_coin_type | CV_BIP32_HARDENED)) {
+        fail(-1, "Unsupported coin or path");
+        return;
+    }
+    cv_hd_key_t key;
+    bool ok = cv_hd_derive_path(A.fsm.session_seed, A.coin->curve, A.req.path, A.req.path_len, &key) == CV_CRYPTO_OK &&
+              A.coin->derive_address(&key, 44U, A.address, sizeof(A.address)) == CV_COIN_OK;
+    cv_hd_key_zeroize(&key);
+    if (!ok) { fail(-1, "Could not derive the address"); return; }
+    A.fsm.last_activity_ms = now();
+    A.pending = CV_APP_ADDRESS;
+    if (d[2] != 0U) { to(S_ADDRESS); } else { done((const uint8_t *)A.address, strlen(A.address)); }
+}
+static void host_sign(const uint8_t *d, size_t n)
+{
+    size_t used = 0U;
+    if (n < 4U || !read_path(d + 2, n - 2U, &used) || n <= 2U + used || n - 2U - used > CV_FSM_MAX_TX_BYTES) {
+        fail(-1, "Bad request");
+        return;
+    }
+    A.req.coin_id = (uint16_t)(((uint16_t)d[0] << 8) | d[1]);
+    A.req.raw_tx_len = n - 2U - used;
+    memcpy(A.req.raw_tx, d + 2U + used, A.req.raw_tx_len);
+    cv_fsm_event_t e;
+    memset(&e, 0, sizeof(e));
+    e.type = CV_EVT_HOST_TX_REQUEST;
+    e.now_ms = now();
+    e.data.tx_req = &A.req;
+    A.pending = CV_APP_SIGN;                /* on_err answers if the parse fails */
+    cv_fsm_handle_event(&A.fsm, &e);
+    if (A.fsm.state == CV_STATE_REVIEW_TX) { to(S_REVIEW); }
+    else if (A.pending != 0U) { fail(-1, "Refused"); }
+}
+static void host_message(const cv_wire_msg_t *m)
+{
+    bool unlocked = (A.fsm.state == CV_STATE_IDLE || A.fsm.state == CV_STATE_REVIEW_TX) && A.fsm.seed_loaded;
+    if (m->cmd_id == CV_APP_PING) {
+        uint8_t r[15] = { CV_APP_PROTO };
+        r[1] = (uint8_t)((A.pf->simulated ? 1U : 0U) | (cv_vault_is_provisioned() ? 2U : 0U) |
+                         (unlocked ? 4U : 0U) | (A.pending != 0U ? 8U : 0U));
+        r[2] = (uint8_t)A.fsm.state;
+        r[3] = 0U; r[4] = 2U; r[5] = 0U;    /* firmware 0.2.0 */
+        (void)A.pf->vault->get_device_uid(r + 6);
+        reply(CV_APP_PING | 0x8000U, r, 14U);
+        return;
+    }
+    if (m->cmd_id == CV_APP_CANCEL) {
+        if (A.scr == S_REVIEW) { event(CV_EVT_BTN_CANCEL, 0U); enter_state(); }
+        else if (A.scr == S_ADDRESS) { fail(-4, "Cancelled"); enter_state(); }
+        reply(CV_APP_CANCEL | 0x8000U, NULL, 0U);
+        return;
+    }
+    if (m->cmd_id == CV_APP_LOCK) {
+        if (unlocked) {
+            if (A.pending != 0U) { fail(-4, "Locked"); }
+            event(CV_EVT_LOCK_NOW, 0U);
+            enter_state();
+        }
+        reply(CV_APP_LOCK | 0x8000U, NULL, 0U);
+        return;
+    }
+    if (m->cmd_id != CV_APP_ADDRESS && m->cmd_id != CV_APP_SIGN) { fail(-1, "Unknown command"); return; }
+    if (A.fsm.state != CV_STATE_IDLE || !A.fsm.seed_loaded || A.scr == S_ERASE) {
+        uint16_t keep = A.pending;
+        fail(-5, unlocked ? "The device is busy" : "Unlock the device first");
+        A.pending = keep;
+        return;
+    }
+    if (A.pending != 0U) { uint16_t keep = A.pending; fail(-5, "The device is busy"); A.pending = keep; return; }
+    if (m->cmd_id == CV_APP_ADDRESS) { host_address(m->payload, m->payload_len); }
+    else { host_sign(m->payload, m->payload_len); }
+}
+
+/* -------------------------------------------------------------------- api */
+bool cv_app_init(const cv_app_platform_t *p)
+{
+    memset(&A, 0, sizeof(A));
+    A.pf = p;
+    bool ok = cv_vault_init(p->vault) == CV_VAULT_OK && cv_coin_registry_init() == CV_COIN_OK;
+    cv_fsm_init(&A.fsm, &g_cb);
+    event(ok ? CV_EVT_BOOT_OK : CV_EVT_BOOT_FAIL, 0U);
+    enter_state();
+    return ok;
+}
+void cv_app_key(cv_key_t key, bool down)
+{
+    if ((unsigned)key > 2U || down == A.down[key]) { return; }
+    A.down[key] = down;
+    if (down) { A.down_ms[key] = (uint32_t)now(); A.fired[key] = false; return; }
+    if (!A.fired[key]) { press(key); }
+    A.dirty = true;
+}
+void cv_app_tick(void)
+{
+    cv_wallet_state_t before = A.fsm.state;
+    event(CV_EVT_TICK, 0U);
+    if (A.fsm.state != before) { if (A.pending != 0U) { fail(-2, "Timed out"); } enter_state(); }
+    if (A.scr == S_ADDRESS && now() - A.fsm.last_activity_ms > CV_REVIEW_TIMEOUT_MS) { fail(-2, "Timed out"); enter_state(); }
+    for (unsigned k = 0U; k < 3U; k++) {
+        uint32_t need = (k == CV_KEY_OK) ? CV_BTN_CONFIRM_HOLD_MS : BACK_HOLD_MS, held = (uint32_t)now() - A.down_ms[k];
+        if (A.down[k] && !A.fired[k]) {
+            if (k == CV_KEY_OK && A.scr == S_REVIEW) { A.dirty = true; }
+            if (held >= need && k != CV_KEY_RIGHT) { A.fired[k] = true; hold((cv_key_t)k, held); }
+        }
+    }
+    if (A.scr == S_PIN && A.wait_until != 0U) {
+        uint64_t n = now();
+        uint32_t s = (A.wait_until > n) ? (uint32_t)((A.wait_until - n + 999U) / 1000U) : 0U;
+        if (s != A.wait_shown) { A.wait_shown = s; A.dirty = true; }
+    }
+    if (A.deferred == D_PIN && ++A.defer_ticks > 2U) { A.deferred = D_NONE; pin_submit(); }
+}
+void cv_app_rx(const uint8_t pkt[64])
+{
+    cv_wire_msg_t m;
+    cv_wire_err_t rc = cv_wire_reasm_feed(&A.rx, pkt, CV_WIRE_PKT_SIZE, now(), &m);
+    if (rc == CV_WIRE_OK) { host_message(&m); }
+    else if (rc != CV_WIRE_MORE) { uint16_t keep = A.pending; fail(-1, "Bad packet"); A.pending = keep; }
+}
+const uint16_t *cv_app_framebuffer(void) { return cv_fb; }
+bool cv_app_take_dirty(void)
+{
+    bool d = A.dirty;
+    if (d) { A.dirty = false; draw(); }
+    return d;
+}

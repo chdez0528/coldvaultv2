@@ -7,7 +7,7 @@ Not covered: the schematic (not supplied), a physical board, RF performance, pow
 
 - **Board:** do not order v1.0 yet. Fix B1 to B4 first. No shorts or broken power connections were found.
 - **Old firmware:** do not use with real money, on any chip.
-- **This repository:** a bring-up self-test plus a tested core. It is not a wallet yet.
+- **This repository:** a working wallet in the simulator on test networks. The board image is still a bring-up self-test.
 
 ## Board: fix before ordering
 
@@ -45,7 +45,7 @@ Not covered: the schematic (not supplied), a physical board, RF performance, pow
 | ID | Severity | Finding | Status here |
 |---|---|---|---|
 | C1 | Critical | **Bitcoin signing can be tricked.** The PC sends the display text and the hash to sign separately. Demonstrated: the screen data read "0.00001000 BTC" while the device signed an unrelated hash chosen by the attacker. | Bitcoin signing refuses. Needs on-device PSBT parsing. |
-| C2 | Critical | **"Restore" creates a new random wallet** instead of restoring. Demonstrated. | Refused until built. |
+| C2 | Critical | **"Restore" creates a new random wallet** instead of restoring. Demonstrated. | Fixed: word entry on the device, tested by restoring a wallet on a second simulated unit. |
 | C3 | Critical | **Shamir setup creates an ordinary single 12-word seed**, not shares. Demonstrated. | Refused until built. |
 | C4 | Critical | **Neither secure element is ever connected.** The setup functions are never called, the SE050 commands are not NXP's, replies are neither verified nor decrypted, and screen, buttons and USB only write log lines. It could not create a wallet on hardware. | Old driver dropped. New ATECC608B driver covers info, lock state and random. SE050 is presence-checked only. |
 | C5 | High | No ESP-IDF build file enables the crypto back ends. Keccak would silently return zeros. | Missing back ends stop the build. |
@@ -62,6 +62,7 @@ The old suite passed 375 of 375 checks with C1 to C4 present, because it tested 
 1. SE050 authenticated session with rotated keys, and an SE-enforced PIN limit.
 2. ATECC608B configuration and locking (one-time, permanent).
 3. Signed bootloader and updates, TrustZone, then RDP level 2.
-4. USB HID, PIN and seed screens, word entry for restore, Shamir share display.
+4. USB HID on the board, linking `core/app` into the board image, Shamir share display.
 5. Bitcoin PSBT parsing.
-6. Test on real boards, then an independent audit.
+6. Bluetooth: firmware for the nRF52840 and a pairing design that commits to keys before showing the code (see C6).
+7. Test on real boards, then an independent audit.
