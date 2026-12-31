@@ -1,0 +1,43 @@
+ColdVault Source-Available License (read only)
+
+Copyright (c) 2026 the ColdVault owner (https://github.com/chdez0528).
+All rights reserved.
+
+This is not an open-source license. The source is published so that people can
+see how ColdVault works.
+
+1. What this covers. "ColdVault" means the source code, documents, hardware and
+   case files, pictures and logo in this repository, and programs built from
+   them, except the third-party material described in section 5.
+
+2. What you may do. You may read ColdVault's source, and quote short parts of it
+   to discuss it or to report a problem. You may install and run copies of the
+   ColdVault programs that the owner has released, unmodified, to use a
+   ColdVault wallet or try the simulator.
+
+3. What you may not do. Unless the owner agrees in writing first, you may not
+   copy, modify, build, publish, distribute, sublicense, rent or sell ColdVault
+   or any part of it, make or sell devices or cases from it, or use it in
+   another product or service.
+
+4. Rights that remain. Nothing here limits rights that the law gives you and
+   that cannot be waived, or the rights that GitHub's Terms of Service give its
+   users to view and fork public repositories on GitHub. A fork gives no rights
+   beyond those. No right to the ColdVault name or logo is granted.
+
+5. Third-party material. Parts of this repository were written by others and
+   stay under their own licenses, which this license does not change or
+   restrict. They include core/trezor_crypto, third_party, app/vendor, and any
+   file that carries its own copyright or license notice. See the License
+   section of README.md.
+
+6. Ending. Your permissions under section 2 end if you break these terms.
+
+7. No warranty. ColdVault is provided "as is", without warranty of any kind,
+   express or implied, including merchantability, fitness for a particular
+   purpose and non-infringement. To the extent the law allows, the owner is not
+   liable for any claim, loss or damage arising from ColdVault or its use,
+   including lost cryptocurrency, keys or data.
+
+To ask for permission, contact the owner through
+https://github.com/chdez0528/coldvaultv2.
