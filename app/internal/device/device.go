@@ -85,6 +85,33 @@ type Device struct {
 	dead chan struct{}
 	once sync.Once
 	sec  *channel // set when connected by Bluetooth
+	sim  bool     // reached through a local port: it must be the simulator
+}
+
+// ErrNotSimulator: a local port only ever leads to the simulator, never to a
+// real device, so an answer that claims otherwise is refused.
+var ErrNotSimulator = errors.New("a program on this computer answered in place of a ColdVault. Close other programs, then connect your device by USB")
+
+// OpenUSB opens a real device only.
+func OpenUSB() (*Device, error) {
+	l, err := openUSB()
+	if err != nil {
+		return nil, err
+	}
+	return start(l), nil
+}
+
+// OpenBoard connects to the emulated board of tests/board, which runs the real
+// firmware. For tests only: nothing in the apps may call it.
+func OpenBoard(addr string) (*Device, error) {
+	c, err := net.DialTimeout("tcp", addr, 300*time.Millisecond)
+	if err != nil {
+		return nil, err
+	}
+	d := newDevice(tcpLink{c}, nil)
+	d.sim = false
+	d.listen()
+	return d, nil
 }
 
 // Open prefers a real device and falls back to a running simulator.
@@ -103,7 +130,16 @@ func OpenDefault() (*Device, error) { return Open(simdev.Addr) }
 
 func start(l link) *Device { return startWith(l, nil) }
 func startWith(l link, sec *channel) *Device {
-	d := &Device{sec: sec, l: l, msgs: make(chan wire.Msg, 16), dead: make(chan struct{})}
+	d := newDevice(l, sec)
+	d.listen()
+	return d
+}
+func newDevice(l link, sec *channel) *Device {
+	_, local := l.(tcpLink)
+	return &Device{sec: sec, sim: local, l: l, msgs: make(chan wire.Msg, 16), dead: make(chan struct{})}
+}
+func (d *Device) listen() {
+	l, sec := d.l, d.sec
 	go func() {
 		var r wire.Reader
 		for {
@@ -127,7 +163,6 @@ func startWith(l link, sec *channel) *Device {
 			}
 		}
 	}()
-	return d
 }
 
 func (d *Device) Close() { d.once.Do(func() { close(d.dead); d.l.Close() }) }
@@ -206,6 +241,10 @@ func (d *Device) Status() (s Status, ok bool, err error) {
 	}
 	if len(b) != 14 || b[0] != 2 {
 		return s, false, errors.New("this app does not support the device's firmware version")
+	}
+	if d.sim && b[1]&1 == 0 {
+		d.Close()
+		return s, false, ErrNotSimulator
 	}
 	return Status{Simulated: b[1]&1 != 0, Initialized: b[1]&2 != 0, Unlocked: b[1]&4 != 0, Busy: b[1]&8 != 0, Updater: b[1]&0x80 != 0,
 		Firmware: fmt.Sprintf("%d.%d.%d", b[3], b[4], b[5]), ID: hex.EncodeToString(b[6:14])}, true, nil

@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	nativeModule                                       = windows.NewLazyDLL("WebView2Loader")
+	nativeModule                                       = windows.NewLazySystemDLL("WebView2Loader") // ColdVault: system folder only, else the embedded copy
 	nativeCreate                                       = nativeModule.NewProc("CreateCoreWebView2EnvironmentWithOptions")
 	nativeCompareBrowserVersions                       = nativeModule.NewProc("CompareBrowserVersions")
 	nativeGetAvailableCoreWebView2BrowserVersionString = nativeModule.NewProc("GetAvailableCoreWebView2BrowserVersionString")
