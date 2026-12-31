@@ -140,7 +140,7 @@ static void advertise(void)
     memset(&f, 0, sizeof(f)); memset(&r, 0, sizeof(r)); memset(&p, 0, sizeof(p));
     f.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
     f.uuids128 = &SERVICE; f.num_uuids128 = 1; f.uuids128_is_complete = 1;
-    r.name = (const uint8_t *)"ColdVault"; r.name_len = 9U; r.name_is_complete = 1;
+    r.name = (const uint8_t *)"Azael"; r.name_len = 5U; r.name_is_complete = 1;
     p.conn_mode = BLE_GAP_CONN_MODE_UND; p.disc_mode = BLE_GAP_DISC_MODE_GEN;
     p.itvl_min = BLE_GAP_ADV_ITVL_MS(200); p.itvl_max = BLE_GAP_ADV_ITVL_MS(250);
     if (ble_gap_adv_set_fields(&f) == 0 && ble_gap_adv_rsp_set_fields(&r) == 0 &&
@@ -198,7 +198,7 @@ static void start_task(void *arg)
     ble_hs_cfg.sync_cb = on_sync;
     ble_hs_cfg.reset_cb = on_reset;
     ble_svc_gap_init(); ble_svc_gatt_init();
-    (void)ble_svc_gap_device_name_set("ColdVault");
+    (void)ble_svc_gap_device_name_set("Azael");
     if (ble_gatts_count_cfg(SERVICES) != 0 || ble_gatts_add_svcs(SERVICES) != 0) { NVIC_SystemReset(); }
     nimble_port_freertos_init(host_task);
     vTaskDelete(NULL);

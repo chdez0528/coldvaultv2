@@ -1,6 +1,6 @@
 /**
  * @file cv_wallet_fsm.h
- * @brief Main ColdVault hardware wallet finite state machine.
+ * @brief Main Azael hardware wallet finite state machine.
  *
  * State transitions:
  *   BOOT_VERIFY ---> ONBOARDING (if unprovisioned) ---> LOCKED
@@ -93,7 +93,7 @@ typedef struct {
 } cv_fsm_callbacks_t;
 
 /**
- * @brief ColdVault FSM runtime context.
+ * @brief Azael FSM runtime context.
  *        The seed is held ONLY while unlocked, encrypted, and wiped on lock/timeout/wipe.
  */
 typedef struct {

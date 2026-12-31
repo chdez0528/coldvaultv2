@@ -309,7 +309,7 @@ void cv_ui_setup_render(
                 "Shamir SLIP-39 (3-of-5)",
                 "Restore Existing Wallet"
             };
-            snprintf(out_screen->title, sizeof(out_screen->title), "ColdVault Setup");
+            snprintf(out_screen->title, sizeof(out_screen->title), "Azael Setup");
             snprintf(out_screen->body, sizeof(out_screen->body), "%s", LABELS[(unsigned int)setup->mode]);
             snprintf(out_screen->footer, sizeof(out_screen->footer), "SW1/2: Select | SW3: OK");
             break;
@@ -362,7 +362,7 @@ void cv_ui_setup_render(
             out_screen->style = CV_UI_STYLE_CONFIRM;
             snprintf(out_screen->title, sizeof(out_screen->title), "Wallet Ready");
             snprintf(out_screen->body, sizeof(out_screen->body), "Backup & PIN active");
-            snprintf(out_screen->footer, sizeof(out_screen->footer), "ColdVault PCB_Rev1");
+            snprintf(out_screen->footer, sizeof(out_screen->footer), "Azael PCB_Rev1");
             break;
     }
 }

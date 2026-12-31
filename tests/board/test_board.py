@@ -5,8 +5,8 @@ from board import *
 D = sys.argv[1]; only = sys.argv[2:]
 def f(n): return os.path.join(D, n)
 VER = tuple(int(x) for x in re.findall(r'_(?:MAJOR|MINOR|PATCH) (\d+)U', open(os.path.join(HERE, '../../core/app/include/cv_version.h')).read())); V = '%d.%d.%d' % VER
-IMG = open(f(f'coldvault-{V}-factory.bin'), 'rb').read()
-CVF = open(f(f'coldvault-{V}.cvf'), 'rb').read()
+IMG = open(f(f'azael-{V}-factory.bin'), 'rb').read()
+CVF = open(f(f'azael-{V}.cvf'), 'rb').read()
 HDR = 9216                                  # firmware file header, both signatures in it
 def new(image=IMG, **k): return Board(image, f('boot.elf'), f('app.elf'), **k)
 L, OK, R = 1, 2, 3
@@ -22,7 +22,7 @@ def pin(b, code):
         b.press(OK); b.run(250)
     assert b.screen.count('hold OK done'), 'PIN digits lost'; b.press(OK, 1700)
 def factory(b):
-    b.want('Factory setup', 3000); b.press(OK, 3300); b.want('ColdVault', 60000)
+    b.want('Factory setup', 3000); b.press(OK, 3300); b.want('Azael', 60000)
 def create(b, code='13571357'):
     b.want('New wallet'); b.press(OK); b.want('Your 24 words'); b.press(OK)
     words = []

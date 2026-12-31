@@ -43,7 +43,7 @@ func TestBluetooth(t *testing.T) {
 	s.PairClosed()
 
 	menu := func(k int) {
-		p.want("ColdVault")
+		p.want("Azael")
 		p.press(right)
 		p.press(right)
 		p.press(ok)

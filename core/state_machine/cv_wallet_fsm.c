@@ -1,6 +1,6 @@
 /**
  * @file cv_wallet_fsm.c
- * @brief ColdVault hardware wallet finite state machine implementation.
+ * @brief Azael hardware wallet finite state machine implementation.
  */
 
 #include "cv_wallet_fsm.h"

@@ -215,7 +215,7 @@ typedef struct {
 
 /**
  * @brief Generate a cryptographically unbiased Fisher-Yates permutation of 0..9
- *        for display ONLY on ColdVault's 240x240 ST7789 screen.
+ *        for display ONLY on Azael's 240x240 ST7789 screen.
  */
 bool cv_pin_matrix_generate(
     cv_pin_matrix_t *m,

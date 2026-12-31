@@ -1,6 +1,6 @@
 /**
  * @file cv_wire_proto.c
- * @brief ColdVault Wire Protocol v1 chunked framing, CRC-32 verification. USB only; no radio transport.
+ * @brief Azael Wire Protocol v1 chunked framing, CRC-32 verification. USB only; no radio transport.
  */
 
 #include "cv_wire_proto.h"

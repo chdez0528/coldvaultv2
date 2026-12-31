@@ -46,8 +46,8 @@ def t_updates():
                 sign('dev', '1.4.2', '1.4.0')[:1024] + good[1024:]):                                     # and one taken from another version
         begin(b, img); refused(b, 'not signed')
     print('   a file with only one good signature is refused, whichever it is')
-    c, r = b.ask(0x40, good[:1024]); assert c == 0xFFFF and b'Not a ColdVault' in r
-    b.ask(0x43, bytes(4) + good[:1024]); c, r = b.ask(0x40, b''); assert c == 0xFFFF and b'Not a ColdVault' in r
+    c, r = b.ask(0x40, good[:1024]); assert c == 0xFFFF and b'Not an Azael' in r
+    b.ask(0x43, bytes(4) + good[:1024]); c, r = b.ask(0x40, b''); assert c == 0xFFFF and b'Not an Azael' in r
     c, r = b.ask(0x43, struct.pack('>I', 1024) + good[1024:2048]); assert c == 0xFFFF and b'out of order' in r
     for o in range(0, 8192, 1024): b.ask(0x43, struct.pack('>I', o) + good[o:o + 1024])
     c, r = b.ask(0x43, struct.pack('>I', 8192) + bytes(1040)); assert c == 0xFFFF and b'out of order' in r; print('   half, misplaced or oversized headers refused')
@@ -67,7 +67,7 @@ def t_cuts():
     total = len(img) // 16
     for at in [1, 50, total // 2, total - 3, total, total + 1, total + 2, total + 600, total + total // 2, 2 * total - 1, 2 * total + 1]:
         b = base; b.flash[:] = snap; bootmode(b); b.writes = 0; b.cut_at_write = at
-        try: push(b, img); b.want('ColdVault', 60000); cut = False
+        try: push(b, img); b.want('Azael', 60000); cut = False
         except PowerCut: cut = True
         b.cut_at_write = None; b.keys = set(); b.power_on(); b.want('New wallet', 60000)
         v = struct.unpack('<I', b.flash[0x1000C:0x10010])[0]; assert v in (0x010400, 0x010401) and (cut or v == 0x010401); n += 1

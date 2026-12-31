@@ -2,7 +2,7 @@
  * @file cv_pin_vault.h
  * @brief PIN verification, hardware-enforced monotonic failed-attempt counter,
  *        exponential backoff, automatic cryptographic wipe, and AES-256-GCM
- *        encrypted seed storage for ColdVault.
+ *        encrypted seed storage for Azael.
  *
  * Defense-in-depth key hierarchy:
  *   PIN + 32-byte Salt --[PBKDF2-HMAC-SHA512, 100k iters]--> pin_key (32B)

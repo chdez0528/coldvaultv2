@@ -1,4 +1,4 @@
-"""Runs the real ARM images (bootloader and app) on a modelled ColdVault board."""
+"""Runs the real ARM images (bootloader and app) on a modelled Azael board."""
 import ctypes, os, random, struct, subprocess, zlib
 from unicorn import *
 from unicorn.arm_const import *

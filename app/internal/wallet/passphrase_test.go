@@ -49,6 +49,6 @@ func TestPassphraseWallet(t *testing.T) {
 	}
 	p.want("Enter PIN")
 	p.pin("13571357")
-	p.want("ColdVault")
+	p.want("Azael")
 	until(t, "normal wallet again", func() bool { return eth() == normal })
 }

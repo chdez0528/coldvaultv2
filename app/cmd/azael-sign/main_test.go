@@ -66,7 +66,7 @@ func TestCompare(t *testing.T) {
 		{"k.c", "f", "boot", "app", "1.2.4", "the file is version 1.2.3"},
 		{"k.c", "bad", "boot", "app", "1.2.3", "BAD signature"},
 		{"dev", "f", "boot", "app", "1.2.3", "BAD signature"},
-		{"k.c", "app", "boot", "app", "1.2.3", "not a ColdVault"},
+		{"k.c", "app", "boot", "app", "1.2.3", "not an Azael"},
 	} {
 		key := c.key
 		if key != "dev" {
