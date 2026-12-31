@@ -220,11 +220,19 @@ func PairAt(dir, simAddr string, search time.Duration, show func(string)) (*Devi
 		return fail(errAir)
 	}
 	p := &Pairing{Key: static.Bytes(), Device: ds, file: filepath.Join(dir, "bluetooth.json")}
+	d := startWith(l, c)
+	if d.sim { // remember nothing about a program that is not the simulator
+		if _, _, err := d.Status(); err != nil {
+			d.Close()
+			return nil, nil, err
+		}
+	}
 	b, _ := json.Marshal(p)
 	if err := os.WriteFile(p.file, b, 0o600); err != nil {
-		return fail(err)
+		d.Close()
+		return nil, nil, err
 	}
-	return startWith(l, c), p, nil
+	return d, p, nil
 }
 
 func (p *Pairing) String() string { return hex.EncodeToString(p.Device[:4]) } // never the key

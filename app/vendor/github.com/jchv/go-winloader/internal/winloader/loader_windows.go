@@ -56,7 +56,8 @@ type Loader struct{}
 
 // Load loads a module into memory.
 func (Loader) Load(libname string) (loader.Module, error) {
-	handle, err := windows.LoadLibrary(libname)
+	// ColdVault: system folder only.
+	handle, err := windows.LoadLibraryEx(libname, 0, windows.LOAD_LIBRARY_SEARCH_SYSTEM32)
 	if err != nil {
 		return nil, err
 	}
