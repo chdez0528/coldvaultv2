@@ -28,6 +28,7 @@ void cv_blake2b_final(cv_blake2b_t *c, uint8_t *out);
 void cv_blake2b(const void *d, size_t n, uint8_t *out, size_t outlen);
 bool cv_sha256(const void *d, size_t n, uint8_t out[32]);
 bool cv_sha256d(const void *d, size_t n, uint8_t out[32]);
+bool cv_sha512_256(const uint8_t *d, size_t n, uint8_t out[32]);    /* at most 111 bytes */
 bool cv_hash160(const void *d, size_t n, uint8_t out[20]);
 uint16_t cv_crc16(const uint8_t *d, size_t n);         /* XMODEM: Stellar, TON */
 
@@ -47,6 +48,7 @@ extern const char cv_b58_btc[];
 
 /* Keys and signatures. Every signature is verified before it is returned. */
 bool cv_secp_pub(const cv_hd_key_t *k, uint8_t out[33], uint8_t full[65]);     /* full may be NULL */
+bool cv_eth_text(const cv_hd_key_t *k, char *out, size_t max);
 bool cv_secp_expand(const uint8_t pub[33], uint8_t full[65]);
 bool cv_secp_sign(const cv_hd_key_t *k, const uint8_t hash[32], uint8_t sig[65]);
 bool cv_schnorr_sign(const cv_hd_key_t *k, const uint8_t hash[32], uint8_t sig[64]);

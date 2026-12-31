@@ -1,6 +1,7 @@
 #include "cv_coin_util.h"
 #include <stdio.h>
 #include <string.h>
+#include "sha2.h"
 #include "mbedtls/ripemd160.h"
 #include "mbedtls/sha256.h"
 #include <secp256k1.h>
@@ -102,6 +103,19 @@ void cv_blake2b(const void *d, size_t n, uint8_t *out, size_t outlen)
 }
 bool cv_sha256(const void *d, size_t n, uint8_t out[32]) { return mbedtls_sha256(d, n, out, 0) == 0; }
 bool cv_sha256d(const void *d, size_t n, uint8_t out[32]) { return cv_sha256(d, n, out) && cv_sha256(out, 32U, out); }
+bool cv_sha512_256(const uint8_t *d, size_t n, uint8_t out[32])
+{
+    static const uint64_t IV[8] = { 0x22312194fc2bf72cULL, 0x9f555fa3c84c64c2ULL, 0x2393b86b6f53b151ULL, 0x963877195940eabdULL, 0x96283ee2a88effe3ULL, 0xbe5e1e2553863992ULL, 0x2b0199fc2c85b8aaULL, 0x0eb72ddc81c52ca2ULL };
+    uint64_t b[16], h[8];
+    if (n > 111U) { return false; }                    /* one block is enough for an address */
+    for (unsigned i = 0U; i < 16U; i++) {
+        b[i] = (i == 15U) ? (uint64_t)n * 8U : 0U;
+        for (unsigned j = 0U; j < 8U; j++) { size_t k = (8U * i) + j; b[i] |= (uint64_t)((k < n) ? d[k] : ((k == n) ? 0x80U : 0U)) << (56U - (8U * j)); }
+    }
+    sha512_Transform(IV, b, h);
+    for (unsigned i = 0U; i < 32U; i++) { out[i] = (uint8_t)(h[i / 8U] >> (56U - (8U * (i % 8U)))); }
+    return true;
+}
 bool cv_hash160(const void *d, size_t n, uint8_t out[20]) { uint8_t h[32]; return cv_sha256(d, n, h) && mbedtls_ripemd160(h, 32U, out) == 0; }
 uint16_t cv_crc16(const uint8_t *d, size_t n)
 {
