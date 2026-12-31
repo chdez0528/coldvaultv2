@@ -2,7 +2,8 @@
  * @file cv_coin_registry.c
  * @brief Hardened multi-coin adapter registry, strict clear-signing parsers,
  *        and audited-library address derivation & signing for:
- *          - Bitcoin (cv_btc.c)
+ *          - Bitcoin, Litecoin, Dogecoin, Bitcoin Cash (cv_btc.c)
+ *          - XRP, Stellar, Tron, tokens on Solana (cv_ledger_coins.c)
  *          - Ethereum (EIP-1559 + ERC-20 via libsecp256k1 + Keccak-256)
  *          - Solana (Ed25519 SLIP-0010 via libsodium)
  */
@@ -10,6 +11,7 @@
 #include "cv_coin_registry.h"
 #include "cv_btc.h"
 #include "cv_tokens.h"
+#include "cv_coins_more.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -494,6 +496,12 @@ static const cv_evm_net_t g_nets[] = {
     { 43114ULL,    "Avalanche C-Chain", "AVAX", 500000000000000000ULL,  NULL },
     { 8453ULL,     "Base",              "ETH",  10000000000000000ULL,   " + small L1 fee" },
     { 11155111ULL, "Ethereum Sepolia (test)", "ETH", 100000000000000000ULL, NULL },
+    { 10ULL,       "OP Mainnet",        "ETH",  10000000000000000ULL,   " + small L1 fee" },
+    { 59144ULL,    "Linea",             "ETH",  10000000000000000ULL,   NULL },
+    { 100ULL,      "Gnosis",            "xDAI", 5000000000000000000ULL, NULL },
+    { 146ULL,      "Sonic",             "S",    5000000000000000000ULL, NULL },
+    { 25ULL,       "Cronos",            "CRO",  10000000000000000000ULL, NULL },
+    { 999ULL,      "HyperEVM",          "HYPE", 100000000000000000ULL,  NULL },
 };
 static const cv_evm_net_t *find_net(uint64_t id)
 {
@@ -991,13 +999,15 @@ cv_coin_err_t cv_coin_registry_init(void)
     g_adapter_count = 0U;
     memset(g_adapters, 0, sizeof(g_adapters));
 
-    cv_coin_err_t rc = cv_coin_register(&cv_btc_adapter);
-    if (rc != CV_COIN_OK) return rc;
-    rc = cv_coin_register(&cv_btc_test_adapter);
-    if (rc != CV_COIN_OK) return rc;
-    rc = cv_coin_register(&g_eth_adapter);
-    if (rc != CV_COIN_OK) return rc;
-    return cv_coin_register(&g_sol_adapter);
+    static const cv_coin_adapter_t *const all[] = {
+        &cv_btc_adapter, &cv_btc_test_adapter, &g_eth_adapter, &g_sol_adapter, &cv_xrp_adapter, &cv_ltc_adapter,
+        &cv_xlm_adapter, &cv_trx_adapter, &cv_spl_adapter, &cv_doge_adapter, &cv_bch_adapter,
+    };
+    for (size_t i = 0U; i < sizeof(all) / sizeof(all[0]); i++) {
+        cv_coin_err_t rc = cv_coin_register(all[i]);
+        if (rc != CV_COIN_OK) { return rc; }
+    }
+    return CV_COIN_OK;
 }
 
 cv_coin_err_t cv_coin_register(const cv_coin_adapter_t *adapter)

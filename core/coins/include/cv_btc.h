@@ -1,4 +1,4 @@
-/* Bitcoin: native SegWit (BIP-84) accounts, spent with BIP-143 signatures. */
+/* Bitcoin and the coins that work like it. */
 #ifndef CV_BTC_H
 #define CV_BTC_H
 #include "cv_coin_registry.h"
@@ -22,7 +22,7 @@ bool cv_btc_prev(uint8_t flags, uint32_t vout, const uint8_t *data, size_t len);
 #define CV_BTC_ACCOUNT_LEN 65U
 cv_coin_err_t cv_btc_account(const cv_hd_key_t *account, uint8_t out[CV_BTC_ACCOUNT_LEN]);
 
-extern const cv_coin_adapter_t cv_btc_adapter, cv_btc_test_adapter;
+extern const cv_coin_adapter_t cv_btc_adapter, cv_btc_test_adapter, cv_ltc_adapter, cv_doge_adapter, cv_bch_adapter;
 
 /* shared encoders, cv_coin_registry.c */
 bool cv_segwit_encode(const char *hrp, uint8_t version, const uint8_t *prog, size_t n, char *out, size_t max);

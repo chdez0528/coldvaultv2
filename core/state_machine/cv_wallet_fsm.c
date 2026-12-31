@@ -74,7 +74,7 @@ static bool fsm_validate_derivation_path(
 
     /* Coins that check their own change work on exactly one account */
     if (adapter->parse_keyed != NULL) {
-        return path_len == 3U && purpose == (84U | CV_BIP32_HARDENED) && account == CV_BIP32_HARDENED;
+        return path_len == 3U && purpose == (adapter->purpose | CV_BIP32_HARDENED) && account == CV_BIP32_HARDENED;
     }
 
     /* Allow only standard BIP-44/49/84/86 purposes */

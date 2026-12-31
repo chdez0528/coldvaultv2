@@ -240,7 +240,7 @@ static void token_table(void)
     unsigned usdt_bnb = 0U;
     for (unsigned i = 0U; i < cv_token_count; i++) {
         const cv_token_t *t = &cv_tokens[i];
-        CHECK_QUIET(t->net <= 6U && t->decimals <= 24U && t->symbol[0] != '\0' && t->symbol[11] == '\0');
+        CHECK_QUIET(t->net <= 12U && t->decimals <= 24U && t->symbol[0] != '\0' && t->symbol[11] == '\0');
         if (i > 0U) { CHECK_QUIET(t->net > t[-1].net || (t->net == t[-1].net && memcmp(t->address, t[-1].address, 20U) > 0)); }
         for (unsigned j = 0U; j < i; j++) { CHECK_QUIET(cv_tokens[j].net != t->net || strcmp(cv_tokens[j].symbol, t->symbol) != 0); }
         if (t->net == 1U && t->address[0] == 0x55U && t->address[1] == 0xD3U && strcmp(t->symbol, "USDT") == 0) { usdt_bnb += t->decimals; }
@@ -1140,6 +1140,7 @@ static void test_audit_v1(void)
     g_passed++;
 }
 
+unsigned vectors(const char *file);
 int main(void)
 {
     CHECK(sodium_init() >= 0);
@@ -1153,6 +1154,9 @@ int main(void)
     test_interactive_setup_and_blind_pin();
     test_regressions();
     test_audit_v1();
+    unsigned n = vectors("tests/vectors.txt");
+    CHECK(n > 10U);
+    printf("%u payments match the networks' own software\n", n);
     printf("ALL COLDVAULT SECURITY & CRYPTO TESTS PASSED (%d assertions)\n", g_passed);
     return 0;
 }
