@@ -1,6 +1,6 @@
 /**
  * @file test_coldvault.c
- * @brief Comprehensive security & cryptographic verification suite for ColdVault.
+ * @brief Comprehensive security & cryptographic verification suite for Azael.
  */
 
 #include <assert.h>
@@ -1340,6 +1340,6 @@ int main(void)
     unsigned n = vectors("tests/vectors.txt");
     CHECK(n > 10U);
     printf("%u payments match the networks' own software\n", n);
-    printf("ALL COLDVAULT SECURITY & CRYPTO TESTS PASSED (%d assertions)\n", g_passed);
+    printf("ALL AZAEL SECURITY & CRYPTO TESTS PASSED (%d assertions)\n", g_passed);
     return 0;
 }

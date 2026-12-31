@@ -54,7 +54,7 @@ func (p *Private) Text() string {
 	return mark + hex.EncodeToString(b) + "\n"
 }
 func Parse(text string) (*Private, error) {
-	bad := errors.New("not a ColdVault quantum-safe key")
+	bad := errors.New("not an Azael quantum-safe key")
 	h, ok := strings.CutPrefix(strings.TrimSpace(text), mark)
 	b, err := hex.DecodeString(h)
 	if !ok || err != nil || len(b) != secret {

@@ -22,19 +22,19 @@ O="$PWD/build/fw-$MODE"; rm -rf "$O"; mkdir -p "$O/a" "$O/b"
 V="$(sed -n 's/.*_\(MAJOR\|MINOR\|PATCH\) \([0-9]*\)U/\2/p' core/app/include/cv_version.h | paste -sd.)"
 # Firmware before 1.4 cannot read the wallet record of 1.4, so there is no way back below it.
 FLOOR="${FLOOR:-1.4.0}"
-(cd app && go build -o "$O/sign" ./cmd/coldvault-sign)
+(cd app && go build -o "$O/sign" ./cmd/azael-sign)
 KIND="$MODE"
 if [ "$MODE" = check ]; then if "$O/sign" check dev dev "$FILE" >/dev/null 2>&1; then KIND=dev; else KIND=release; fi; fi
 if [ "$KIND" = release ]; then
   if [ "$MODE" = check ]; then
     [ -f "${PUB:=firmware/keys/release_key.c}" ] && [ -f "${PUB_SLH:=firmware/keys/release_slh_key.c}" ] && [ -f "${GENUINE:=firmware/keys/genuine_key.c}" ] && [ -f "${GENUINE_SLH:=firmware/keys/genuine_slh_key.c}" ] || { echo "Cannot check: the maker's public keys are not in firmware/keys."; exit 1; }
   fi
-  [ -n "$2" ] && [ -f "${PUB:=firmware/keys/release_key.c}" ] || { echo "Make your key first:  coldvault-sign keygen <private file> firmware/keys/release_key.c"; exit 1; }
-  [ "$MODE" = check ] || [ -n "$3" ] && [ -f "${PUB_SLH:=firmware/keys/release_slh_key.c}" ] || { echo "Make your quantum-safe key first:  coldvault-sign keygen-slh <private file> firmware/keys/release_slh_key.c"; exit 1; }
+  [ -n "$2" ] && [ -f "${PUB:=firmware/keys/release_key.c}" ] || { echo "Make your key first:  azael-sign keygen <private file> firmware/keys/release_key.c"; exit 1; }
+  [ "$MODE" = check ] || [ -n "$3" ] && [ -f "${PUB_SLH:=firmware/keys/release_slh_key.c}" ] || { echo "Make your quantum-safe key first:  azael-sign keygen-slh <private file> firmware/keys/release_slh_key.c"; exit 1; }
   "$O/sign" devkey-slh "$O/devs.c"; ! cmp -s "$O/devs.c" "$PUB_SLH" || { echo "That is the public development key"; exit 1; }
   "$O/sign" devkey "$O/dev.c"; ! cmp -s "$O/dev.c" "$PUB" || { echo "That is the public development key"; exit 1; }
-  [ -f "${GENUINE:=firmware/keys/genuine_key.c}" ] || { echo "Make the certificate key first:  coldvault-sign genuine-key <private file> firmware/keys/genuine_key.c app/internal/genuine/maker.pub"; exit 1; }
-  [ -f "${GENUINE_SLH:=firmware/keys/genuine_slh_key.c}" ] || { echo "Make the quantum-safe certificate key first:  coldvault-sign genuine-key-slh <private file> firmware/keys/genuine_slh_key.c app/internal/genuine/maker-slh.pub"; exit 1; }
+  [ -f "${GENUINE:=firmware/keys/genuine_key.c}" ] || { echo "Make the certificate key first:  azael-sign genuine-key <private file> firmware/keys/genuine_key.c app/internal/genuine/maker.pub"; exit 1; }
+  [ -f "${GENUINE_SLH:=firmware/keys/genuine_slh_key.c}" ] || { echo "Make the quantum-safe certificate key first:  azael-sign genuine-key-slh <private file> firmware/keys/genuine_slh_key.c app/internal/genuine/maker-slh.pub"; exit 1; }
   "$O/sign" devgenuine-slh "$O/devgs.c"; ! cmp -s "$O/devgs.c" "$GENUINE_SLH" || { echo "That is the public development certificate key"; exit 1; }
   "$O/sign" devgenuine "$O/devg.c"; ! cmp -s "$O/devg.c" "$GENUINE" || { echo "That is the public development certificate key"; exit 1; }
   KEY="$PUB"; KEY_SLH="$PUB_SLH"; PRIV="$2"; PRIV_SLH="$3"; REL=-DCV_RELEASE
@@ -64,7 +64,7 @@ rm "$O/a/image.o"
 cc a "$GENUINE" $OWN; cc a "$GENUINE_SLH" $OWN
 SRC="$S" firmware/radio/build.sh "$O/radio"
 cc a "$O/radio/radio_image.c" $OWN
-for f in firmware/app/*.c firmware/port/*.c core/app/cv_app.c core/app/cv_ble.c core/crypto/*.c core/storage/*.c core/coins/*.c core/state_machine/*.c core/ui_flow/*.c; do cc a "$f" $OWN; done
+for f in firmware/app/*.c firmware/port/*.c core/app/cv_app.c core/app/cv_ble.c core/app/cv_logo.c core/crypto/*.c core/storage/*.c core/coins/*.c core/state_machine/*.c core/ui_flow/*.c; do cc a "$f" $OWN; done
 for f in core/trezor_crypto/src/*.c third_party/se05x/apdu/*.c third_party/se05x/apdu/scp03/*.c third_party/se05x/t1oi2c/*.c; do cc a "$f" -w; done
 for f in aes cipher cipher_wrap cmac constant_time gcm hkdf md pkcs5 ripemd160 sha512; do cc a "$S/mbedtls/library/$f.c" -w -I"$S/mbedtls/library"; done
 cc a "$S/mlkem-native/mlkem/mlkem_native.c" -w -DMLK_CONFIG_FILE='"cv_mlkem.h"'
@@ -80,8 +80,8 @@ if [ "$KIND" = release ]; then CK="$KEY"; CK_SLH="$KEY_SLH"; else CK=dev; CK_SLH
 if [ "$MODE" = check ]; then
   exec "$O/sign" compare "$CK" "$CK_SLH" "$FILE" "$O/boot.bin" "$O/app.bin" "$V"
 fi
-"$O/sign" sign "$PRIV" "$PRIV_SLH" "$O/app.bin" "$V" "$FLOOR" "$O/coldvault-$V.cvf"
-"$O/sign" check "$CK" "$CK_SLH" "$O/coldvault-$V.cvf"
+"$O/sign" sign "$PRIV" "$PRIV_SLH" "$O/app.bin" "$V" "$FLOOR" "$O/azael-$V.cvf"
+"$O/sign" check "$CK" "$CK_SLH" "$O/azael-$V.cvf"
 # First programming of a blank board: bootloader, padding, signed app.
-"$O/sign" pack "$O/boot.bin" "$O/coldvault-$V.cvf" "$O/coldvault-$V-factory.bin"
-llvm-size "$O/boot.elf" "$O/app.elf"; ls -l "$O"/coldvault-*
+"$O/sign" pack "$O/boot.bin" "$O/azael-$V.cvf" "$O/azael-$V-factory.bin"
+llvm-size "$O/boot.elf" "$O/app.elf"; ls -l "$O"/azael-*

@@ -145,7 +145,7 @@ static void message(const cv_wire_msg_t *m)
         reply(CMD_HEADER | 0x8000U, NULL, 0U);
     } else if (m->cmd_id == CMD_BEGIN) {
         if (U.confirm || U.commit) { fail("Busy"); return; }
-        if (n != 0U || U.head != IMG_HDR) { fail("Not a ColdVault firmware file."); return; }
+        if (n != 0U || U.head != IMG_HDR) { fail("Not an Azael firmware file."); return; }
         U.receiving = false;
         U.head = 0U;
         const cv_image_header_t *h = (const cv_image_header_t *)U.header;
@@ -269,6 +269,6 @@ int main(void)
         }
     }
     lcd_init();
-    update((asked || key) ? "Connect USB and choose Update firmware in the ColdVault app."
-                          : "No valid firmware. Connect USB and choose Update firmware in the ColdVault app.");
+    update((asked || key) ? "Connect USB and choose Update firmware in the Azael app."
+                          : "No valid firmware. Connect USB and choose Update firmware in the Azael app.");
 }

@@ -124,7 +124,7 @@ func (p *person) pin(s string) {
 	p.hold(ok, 1600)
 }
 func (p *person) create(pin string) []string {
-	p.want("ColdVault")
+	p.want("Azael")
 	p.press(ok)
 	p.want("Your 24 words")
 	p.press(ok)
@@ -156,7 +156,7 @@ func (p *person) create(pin string) []string {
 	p.pin(pin)
 	p.want("Wallet created")
 	p.press(ok)
-	p.want("ColdVault")
+	p.want("Azael")
 	return words
 }
 func (p *person) restore(words []string, pin string) {
@@ -552,7 +552,7 @@ func TestWholeWallet(t *testing.T) {
 	p.want("Enter PIN")
 	time.Sleep(1200 * time.Millisecond)
 	p.pin("1357")
-	p.want("ColdVault")
+	p.want("Azael")
 	until(t, "unlock", func() bool { a := s.State().Assets; return len(a) == 4 && a[0].Address == me && a[1].Address == sol })
 	p.port.Unplug()
 
@@ -650,6 +650,6 @@ func TestEightWrongPINsErase(t *testing.T) {
 	}
 	p.want("Device erased")
 	p.hold(ok, 1700)
-	p.want("ColdVault")
+	p.want("Azael")
 	until(t, "uninitialized", func() bool { st := s.State(); return st.Device != nil && !st.Device.Initialized })
 }

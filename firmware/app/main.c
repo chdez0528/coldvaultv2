@@ -1,4 +1,4 @@
-/* ColdVault device firmware: brings up the board, then runs core/app. */
+/* Azael device firmware: brings up the board, then runs core/app. */
 #include "cv_app.h"
 #include "cv_board.h"
 #include "cv_chips.h"

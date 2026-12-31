@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ColdVault case for PCB v1.1. Prints three parts: front, back, buttons.
+"""Azael case for PCB v1.1. Prints three parts: front, back, buttons.
 
   python3 make_case.py [output folder]      needs numpy and scikit-image
 
@@ -104,7 +104,7 @@ def mesh(f, bounds, h):
 def save(name, v, t):
     p = v[t].astype('<f4'); n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]); n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
     r = np.zeros(len(t), dtype=[('n', '<f4', 3), ('p', '<f4', (3, 3)), ('a', '<u2')]); r['n'], r['p'] = n, p
-    with open(name, 'wb') as o: o.write(b'ColdVault case, mm'.ljust(80, b' ') + struct.pack('<I', len(t)) + r.tobytes())
+    with open(name, 'wb') as o: o.write(b'Azael case, mm'.ljust(80, b' ') + struct.pack('<I', len(t)) + r.tobytes())
 def check(name, v, t):
     e = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
     _, n = np.unique(e, axis=0, return_counts=True)
@@ -123,5 +123,5 @@ if __name__ == '__main__':
         if n == 'front': w[:, 1:] *= -1; w[:, 2] += TOP          # face down on the print bed
         elif n == 'back': w[:, 2] -= BOT
         else: w[:, 2] -= w[:, 2].min()
-        save(f'{out}/coldvault-case-{n}.stl', w, t)
+        save(f'{out}/azael-case-{n}.stl', w, t)
     print(f'closed case: {OX[1] - OX[0]:.1f} x {OY[1] - OY[0]:.1f} x {TOP - BOT:.1f} mm')

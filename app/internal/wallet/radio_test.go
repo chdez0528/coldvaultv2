@@ -213,7 +213,7 @@ func TestEverythingByBluetooth(t *testing.T) {
 	ctx, res := context.Background(), make(chan error, 1)
 
 	// Pairing, refused in each way first.
-	p.want("ColdVault")
+	p.want("Azael")
 	p.press(right)
 	p.press(right)
 	p.press(ok)
@@ -299,7 +299,7 @@ func TestEverythingByBluetooth(t *testing.T) {
 	if err := <-res; err == nil || len(n.sent) != 0 {
 		t.Fatal("sent over a lost connection: ", err)
 	}
-	p.want("ColdVault")
+	p.want("Azael")
 	until(t, "loss", func() bool { return !s.State().Connected })
 	r.cut(false)
 	until(t, "return", online)

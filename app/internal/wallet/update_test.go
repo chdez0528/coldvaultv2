@@ -70,7 +70,7 @@ func TestUpdateRealFirmware(t *testing.T) {
 	})
 }
 
-// What coldvault-sign certify does, with the public development keys.
+// What azael-sign certify does, with the public development keys.
 func certifyBoard(t *testing.T, addr string) {
 	t.Helper()
 	d, err := device.OpenBoard(addr)

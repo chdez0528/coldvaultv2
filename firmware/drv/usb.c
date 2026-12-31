@@ -25,7 +25,7 @@ const uint8_t *tud_hid_descriptor_report_cb(uint8_t i) { (void)i; return g_repor
 const uint16_t *tud_descriptor_string_cb(uint8_t i, uint16_t lang)
 {
     static uint16_t d[16];
-    const char *s = (i == 1U || i == 2U) ? "ColdVault" : NULL;
+    const char *s = (i == 1U || i == 2U) ? "Azael" : NULL;
     (void)lang;
     if (i == 0U) { d[0] = 0x0304U; d[1] = 0x0409U; return d; }
     if (s == NULL) { return NULL; }

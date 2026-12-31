@@ -275,9 +275,10 @@ static void draw(void)
             break;
         case S_WELCOME: {
             static const char *const m[2] = { "New wallet", "Restore wallet" };
-            frame("ColdVault", AMBER, "<", "OK", ">");
+            frame("Azael", AMBER, "<", "OK", ">");
             menu(m, 2U);
             if (A.pf->notice != NULL) { (void)cv_gfx_wrap(18, 160, 1, 208, A.pf->notice, RED); }
+            else { cv_logo(95, 154); }
             break;
         }
         case S_INTRO:
@@ -354,10 +355,11 @@ static void draw(void)
         }
         case S_HOME: {
             static const char *const m[5] = { "Ready", "Lock now", "Bluetooth", "Passphrase", "Erase device" };
-            frame(A.fsm.hidden ? "Passphrase wallet" : "ColdVault", AMBER, "<", (A.sel == 0U) ? NULL : "OK", ">");
+            frame(A.fsm.hidden ? "Passphrase wallet" : "Azael", AMBER, "<", (A.sel == 0U) ? NULL : "OK", ">");
             if (A.sel == 0U) {
-                cv_gfx_center(92, 4, "Ready", GREEN);
-                cv_gfx_center(146, 1, "Use the ColdVault app to send", GREY);
+                cv_logo(95, 42);
+                cv_gfx_center(100, 4, "Ready", GREEN);
+                cv_gfx_center(146, 1, "Use the Azael app to send", GREY);
                 cv_gfx_center(160, 1, "and receive", GREY);
                 cv_gfx_center(190, 1, "Hold > to switch off", GREY);
             } else { menu(m, 5U); }
@@ -377,7 +379,7 @@ static void draw(void)
         }
         case S_BT_PAIR:
             frame("Pair an app", AMBER, "hold < cancel", NULL, NULL);
-            (void)cv_gfx_wrap(18, 60, 2, 208, (A.radio == CV_RADIO_STARTING || A.radio == CV_RADIO_LOADING) ? "Preparing. Keep the power on." : "In the ColdVault app, choose Pair by Bluetooth.", WHITE);
+            (void)cv_gfx_wrap(18, 60, 2, 208, (A.radio == CV_RADIO_STARTING || A.radio == CV_RADIO_LOADING) ? "Preparing. Keep the power on." : "In the Azael app, choose Pair by Bluetooth.", WHITE);
             break;
         case S_BT_CODE:
             frame("Same code?", AMBER, "hold < differs", "hold OK same", NULL);
