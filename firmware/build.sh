@@ -3,7 +3,7 @@
 #   firmware/build.sh                      development build, public key, never seals
 #   firmware/build.sh release <keyfile>    customer build, your key, seals the chip
 # SRC=<dir holding mbedtls, secp256k1, libsodium> (scripts/get-libs.sh fills build/src)
-set -e
+set -e; export LC_ALL=C   # the same file order on every computer, so the same bytes
 cd "$(dirname "$0")/.."; S="${SRC:-$PWD/build/src}"; N=$S/libsodium/src/libsodium
 [ -d "$S/mbedtls" ] || { echo "Run scripts/get-libs.sh first"; exit 1; }
 MODE="${1:-dev}"; O="$PWD/build/fw-$MODE"; rm -rf "$O"; mkdir -p "$O/a" "$O/b"
