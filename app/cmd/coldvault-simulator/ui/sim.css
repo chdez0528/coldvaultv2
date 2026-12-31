@@ -1,17 +1,21 @@
-:root{--steel:#dde3e6;--ink:#16262e;--petrol:#0e4a5a;--deep:#0a3643;--brass:#c9962b;--rust:#96301c}
+@font-face{font-family:"Inter CV";src:url(fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:block}
+:root{--bg:#0B0B0E;--card:#141419;--lift:#1C1C23;--line:#262630;--ink:#FFFFFF;--soft:#8A8F98;--accent:#10B981;--bad:#F47C7C;color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--steel);color:var(--ink);font:15px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;user-select:none}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 14px/1.5 "Inter CV",Inter,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;user-select:none;-webkit-font-smoothing:antialiased}
 main{max-width:460px;margin:0 auto;padding:22px 20px}
-#unit{background:var(--petrol);border-radius:22px;padding:26px 26px 22px;box-shadow:inset 0 0 0 3px var(--brass),0 14px 26px -14px #0a364399}
-canvas{display:block;width:100%;aspect-ratio:1;background:#000;border-radius:4px;image-rendering:pixelated}
+button{transition:background-color .18s ease,border-color .18s ease,transform .1s ease,filter .1s ease}
+#unit{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px 24px 20px}
+canvas{display:block;width:100%;aspect-ratio:1;background:#000;border-radius:12px;image-rendering:pixelated}
 .off canvas{opacity:.25}
-#keys{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:14px;margin-top:20px}
-#keys button{height:58px;border:0;border-radius:29px;background:var(--deep);color:#fff;font:600 18px Bahnschrift,"DIN Alternate","Segoe UI",sans-serif;cursor:pointer;touch-action:none}
-#keys .ok{background:var(--brass);color:#1b1404}
-#keys button.on{transform:translateY(2px) scale(.97);filter:brightness(1.25)}
-svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
-p{margin:16px 4px 0}.warn{color:var(--rust)}
+#keys{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:12px;margin-top:20px}
+#keys button{height:56px;display:grid;place-content:center;border:1px solid var(--line);border-radius:9999px;background:var(--lift);color:#fff;font:600 16px "Inter CV",Inter,"Segoe UI",sans-serif;cursor:pointer;touch-action:none}
+#keys button:hover{background:#25252e}
+#keys .ok{background:#fff;border-color:#fff;color:#0B0B0E}#keys .ok:hover{background:#dcdce2}
+#keys button.on{transform:translateY(2px) scale(.97);filter:brightness(1.25)}#keys .ok.on{filter:brightness(.8)}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round}
+p{margin:16px 4px 0;color:var(--soft)}.warn{color:var(--bad);font-weight:500}
 footer{display:flex;gap:10px;margin-top:18px}
-footer button{padding:9px 14px;border:1px solid #93a3aa;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}
-footer button:hover{background:#cfd7db}
-:focus-visible{outline:3px solid var(--brass);outline-offset:3px}
+footer button{padding:9px 16px;border:1px solid var(--line);border-radius:12px;background:var(--lift);color:inherit;font:inherit;font-weight:500;cursor:pointer}
+footer button:hover{background:#25252e;border-color:#363643}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
