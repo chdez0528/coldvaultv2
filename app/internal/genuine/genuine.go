@@ -15,14 +15,15 @@ import (
 	"strings"
 )
 
-// The maker's public key. The one in this repository is the public development
-// key: anybody can certify with it, so the app never calls such a device genuine.
+// The maker's public key.
 //
 //go:embed maker.pub
 var makerHex string
 
 const Size = 138 // before the signature
 
+// DevKey certifies test boards. It is public, so anybody can certify with it:
+// the app never calls such a device genuine and always shows a warning.
 func DevKey() ed25519.PrivateKey {
 	s := sha256.Sum256([]byte("ColdVault development certificate key, public on purpose"))
 	return ed25519.NewKeyFromSeed(s[:])
@@ -74,11 +75,12 @@ func Check(maker ed25519.PublicKey, reply, nonce []byte) (string, error) {
 	if reply[73] == 0 {
 		return "uncertified", nil
 	}
-	if !ed25519.Verify(maker, digest("ColdVault device v1", reply[:8], reply[8:73]), reply[74:Size]) {
-		return "", errors.New("the certificate in this device was not made by ColdVault")
-	}
-	if maker.Equal(DevKey().Public()) {
+	d, dev := digest("ColdVault device v1", reply[:8], reply[8:73]), DevKey().Public().(ed25519.PublicKey)
+	if ed25519.Verify(dev, d, reply[74:Size]) { // first, so that this key never counts as the maker's
 		return "development", nil
+	}
+	if !ed25519.Verify(maker, d, reply[74:Size]) {
+		return "", errors.New("the certificate in this device was not made by ColdVault")
 	}
 	return "genuine", nil
 }

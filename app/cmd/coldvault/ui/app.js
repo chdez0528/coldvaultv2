@@ -47,7 +47,7 @@ const screens = {
     h('ol', {}, ...['Choose New wallet, or Restore wallet if you already have your words.', 'Write the 24 words on paper, in order. Do not photograph them.', 'Pick the right word three times to prove your copy is good.', 'Choose a PIN of 4 to 50 digits. Longer is safer, 6 or more is a good start. Eight wrong tries erase the device.'].map(t => h('li', {}, t)))],
   unlock: () => [h('h1', {}, 'Unlock your ColdVault'), h('p', {}, 'Enter your PIN on the device. Left and right change the digit, OK adds it, and holding OK finishes.')],
 
-  wallet: () => [h('h1', {}, 'Wallet'), ['fake', 'uncertified'].includes(S.genuine) && h('p.err.alarm', { role: 'alert' }, GENUINE[S.genuine][1]), net(), ...lists(),
+  wallet: () => [h('h1', {}, 'Wallet'), ['fake', 'uncertified', 'development'].includes(S.genuine) && h('p.err.alarm', { role: 'alert' }, GENUINE[S.genuine][1]), net(), ...lists(),
     !S.assets.length && h('p.soft', {}, 'Reading your addresses…')],
 
   receive: () => {
@@ -129,7 +129,7 @@ screens.pairing = () => {
 };
 const GENUINE = {
   genuine: ['ok', 'This is a genuine ColdVault. Its security chip proved it.'],
-  development: ['soft', 'Development device. Its certificate was made with the public test key, so it proves nothing.'],
+  development: ['err', 'Development device, for testing only. Anyone can make one, so this does not prove that it is a real ColdVault. Do not put real money on it.'],
   uncertified: ['err', 'This device was never certified by the maker. Do not put money on it.'],
   fake: ['err', 'This device could not prove that it is a real ColdVault. Do not type your words into it and do not send money to it.'],
 };
