@@ -11,8 +11,8 @@ Firmware and companion app for the ColdVault hardware wallet: STM32U585CIU6, NXP
 | `firmware/app` | Board app: both security chips, storage, factory setup, sealing, on and off, Bluetooth chip loader. |
 | `firmware/radio` | Program of the Bluetooth chip. It only passes on encrypted packets. |
 | `firmware/drv`, `port` | STM32U585 drivers and the glue for NXP's library. |
-| `app/cmd/coldvault` | Companion app for Windows. Balances, receive, send, firmware updates. Never sees words, PIN or keys. |
-| `app/cmd/coldvault-simulator` | Runs `core/` compiled to WebAssembly, with a screen and three buttons. |
+| `app/cmd/azael` | Companion app for Windows. Balances, receive, send, firmware updates. Never sees words, PIN or keys. |
+| `app/cmd/azael-simulator` | Runs `core/` compiled to WebAssembly, with a screen and three buttons. |
 | `app/cmd/coldvault-sign` | Makes your keys, signs firmware, certifies devices. |
 | `hardware/case` | Case for a 3D printer, with a check that every part fits. |
 | `tests/board` | Runs the real images on an emulated board. |
@@ -32,10 +32,11 @@ Limits worth knowing:
 
 ## Try it without hardware
 
-Build both apps, keep them in the same folder, open **ColdVault** and choose **Open the simulator**. It uses test networks only: Bitcoin, Ethereum, Solana, Stellar, Aptos and Algorand.
+Build both apps, keep them in the same folder, open **Azael** and choose **Open the simulator**. It uses test networks only: Bitcoin, Ethereum, Solana, Stellar, Aptos and Algorand.
 
     cd app
-    GOOS=windows GOARCH=amd64 go build -ldflags "-H windowsgui" -o ../build/win/ ./cmd/coldvault ./cmd/coldvault-simulator
+    GOOS=windows GOARCH=amd64 go build -ldflags "-H windowsgui" -o ../build/win/Azael.exe ./cmd/azael
+    GOOS=windows GOARCH=amd64 go build -ldflags "-H windowsgui" -o "../build/win/Azael Simulator.exe" ./cmd/azael-simulator
 
 Needs Windows 10 or 11 with the WebView2 runtime.
 
@@ -97,4 +98,4 @@ PINs have 4 to 50 digits. Passphrases are deliberately not supported.
 
 You may read this code, and build the firmware privately to check that a released version matches it. You may not otherwise copy, change, build, share or sell it without written permission. It is not open source. See [LICENSE](LICENSE).
 
-Code from other projects keeps its own license: `core/trezor_crypto` is MIT (Trezor). `third_party/cmsis` is Apache-2.0 (Arm, ST), `third_party/tinyusb` is MIT, `third_party/se05x` is Apache-2.0 (NXP). The Bluetooth image is built from NimBLE-Arduino (Apache-2.0), FreeRTOS (MIT) and Nordic files (BSD) taken from n-able-Arduino. None of its LGPL files are compiled in. `app/vendor` keeps each library's own license. The Inter font in the app is under the SIL Open Font License (`app/cmd/coldvault/ui/fonts`).
+Code from other projects keeps its own license: `core/trezor_crypto` is MIT (Trezor). `third_party/cmsis` is Apache-2.0 (Arm, ST), `third_party/tinyusb` is MIT, `third_party/se05x` is Apache-2.0 (NXP). The Bluetooth image is built from NimBLE-Arduino (Apache-2.0), FreeRTOS (MIT) and Nordic files (BSD) taken from n-able-Arduino. None of its LGPL files are compiled in. `app/vendor` keeps each library's own license. The Inter font in the app is under the SIL Open Font License (`app/cmd/azael/ui/fonts`).

@@ -80,7 +80,7 @@ func TestLocalProgramIsNotADevice(t *testing.T) {
 	d.Close()
 
 	s := service(t, answer(t, 2|4), &node{chainID: "0xaa36a7"})
-	until(t, "refusal", func() bool { return strings.Contains(s.State().Problem, "in place of a ColdVault") })
+	until(t, "refusal", func() bool { return strings.Contains(s.State().Problem, "in place of an Azael") })
 	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		if st := s.State(); st.Connected || st.Device != nil || len(st.Assets) > 0 {
 			t.Fatalf("accepted: %+v", st)

@@ -1,4 +1,4 @@
-// ColdVault companion app.
+// Azael companion app.
 package main
 
 import (
@@ -28,11 +28,7 @@ func main() {
 	addr := flag.String("listen", "127.0.0.1:0", "loopback address for the window")
 	rpc := flag.String("test-rpc", "", "use this node for the test networks")
 	flag.Parse()
-	base, err := os.UserConfigDir()
-	if err != nil {
-		base = "."
-	}
-	s := wallet.New(filepath.Join(base, "ColdVault"))
+	s := wallet.New(shell.DataDir("Azael"))
 	if *rpc != "" {
 		s.Testing.Evm[0].URL, s.Testing.Sol.URL, s.Testing.Btc.URL = *rpc, *rpc, *rpc
 		s.Testing.Alts = nil // one node cannot stand in for these
@@ -63,7 +59,7 @@ func main() {
 		"POST /api/update": func(r *http.Request) (any, error) {
 			img, err := io.ReadAll(r.Body)
 			if err != nil {
-				return nil, errors.New("this file is too large to be ColdVault firmware")
+				return nil, errors.New("this file is too large to be Azael firmware")
 			}
 			return done(s.Update(img))
 		},
@@ -117,12 +113,12 @@ func main() {
 			if err != nil {
 				return nil, err
 			}
-			name := "ColdVault Simulator"
+			name := "Azael Simulator"
 			if runtime.GOOS == "windows" {
 				name += ".exe"
 			}
 			if err := exec.Command(filepath.Join(filepath.Dir(me), name)).Start(); err != nil {
-				return nil, errors.New("put ColdVault Simulator in the same folder as this app, then try again")
+				return nil, errors.New("put Azael Simulator in the same folder as this app, then try again")
 			}
 			return done(nil)
 		},
@@ -140,8 +136,8 @@ func main() {
 		},
 	})
 	if err != nil {
-		shell.Alert("ColdVault", err.Error())
+		shell.Alert("Azael", err.Error())
 		os.Exit(1)
 	}
-	shell.Window("ColdVault", url, 1080, 740)
+	shell.Window("Azael", url, 1080, 740)
 }

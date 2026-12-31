@@ -18,8 +18,8 @@ import (
 func Window(title, url string, w, h int) {
 	runtime.LockOSThread()
 	base, _ := os.UserCacheDir()
-	wv := webview2.NewWithOptions(webview2.WebViewOptions{AutoFocus: true, DataPath: filepath.Join(base, "ColdVault", title),
-		WindowOptions: webview2.WindowOptions{Title: title, Width: uint(w), Height: uint(h), Center: true}})
+	wv := webview2.NewWithOptions(webview2.WebViewOptions{AutoFocus: true, DataPath: filepath.Join(base, "Azael", title),
+		WindowOptions: webview2.WindowOptions{Title: title, Width: uint(w), Height: uint(h), Center: true, IconId: 1}})
 	if wv == nil {
 		Alert(title, "This app needs the Microsoft Edge WebView2 Runtime, a free download from Microsoft. Windows 11 already includes it.")
 		return

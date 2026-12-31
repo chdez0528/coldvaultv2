@@ -32,7 +32,7 @@ func uuid(n string) bluetooth.UUID {
 	return u
 }
 
-// openRadio finds the nearest ColdVault that is visible. The device decides who gets in.
+// openRadio finds the nearest Azael that is visible. The device decides who gets in.
 func openRadio(search time.Duration) (link, error) {
 	a := bluetooth.DefaultAdapter
 	adapterOnce.Do(func() { adapterErr = a.Enable() })
@@ -59,7 +59,7 @@ func openRadio(search time.Duration) (link, error) {
 	case addr := <-found:
 		return connectRadio(a, addr, service)
 	default:
-		return nil, errors.New("no ColdVault found. Turn on Bluetooth on the device and bring it closer")
+		return nil, errors.New("no Azael found. Turn on Bluetooth on the device and bring it closer")
 	}
 }
 
