@@ -129,8 +129,11 @@ class SE050:
                 assert ins == 0x41 and 4 <= len(T[0x42]) <= 16
                 self.obj[oid] = {'kind': 'pin', 'v': T[0x42], 'max': int.from_bytes(T[0x12], 'big'), 'bad': 0, 'policy': pol}
             else:
-                assert p1 == 6 and len(T[0x44]) == int.from_bytes(T[0x43], 'big')
+                assert p1 == 6 and len(T[0x44]) == int.from_bytes(T[0x43], 'big') and len(T[0x44]) % 16 == 0
+                hook = getattr(self, 'on_file', None)
+                if hook: hook(oid, False)
                 self.obj[oid] = {'kind': 'file', 'v': T[0x44], 'policy': pol}
+                if hook: hook(oid, True)
             return ok
         if (ins, p2) == (4, 0x1B):
             o = self.obj.get(oid)
@@ -151,6 +154,7 @@ class SE050:
         if (ins, p2) == (2, 0):
             o = self.obj.get(oid)
             if not o or not self.allowed(o, self.READ, who): return no
+            assert 0x43 not in T or int.from_bytes(T[0x43], 'big') == len(o['v'])
             return b'\x41\x82' + struct.pack('>H', len(o['v'])) + o['v'] + ok
         if (ins, p1, p2) == (3, 0x0C, 9):
             o = self.obj.get(oid)

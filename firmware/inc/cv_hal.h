@@ -30,6 +30,13 @@ unsigned rdp_level(void);            /* 0 open, 1 protected, 2 locked for good *
 int      rng_init(void);
 int      cv_platform_random(uint8_t *out, size_t len);
 
+/* tamper.c */
+const char *tamper_reason(void);         /* why an alarm restarted the device, or NULL; call once */
+void     tamper_arm(void);
+int      session_key_put(const uint8_t key[32]);   /* registers the chip erases on an alarm */
+int      session_key_get(uint8_t key[32]);
+void     session_key_drop(void);
+
 /* i2c.c: 7-bit addresses, 0 on success, -1 on no answer or error */
 void     i2c_init(I2C_TypeDef *i2c);
 int      i2c_write(I2C_TypeDef *i2c, uint8_t addr, const uint8_t *d, size_t n);

@@ -1,12 +1,17 @@
 // Command coldvault-sign makes the maker's signing key and signs firmware.
 //
 //	coldvault-sign keygen <private key file> <release_key.c>
-//	coldvault-sign sign <private key file | dev> <code.bin> <major.minor.patch> <floor> <out.cvf>
-//	coldvault-sign check <release_key.c | dev> <file.cvf>
-//	coldvault-sign compare <release_key.c | dev> <released file> <boot.bin> <code.bin> <major.minor.patch>
+//	coldvault-sign keygen-slh <private key file> <release_slh_key.c>
+//	coldvault-sign sign <private key file | dev> <slh private key file | dev> <code.bin> <major.minor.patch> <floor> <out.cvf>
+//	coldvault-sign check <release_key.c | dev> <release_slh_key.c | dev> <file.cvf>
+//	coldvault-sign compare <release_key.c | dev> <release_slh_key.c | dev> <released file> <boot.bin> <code.bin> <major.minor.patch>
 //	coldvault-sign pack <boot.bin> <file.cvf> <factory.bin>
 //	coldvault-sign genuine-key <private key file> <genuine_key.c> <maker.pub>
-//	coldvault-sign certify <private key file | dev>     (device connected by USB)
+//	coldvault-sign genuine-key-slh <private key file> <genuine_slh_key.c> <maker-slh.pub>
+//	coldvault-sign certify <private key file | dev> <slh private key file | dev>     (device connected by USB)
+//
+// Firmware carries two signatures, and a device wants both: Ed25519, and SLH-DSA
+// (FIPS 205), which is meant to hold against quantum computers.
 package main
 
 import (
@@ -26,12 +31,14 @@ import (
 
 	"coldvault/app/internal/device"
 	"coldvault/app/internal/genuine"
+	"coldvault/app/internal/slh"
 )
 
 const (
-	header = 1024
+	header = 9216
 	signed = 960
-	magic  = 0x31465643
+	slhAt  = 1024 // Ed25519 fills the 64 bytes before it
+	magic  = 0x32465643
 	hw     = 0x35385543
 	slot   = 0xE0000
 
@@ -44,8 +51,18 @@ func devKey() ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(s[:])
 }
 
+func devSLH() *slh.Private {
+	return slh.DevKey("ColdVault development SLH-DSA key, public on purpose")
+}
+
 func keyC(pub []byte) string {
 	return cArray(pub, "The bootloader runs only what this key signed.", "cv_release_key")
+}
+func slhC(pub []byte) string {
+	return cArray(pub, "SLH-DSA-SHA2-128s. The bootloader runs only what this key signed as well.", "cv_release_slh_key")
+}
+func genuineSLHC(pub []byte) string {
+	return cArray(pub, "SLH-DSA-SHA2-128s. Certifies device identities as well.", "cv_genuine_slh_key")
 }
 func genuineC(pub []byte) string {
 	return cArray(pub, "Certifies device identities. Not the update key.", "cv_genuine_key")
@@ -93,12 +110,29 @@ func private(f string) (ed25519.PrivateKey, error) {
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
+func privateSLH(f string) (*slh.Private, error) {
+	if f == "dev" {
+		return devSLH(), nil
+	}
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return nil, err
+	}
+	return slh.Parse(string(b))
+}
+
 // certify signs the identity of the one device that is plugged in.
-func certify(f string) error {
-	k := genuine.DevKey()
+func certify(f, f2 string) error {
+	k, k2 := genuine.DevKey(), genuine.DevKeySLH()
+	if (f == "dev") != (f2 == "dev") {
+		return errors.New("use dev for both keys or for neither")
+	}
 	if f != "dev" {
 		var err error
 		if k, err = private(f); err != nil {
+			return err
+		}
+		if k2, err = privateSLH(f2); err != nil {
 			return err
 		}
 	}
@@ -116,27 +150,27 @@ func certify(f string) error {
 	if err != nil {
 		return err
 	}
-	c, err := genuine.Certify(k, r, n)
+	c, c2, err := genuine.Certify(k, k2, r, n)
 	if err != nil {
 		return err
 	}
 	if r[73] == 1 {
 		return errors.New("this device already has a certificate")
 	}
-	if err := d.Certify(c); err != nil {
+	if err := d.Certify(c, c2); err != nil {
 		return err
 	}
 	if r, err = d.Identity(n); err != nil {
 		return err
 	}
-	if _, err := genuine.Check(k.Public().(ed25519.PublicKey), r, n); err != nil {
+	if _, err := genuine.Check(k.Public().(ed25519.PublicKey), k2.Public(), r, n, d.Certificate); err != nil {
 		return err
 	}
 	fmt.Printf("device %x certified\n", r[:8])
 	return nil
 }
 
-// image is a signed firmware file, with the signature still empty.
+// image is a signed firmware file, with the signatures still empty.
 func image(code []byte, v, floor uint32) ([]byte, error) {
 	for len(code)%16 != 0 {
 		code = append(code, 0xFF)
@@ -164,9 +198,21 @@ func public(f string) (ed25519.PublicKey, error) {
 	if f == "dev" {
 		return devKey().Public().(ed25519.PublicKey), nil
 	}
+	return readKeyC(f, "cv_release_key")
+}
+func publicSLH(f string) ([]byte, error) {
+	if f == "dev" {
+		return devSLH().Public(), nil
+	}
+	return readKeyC(f, "cv_release_slh_key")
+}
+func readKeyC(f, name string) ([]byte, error) {
 	c, err := os.ReadFile(f)
 	if err != nil {
 		return nil, err
+	}
+	if !bytes.Contains(c, []byte("const uint8_t "+name+"[32] = {")) {
+		return nil, errors.New("no " + name + " in " + f)
 	}
 	var pub []byte
 	for _, m := range regexp.MustCompile(`0x([0-9a-f]{2}),`).FindAllSubmatch(c, -1) {
@@ -179,10 +225,14 @@ func public(f string) (ed25519.PublicKey, error) {
 	return pub, nil
 }
 
-// released reads a firmware file and checks its signature. A factory file holds
+// released reads a firmware file and checks both signatures. A factory file holds
 // the bootloader in front, which comes back on its own; it has no signature.
-func released(key, f string) (boot, img []byte, err error) {
+func released(key, slhKey, f string) (boot, img []byte, err error) {
 	pub, err := public(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	pub2, err := publicSLH(slhKey)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -201,16 +251,18 @@ func released(key, f string) (boot, img []byte, err error) {
 		return nil, nil, errors.New("wrong size")
 	}
 	d := sha256.Sum256(b[header:])
-	if !ed25519.Verify(pub, b[:signed], b[signed:header]) || !bytes.Equal(d[:], b[24:56]) {
+	end := slhAt + slh.Size
+	if !ed25519.Verify(pub, b[:signed], b[signed:slhAt]) || !slh.Verify(pub2, slh.Firmware, b[:signed], b[slhAt:end]) ||
+		!bytes.Equal(b[end:header], make([]byte, header-end)) || !bytes.Equal(d[:], b[24:56]) {
 		return nil, nil, errors.New("BAD signature")
 	}
 	return boot, b, nil
 }
 
 // compare says whether a released file is what this source builds. Only the
-// signature and the oldest version it still allows can differ from the build.
-func compare(key, file, bootFile, codeFile, ver string) error {
-	boot, img, err := released(key, file)
+// signatures and the oldest version it still allows can differ from the build.
+func compare(key, slhKey, file, bootFile, codeFile, ver string) error {
+	boot, img, err := released(key, slhKey, file)
 	if err != nil {
 		return err
 	}
@@ -250,7 +302,7 @@ func compare(key, file, bootFile, codeFile, ver string) error {
 	if key == "dev" {
 		fmt.Println("This is a development build, signed with the public key. Never for real money.")
 	}
-	fmt.Printf("MATCH: the %s, version %s, are exactly what this source builds. Good signature. Refuses versions before %d.%d.%d.\n", what, ver, floor>>16, floor>>8&255, floor&255)
+	fmt.Printf("MATCH: the %s, version %s, are exactly what this source builds. Good signatures. Refuses versions before %d.%d.%d.\n", what, ver, floor>>16, floor>>8&255, floor&255)
 	return nil
 }
 
@@ -279,26 +331,69 @@ func run(a []string) error {
 			return os.WriteFile(a[2], []byte(genuineC(pub)), 0o644)
 		}
 		return os.WriteFile(a[2], []byte(keyC(pub)), 0o644)
-	case len(a) == 2 && a[0] == "certify":
-		return certify(a[1])
+	case len(a) == 3 && a[0] == "keygen-slh", len(a) == 4 && a[0] == "genuine-key-slh":
+		if _, err := os.Stat(a[2]); err == nil {
+			return errors.New(a[2] + " exists already: a key was made before")
+		}
+		k, err := slh.NewKey()
+		if err != nil {
+			return err
+		}
+		f, err := os.OpenFile(a[1], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		if _, err = f.WriteString(k.Text()); err == nil {
+			err = f.Close()
+		}
+		if err != nil {
+			return err
+		}
+		if a[0] == "genuine-key-slh" {
+			if err := os.WriteFile(a[3], []byte(hex.EncodeToString(k.Public())+"\n"), 0o644); err != nil {
+				return err
+			}
+			return os.WriteFile(a[2], []byte(genuineSLHC(k.Public())), 0o644)
+		}
+		return os.WriteFile(a[2], []byte(slhC(k.Public())), 0o644)
+	case len(a) == 3 && a[0] == "certify":
+		return certify(a[1], a[2])
+	case len(a) == 2 && a[0] == "devgenuine-slh":
+		return os.WriteFile(a[1], []byte(genuineSLHC(genuine.DevKeySLH().Public())), 0o644)
+	case len(a) == 3 && a[0] == "devcert-slh": // for tests/board: the public key signs a digest
+		h, err := hex.DecodeString(a[1])
+		if err != nil {
+			return err
+		}
+		s, err := genuine.DevKeySLH().Sign(slh.Device, h)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(a[2], s, 0o644)
 	case len(a) == 2 && a[0] == "devgenuine":
 		return os.WriteFile(a[1], []byte(genuineC(genuine.DevKey().Public().(ed25519.PublicKey))), 0o644)
 	case len(a) == 2 && a[0] == "devkey":
 		return os.WriteFile(a[1], []byte(keyC(devKey().Public().(ed25519.PublicKey))), 0o644)
-	case len(a) == 6 && a[0] == "sign":
+	case len(a) == 2 && a[0] == "devkey-slh":
+		return os.WriteFile(a[1], []byte(slhC(devSLH().Public())), 0o644)
+	case len(a) == 7 && a[0] == "sign":
 		k, err := private(a[1])
 		if err != nil {
 			return err
 		}
-		code, err := os.ReadFile(a[2])
+		k2, err := privateSLH(a[2])
 		if err != nil {
 			return err
 		}
-		v, err := version(a[3])
+		code, err := os.ReadFile(a[3])
 		if err != nil {
 			return err
 		}
-		fl, err := version(a[4])
+		v, err := version(a[4])
+		if err != nil {
+			return err
+		}
+		fl, err := version(a[5])
 		if err != nil {
 			return err
 		}
@@ -309,10 +404,15 @@ func run(a []string) error {
 		if err != nil {
 			return err
 		}
+		s, err := k2.Sign(slh.Firmware, img[:signed])
+		if err != nil {
+			return err
+		}
 		copy(img[signed:], ed25519.Sign(k, img[:signed]))
-		return os.WriteFile(a[5], img, 0o644)
-	case len(a) == 6 && a[0] == "compare":
-		return compare(a[1], a[2], a[3], a[4], a[5])
+		copy(img[slhAt:], s)
+		return os.WriteFile(a[6], img, 0o644)
+	case len(a) == 7 && a[0] == "compare":
+		return compare(a[1], a[2], a[3], a[4], a[5], a[6])
 	case len(a) == 4 && a[0] == "pack": // first programming of a blank board
 		boot, err := os.ReadFile(a[1])
 		if err != nil {
@@ -326,15 +426,15 @@ func run(a []string) error {
 			return err
 		}
 		return os.WriteFile(a[3], append(boot, img...), 0o644)
-	case len(a) == 3 && a[0] == "check":
-		_, b, err := released(a[1], a[2])
+	case len(a) == 4 && a[0] == "check":
+		_, b, err := released(a[1], a[2], a[3])
 		if err != nil {
 			return err
 		}
-		fmt.Printf("good signature, version %d.%d.%d\n", b[14], b[13], b[12])
+		fmt.Printf("good signatures, version %d.%d.%d\n", b[14], b[13], b[12])
 		return nil
 	}
-	return errors.New("usage: coldvault-sign keygen <private> <release_key.c> | sign <private|dev> <code.bin> <version> <floor> <out.cvf> | check <release_key.c|dev> <file.cvf> | compare <release_key.c|dev> <released file> <boot.bin> <code.bin> <version> | pack <boot.bin> <file.cvf> <factory.bin> | genuine-key <private> <genuine_key.c> <maker.pub> | certify <private|dev>")
+	return errors.New("usage: coldvault-sign keygen <private> <release_key.c> | keygen-slh <private> <release_slh_key.c> | sign <private|dev> <slh private|dev> <code.bin> <version> <floor> <out.cvf> | check <release_key.c|dev> <release_slh_key.c|dev> <file.cvf> | compare <release_key.c|dev> <release_slh_key.c|dev> <released file> <boot.bin> <code.bin> <version> | pack <boot.bin> <file.cvf> <factory.bin> | genuine-key <private> <genuine_key.c> <maker.pub> | genuine-key-slh <private> <genuine_slh_key.c> <maker-slh.pub> | certify <private|dev> <slh private|dev>")
 }
 
 func main() {

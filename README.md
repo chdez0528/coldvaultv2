@@ -2,7 +2,7 @@
 
 Firmware and companion app for the ColdVault hardware wallet: STM32U585CIU6, NXP SE050C1, Microchip ATECC608B, ST7789 display, nRF52840 radio.
 
-> **Firmware 1.3.0 is complete but has only run on an emulated board.** Test it on real hardware before any real money. See `docs/AUDIT.md`.
+> **Firmware 1.4.0 is complete but has only run on an emulated board.** Test it on real hardware before any real money. See `docs/AUDIT.md`.
 
 | Path | What it is |
 |---|---|
@@ -42,7 +42,7 @@ Needs Windows 10 or 11 with the WebView2 runtime.
 
 ## Build and test
 
-    scripts/get-libs.sh      # once: pinned mbedTLS, libsecp256k1, libsodium
+    scripts/get-libs.sh      # once: pinned mbedTLS, libsecp256k1, libsodium, slhdsa-c, mlkem-native
     make                     # development firmware (clang, lld, llvm, go)
     make test                # core tests under ASan and UBSan
     make fuzz                # hostile USB input
@@ -50,7 +50,7 @@ Needs Windows 10 or 11 with the WebView2 runtime.
     sim/wasm/build.sh        # rebuild the simulated device after changing core/
     cd app && go test ./...  # app and simulator, end to end
 
-Board tests take several minutes each: `test_board`, `test_update`, `test_leaks`, `test_radio`, `test_coins` and, on a customer build, `test_release`.
+Board tests take several minutes each: `test_board`, `test_update`, `test_leaks`, `test_hardening`, `test_radio`, `test_coins` and, on a customer build, `test_release`.
 
 Customer builds: `docs/MANUFACTURING.md`.
 
@@ -66,12 +66,30 @@ On Ubuntu 24.04 (in Windows: WSL), with `clang`, `lld` and `llvm` from Ubuntu, `
 ## How a wallet is protected
 
     PIN --PBKDF2--> pin key --> SE050: right PIN? then releases secret S (8 tries, then never)
-                            --> ATECC608B: MAC with a key that never leaves it
-    pin key + S + MAC --HKDF--> AES-256-GCM key --> encrypted seed in flash
+                            --> ATECC608B: MAC of (S, pin key) with a key that never leaves it
+    pin key + S + MAC --HKDF--> AES-256-GCM key --> encrypted seed, kept in the SE050 behind the PIN
 
-PINs have 4 to 50 digits. Passphrases are deliberately not supported.
+PINs have 4 to 50 digits.
 
-## What is new in 1.3.0
+While the wallet is open, the seed stays encrypted in memory. Its key sits in registers that the chip erases when its alarm goes off, and it is decrypted only for the moment a key is needed.
+
+A passphrase is optional: Home, Passphrase, typed on the device only. It is the standard BIP-39 passphrase, up to 50 characters. Every spelling opens a different wallet, so the device shows a code by which to recognise the right one. Locking returns to the normal wallet.
+
+## Quantum computers
+
+Firmware updates carry a second, quantum-safe signature (SLH-DSA, FIPS 205) beside the first, and the device wants both. The Bluetooth link mixes in ML-KEM (FIPS 203). The coins themselves are not quantum-safe: their networks have to change first. See `docs/AUDIT.md`.
+
+## What is new in 1.4.0
+
+- The encrypted seed is kept in the SE050, not in the main chip. It is given out only for the right PIN
+- The seed stays encrypted in memory while the wallet is open
+- The chip's alarm for voltage, temperature and internal faults locks and restarts the device, and the screen says why. The wallet is kept
+- Checks that decide something are done twice, a random moment apart. The signing key is worked out twice, and the payment is compared with what was shown
+- Optional passphrase
+- Quantum-safe signatures beside the old ones on firmware updates and the maker's certificate, and a quantum-safe key exchange on Bluetooth. Apps have to pair again
+- 1.4 is the first version meant for a board. It does not open wallets made by 1.3, and there is no way back to 1.3 once it is installed
+
+## What was new in 1.3.0
 
 - 19 more coins with their own network, six more Ethereum-type networks, and tokens on Solana and Tron
 - Memo, comment and destination tag fields for the networks that use them
@@ -98,4 +116,4 @@ PINs have 4 to 50 digits. Passphrases are deliberately not supported.
 
 You may read this code, and build the firmware privately to check that a released version matches it. You may not otherwise copy, change, build, share or sell it without written permission. It is not open source. See [LICENSE](LICENSE).
 
-Code from other projects keeps its own license: `core/trezor_crypto` is MIT (Trezor). `third_party/cmsis` is Apache-2.0 (Arm, ST), `third_party/tinyusb` is MIT, `third_party/se05x` is Apache-2.0 (NXP). The Bluetooth image is built from NimBLE-Arduino (Apache-2.0), FreeRTOS (MIT) and Nordic files (BSD) taken from n-able-Arduino. None of its LGPL files are compiled in. `app/vendor` keeps each library's own license. The Inter font in the app is under the SIL Open Font License (`app/cmd/azael/ui/fonts`).
+Code from other projects keeps its own license: `core/trezor_crypto` is MIT (Trezor). `third_party/cmsis` is Apache-2.0 (Arm, ST), `third_party/tinyusb` is MIT, `third_party/se05x` is Apache-2.0 (NXP). The firmware also contains `slhdsa-c` (Apache-2.0, ISC or MIT; written by Markku-Juhani O. Saarinen in 2023-25 and donated to the slhdsa-c project) and `mlkem-native` (Apache-2.0, ISC or MIT). The Bluetooth image is built from NimBLE-Arduino (Apache-2.0), FreeRTOS (MIT) and Nordic files (BSD) taken from n-able-Arduino. None of its LGPL files are compiled in. `app/vendor` keeps each library's own license. The Inter font in the app is under the SIL Open Font License (`app/cmd/azael/ui/fonts`).

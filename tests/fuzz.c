@@ -37,7 +37,9 @@ static int r_ld(void *o, size_t n) { (void)o; (void)n; return 1; }
 static int r_sv(const void *o, size_t n) { (void)o; (void)n; return 0; }
 static int ident(const uint8_t n[32], uint8_t o[CV_IDENTITY_MAX], size_t *l) { memcpy(o, n, 32U); *l = 200U; return 0; }
 static int cert(const uint8_t c[64]) { return c[0]; }
-static const cv_app_platform_t P = { .vault = &H, .send_packet = tx, .enter_update = upd, .radio = r_on, .radio_send = r_tx, .radio_drop = r_drop, .pairs_load = r_ld, .pairs_save = r_sv, .identity = ident, .certify = cert };
+static const uint8_t g_cert[CV_CERT_SLH];
+static int cwr(uint32_t a, const uint8_t *i, size_t n) { if (a + n > CV_CERT_SLH) { abort(); } return i[0] & i[n - 1U] & 1; }
+static const cv_app_platform_t P = { .vault = &H, .send_packet = tx, .enter_update = upd, .radio = r_on, .radio_send = r_tx, .radio_drop = r_drop, .pairs_load = r_ld, .pairs_save = r_sv, .identity = ident, .certify = cert, .cert = g_cert, .cert_write = cwr };
 static void key(cv_key_t k, unsigned ms) { cv_app_key(k, true); g_t += ms; cv_app_tick(); cv_app_key(k, false); g_t += 50U; for (int i = 0; i < 5; i++) { cv_app_tick(); } }
 int LLVMFuzzerInitialize(int *a, char ***b) { (void)a; (void)b; (void)sodium_init(); (void)cv_coin_registry_init(); return 0; }
 void fuzz_report(void) { printf("%u signatures made, %u radio packets answered\n", g_signed, g_air); }
@@ -75,7 +77,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
     static bool up_;
     if (!up_) { up_ = true; (void)cv_app_init(&P); }
     if (A.fsm.state != CV_STATE_IDLE && A.fsm.state != CV_STATE_REVIEW_TX) {
-        A.fsm.state = CV_STATE_IDLE; A.fsm.seed_loaded = true; memset(A.fsm.session_seed, 7, 64U); A.fsm.last_activity_ms = g_t; enter_state();
+        A.fsm.state = CV_STATE_IDLE; A.fsm.seed_loaded = true; cv_secret_t sec; memset(&sec, 0, sizeof(sec)); memset(sec.seed, 7, 64U); if (!cv_session_seal(&A.fsm.session, &sec)) { abort(); } A.fsm.last_activity_ms = g_t; enter_state();
     }
     if (mode >= 248U) {                                /* by radio, sometimes with pairing open */
         uint8_t p[64]; static uint8_t pk[64U * 64U]; size_t cnt = 0U;

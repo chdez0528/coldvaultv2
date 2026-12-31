@@ -3,13 +3,13 @@ app can talk to it. A robot finger answers. Usage: serve.py <build/fw-dev> <port
 import select, socket
 from test_board import *
 port, out = int(only[0]), only[1]
-open(f('n.bin'), 'wb').write(CVF[1024:]); subprocess.run([f('sign'), 'sign', 'dev', f('n.bin'), '1.4.2', '1.0.0', out], check=True)
+open(f('n.bin'), 'wb').write(CVF[HDR:]); subprocess.run([f('sign'), 'sign', 'dev', 'dev', f('n.bin'), '1.5.2', '1.0.0', out], check=True)
 b = new(); factory(b); restore(b, ABANDON, '8642')
 srv = socket.create_server(('127.0.0.1', port)); srv.setblocking(False); conn = None; buf = b''
 print('ready', flush=True); hold = 0; resets = len(b.trace); seen = set()
 while True:
     b.step()
-    for t, k in (('Update firmware?', OK), ('Install version 1.4.2', OK)):
+    for t, k in (('Update firmware?', OK), ('Install version 1.5.2', OK)):
         if t in b.screen and t not in seen: seen.add(t); hold = 1900; b.keys = {k}; print('screen:', t, flush=True)
     if hold: hold -= 1; b.keys = b.keys if hold else set()
     if 'Enter PIN' in b.screen and 'Checking' not in b.screen and conn: b.press(R); b.run(300); unlock(b, '8642'); b.run(3000); print('unlocked, version', b.flash[0x1000C:0x1000F].hex(), flush=True)

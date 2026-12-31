@@ -456,7 +456,17 @@ func (s *Service) checkGenuine(d *device.Device) string {
 	if err != nil {
 		return "fake" // every Azael answers this
 	}
-	st, err := genuine.Check(genuine.Maker(), r, n)
+	var lost error
+	st, err := genuine.Check(genuine.Maker(), genuine.MakerSLH(), r, n, func() ([]byte, error) {
+		c, err := d.Certificate()
+		if err != nil && (!errors.As(err, &no) || no.Code == -5) {
+			lost = err
+		}
+		return c, err
+	})
+	if lost != nil {
+		return "" // interrupted: ask again
+	}
 	if err != nil {
 		return "fake"
 	}

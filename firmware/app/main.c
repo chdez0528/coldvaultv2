@@ -9,9 +9,11 @@
 #include "cv_radio.h"
 #include "cv_wallet_fsm.h"
 #include "mbedtls/sha256.h"
+#include "slh_dsa.h"
 #include <sodium/crypto_sign_ed25519.h>
 
 extern const uint8_t cv_genuine_key[32];   /* certifies identities; not the update key */
+extern const uint8_t cv_genuine_slh_key[32];
 
 #define WHITE 0xFFFFU
 #define AMBER 0xFD20U
@@ -42,6 +44,8 @@ static int se_enroll(const uint8_t *k, size_t n)
     return rc;
 }
 static int at_derive(const uint8_t *k, size_t n, uint8_t out[32]) { return (n == 32U) ? atecc_mac(k, out) : -1; }
+static int box_put(const uint8_t *in, size_t n) { return se050_box_put(g_dev.pin_object, in, n); }
+static int box_get(const uint8_t *k, size_t kn, uint8_t *out, size_t n) { return se050_box_get(g_dev.pin_object, k, kn, out, n); }
 static int counter_read(uint32_t *v) { return atecc_counter(false, v); }
 static int counter_inc(uint32_t *v) { return atecc_counter(true, v); }
 static int chips_wipe(void) { return se050_forget(g_dev.pin_object); }
@@ -58,7 +62,8 @@ static int v_save(const void *o, size_t n) { return store_save(STORE_VAULT, o, n
 static int v_erase(void) { return store_erase(STORE_VAULT); }
 static const cv_trng_hal_t g_rng = { se050_random, atecc_random };
 static const cv_vault_hal_t g_hal = { se_derive, at_derive, counter_read, counter_inc, chips_wipe, device_uid,
-                                      sys_ms64, &g_rng, v_load, v_save, v_erase, se_enroll, se_ready };
+                                      sys_ms64, &g_rng, v_load, v_save, v_erase, se_enroll, se_ready,
+                                      session_key_put, session_key_get, session_key_drop, box_put, box_get };
 
 static void enter_update(void)
 {
@@ -90,12 +95,22 @@ static int identity(const uint8_t nonce[32], uint8_t o[CV_IDENTITY_MAX], size_t 
     return 0;
 }
 static cv_app_platform_t g_pf;
+static int cert_write(uint32_t at, const uint8_t *in, size_t n)
+{
+    static _Alignas(16) uint8_t b[CV_CERT_PART];
+    if (g_dev.certified == 1U || n > sizeof(b) || (at == 0U && flash_erase_page(FL_CERT) != 0)) { return -1; }
+    for (uint32_t i = 0U; i < n; i++) { if (((const uint8_t *)FL_CERT)[at + i] != 0xFFU) { return -1; } }   /* begin again with part 0 */
+    memcpy(b, in, n);
+    return flash_write(FL_CERT + at, b, n);
+}
 static int certify(const uint8_t cert[64])
 {
+    static const uint8_t ctx[] = "ColdVault device";
     uint8_t id[8], key[65], h[32];
     if (g_dev.certified == 1U || device_uid(id) != 0 || se050_identity_public(key) != 0 ||
         tagged("ColdVault device v1", id, 8U, key, 65U, h) != 0 ||
-        crypto_sign_ed25519_verify_detached(cert, h, 32U, cv_genuine_key) != 0) { return -1; }
+        crypto_sign_ed25519_verify_detached(cert, h, 32U, cv_genuine_key) != 0 ||
+        slh_verify(h, 32U, (const uint8_t *)FL_CERT, CV_CERT_SLH, ctx, sizeof(ctx) - 1U, cv_genuine_slh_key, &slh_dsa_sha2_128s) != 1) { return -1; }
     cv_device_t d = g_dev;
     memcpy(d.cert, cert, 64U);
     d.certified = 1U;
@@ -111,10 +126,15 @@ static cv_app_platform_t g_pf = {
 #ifdef CV_RELEASE
     .notice = NULL,
 #else
+#ifdef CV_ALARM_OFF
+    .notice = "TEST BUILD, ALARM OFF. Not locked, not for real money.",
+#else
     .notice = "DEVELOPMENT BUILD. Not locked, not for real money.",
 #endif
+#endif
     .radio = radio_power, .radio_send = radio_send, .radio_drop = radio_drop, .pairs_load = pairs_load, .pairs_save = pairs_save,
-    .enter_update = enter_update, .identity = identity, .certify = certify
+    .enter_update = enter_update, .identity = identity, .certify = certify,
+    .cert = (const uint8_t *)FL_CERT, .cert_write = cert_write
 };
 
 /* --------------------------------------------------------- plain screens */
@@ -207,11 +227,15 @@ int main(void)
     uint8_t probe[4];
     if (cv_platform_random(probe, 4U) != 0) { stop("The random generator failed."); }
 
+    g_pf.alarm = tamper_reason();
+    if (g_pf.alarm == NULL) { tamper_arm(); }          /* after an alarm only once unlocked: no endless restarts */
     int rc = store_load(STORE_DEVICE, &g_dev, sizeof(g_dev));
     if (rc < 0) { stop("The device keys are damaged."); }
     if (rc == 1) { memset(&g_dev, 0, sizeof(g_dev)); }
     if (g_dev.stage != 4U) { factory(); }
 #ifdef CV_RELEASE
+    /* Certified after it was sealed, so a certified unit that looks open is under attack. */
+    if (g_dev.certified == 1U && !flash_is_sealed()) { stop("This unit is no longer sealed. Do not use it."); }
     seal();
 #endif
     if (se050_open((const uint8_t (*)[16])g_dev.scp) != 0) { stop("Security chip SE050 failed its check."); }

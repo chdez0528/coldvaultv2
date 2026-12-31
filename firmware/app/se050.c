@@ -7,6 +7,8 @@
  *      by replacing it, not even with full control of the MCU.
  *   S  32 random bytes. Readable only in a session opened with U. Deleting S
  *      is how a wallet is erased.
+ *   BOX the encrypted seed. Same rules as S, so the main chip's flash holds no
+ *      copy of it, and this chip alone cannot decrypt it.
  */
 #include "cv_chips.h"
 #include "cv_entropy_bip39.h"
@@ -25,6 +27,8 @@ const uint8_t se050_factory_keys[3][16] = {
 
 #define ID_U(n) (0x43000000U | (((n) & 0x7FFFFFU) << 1))
 #define ID_S(n) (ID_U(n) | 1U)
+#define ID_BOX(n) (0x45000000U | ((n) & 0xFFFFFFU))
+#define BOX_MAX 128U
 #define KEY_VERSION 0x0BU
 
 static Se05xSession_t g_s;
@@ -184,12 +188,23 @@ out:
     return rc;
 }
 
-int se050_derive(uint32_t obj, const uint8_t *pin_key, size_t n, uint8_t out[32])
+/* One value under tag 0x41, short or long length form. */
+static int value(const uint8_t *r, size_t rn, uint8_t *out, size_t max, size_t *n)
 {
-    uint8_t q[6] = { 0x41U, 4U }, sid[8], v[5U + 18U], rd[5U + 10U], r[64];
-    size_t sn, rn;
+    size_t h = (rn >= 4U && r[1] == 0x82U) ? 4U : ((rn >= 3U && r[1] == 0x81U) ? 3U : 2U);
+    if (rn < h || r[0] != 0x41U || rn - h > max || r[h - 1U] != (uint8_t)(rn - h)) { return -1; }
+    memcpy(out, r + h, rn - h);
+    *n = rn - h;
+    return 0;
+}
+/* Opens a session with the PIN and reads one file in it. 1 = PIN refused. */
+static int read_with_pin(uint32_t obj, const uint8_t *pin_key, size_t n, uint32_t file, uint8_t *out, size_t len)
+{
+    uint8_t q[6] = { 0x41U, 4U }, sid[8], v[5U + 18U], rd[5U + 10U], r[BOX_MAX + 16U];
+    size_t sn, rn, got_len = 0U;
     int rc = -1;
     bool got = false;
+    if (len > BOX_MAX) { return -1; }
     put32(q + 2, ID_U(obj));
     /* No PIN has been sent yet, so a second try on a freshly reset chip costs nothing. */
     for (unsigned t = 0U; t < 2U && !got; t++) {
@@ -212,30 +227,65 @@ int se050_derive(uint32_t obj, const uint8_t *pin_key, size_t n, uint8_t out[32]
     }
 
     rd[0] = 0x80U; rd[1] = 0x02U; rd[2] = 0x00U; rd[3] = 0x00U; rd[4] = 10U;
-    rd[5] = 0x41U; rd[6] = 4U; put32(rd + 7, ID_S(obj)); rd[11] = 0x43U; rd[12] = 2U; rd[13] = 0U; rd[14] = 32U;
+    rd[5] = 0x41U; rd[6] = 4U; put32(rd + 7, file); rd[11] = 0x43U; rd[12] = 2U; rd[13] = 0U; rd[14] = (uint8_t)len;
     rn = sizeof(r);
-    s = in_session(sid, rd, sizeof(rd), r, &rn);
-    size_t h = (s == SM_OK && rn >= 4U && r[1] == 0x82U) ? 4U : 2U;
-    if (s == SM_OK && rn == h + 32U && r[0] == 0x41U && r[h - 1U] == 32U) {
-        rc = mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), r + h, 32U, pin_key, n, out);
-    }
+    if (in_session(sid, rd, sizeof(rd), r, &rn) == SM_OK && value(r, rn, out, len, &got_len) == 0 && got_len == len) { rc = 0; }
     cv_secure_zeroize(r, sizeof(r));
     const uint8_t cl[4] = { 0x80U, 0x04U, 0x00U, 0x1CU };
     if (in_session(sid, cl, 4U, NULL, NULL) != SM_OK) { g_open = false; }
-    return (rc == 0) ? 0 : -1;
+    return rc;
 }
-int se050_forget(uint32_t obj)
+int se050_derive(uint32_t obj, const uint8_t *pin_key, size_t n, uint8_t out[32])
+{
+    uint8_t s[32];
+    int rc = read_with_pin(obj, pin_key, n, ID_S(obj), s, sizeof(s));
+    if (rc == 0 && mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), s, 32U, pin_key, n, out) != 0) { rc = -1; }
+    cv_secure_zeroize(s, sizeof(s));
+    return rc;
+}
+int se050_box_put(uint32_t obj, const uint8_t *in, size_t len)
+{
+    uint8_t c[40U + BOX_MAX];
+    size_t p = 0U;
+    if (len == 0U || len > BOX_MAX || (len % 16U) != 0U || !ready()) { return -1; }
+    c[p++] = 0x11U; c[p++] = 18U;                      /* the same rules as for S; nobody may write it again */
+    p += policy(c + p, ID_U(obj), POLICY_OBJ_ALLOW_READ);
+    p += policy(c + p, 0U, POLICY_OBJ_ALLOW_DELETE);
+    c[p++] = 0x41U; c[p++] = 4U; put32(c + p, ID_BOX(obj)); p += 4U;
+    c[p++] = 0x43U; c[p++] = 2U; c[p++] = 0U; c[p++] = (uint8_t)len;
+    c[p++] = 0x44U;
+    if (len > 127U) { c[p++] = 0x81U; }
+    c[p++] = (uint8_t)len; memcpy(c + p, in, len); p += len;
+    return (send(0x80U, 0x01U, 0x06U, 0x00U, c, p, NULL, NULL) == SM_OK) ? 0 : -1;
+}
+int se050_box_get(uint32_t obj, const uint8_t *pin_key, size_t n, uint8_t *out, size_t len)
+{
+    /* Only after the PIN was accepted, so a second try cannot use one up. */
+    for (unsigned t = 0U; t < 2U; t++) {
+        int rc = read_with_pin(obj, pin_key, n, ID_BOX(obj), out, len);
+        if (rc == 0) { return 0; }
+        if (rc == 1) { break; }
+        g_open = false;
+    }
+    return -1;
+}
+static bool forget_one(uint32_t id)
 {
     uint8_t c[6] = { 0x41U, 4U }, r[8];
+    put32(c + 2, id);
     for (unsigned t = 0U; t < 3U; t++) {
         size_t rn = sizeof(r);
         if (!ready()) { continue; }
-        put32(c + 2, ID_S(obj));
         (void)send(0x80U, 0x04U, 0x00U, 0x28U, c, 6U, NULL, NULL);
         /* Believe only the chip's own answer that the object is gone. */
-        if (ready() && send(0x80U, 0x04U, 0x00U, 0x27U, c, 6U, r, &rn) == SM_OK && rn == 3U && r[0] == 0x41U && r[2] == 2U) { return 0; }
+        if (ready() && send(0x80U, 0x04U, 0x00U, 0x27U, c, 6U, r, &rn) == SM_OK && rn == 3U && r[0] == 0x41U && r[2] == 2U) { return true; }
     }
-    return -1;
+    return false;
+}
+int se050_forget(uint32_t obj)
+{
+    bool s = forget_one(ID_S(obj)), box = forget_one(ID_BOX(obj));    /* S first: without it the box is noise */
+    return (s && box) ? 0 : -1;
 }
 
 #define ID_IDENTITY 0x44000001U
@@ -252,15 +302,6 @@ int se050_identity_make(void)
     c[p++] = 0x41U; c[p++] = 4U; put32(c + p, ID_IDENTITY); p += 4U;
     c[p++] = 0x42U; c[p++] = 1U; c[p++] = 0x03U;       /* NIST P-256, key made by the chip */
     return (send(0x80U, 0x01U, 0x61U, 0x00U, c, p, NULL, NULL) == SM_OK) ? 0 : -1;
-}
-/* One value under tag 0x41, short or long length form. */
-static int value(const uint8_t *r, size_t rn, uint8_t *out, size_t max, size_t *n)
-{
-    size_t h = (rn >= 4U && r[1] == 0x82U) ? 4U : ((rn >= 3U && r[1] == 0x81U) ? 3U : 2U);
-    if (rn < h || r[0] != 0x41U || rn - h > max || r[h - 1U] != (uint8_t)(rn - h)) { return -1; }
-    memcpy(out, r + h, rn - h);
-    *n = rn - h;
-    return 0;
 }
 int se050_identity_public(uint8_t out[65])
 {

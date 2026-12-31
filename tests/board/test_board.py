@@ -1,11 +1,13 @@
 """End-to-end test of the images that go on the board. Usage: test_board.py <build/fw-dev>"""
-import os, sys, struct, subprocess, hashlib
+import os, re, sys, struct, subprocess, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from board import *
 D = sys.argv[1]; only = sys.argv[2:]
 def f(n): return os.path.join(D, n)
-IMG = open(f('coldvault-1.3.0-factory.bin'), 'rb').read()
-CVF = open(f('coldvault-1.3.0.cvf'), 'rb').read()
+VER = tuple(int(x) for x in re.findall(r'_(?:MAJOR|MINOR|PATCH) (\d+)U', open(os.path.join(HERE, '../../core/app/include/cv_version.h')).read())); V = '%d.%d.%d' % VER
+IMG = open(f(f'coldvault-{V}-factory.bin'), 'rb').read()
+CVF = open(f(f'coldvault-{V}.cvf'), 'rb').read()
+HDR = 9216                                  # firmware file header, both signatures in it
 def new(image=IMG, **k): return Board(image, f('boot.elf'), f('app.elf'), **k)
 L, OK, R = 1, 2, 3
 
@@ -86,7 +88,7 @@ def t_known_wallet_and_signing():
     b = new(); factory(b); restore(b, ABANDON, '8642')
     b.until(lambda: b.usb.mounted, 5000, 'USB to enumerate')
     assert b.usb.desc['8006000100001200'][8:12] == struct.pack('<HH', 0x1209, 0xC01D)
-    c, r = b.ask(1); assert c == 0x8001 and r[0] == 2 and r[1] & 0x87 == 6 and r[3:6] == b'\1\3\0', (c, r)
+    c, r = b.ask(1); assert c == 0x8001 and r[0] == 2 and r[1] & 0x87 == 6 and r[3:6] == bytes(VER), (c, r)
     c, r = b.ask(0x10, b'\0\2\0' + PATH_ETH); assert (c, r) == (0x8010, b'0x9858EfFD232B4033E47d90003D41EC34EcaEda94'), (c, r)
     c, r = b.ask(0x10, b'\0\3\0' + PATH_SOL); assert (c, r) == (0x8010, b'HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk'), (c, r)
     # send 0.01 ETH on Sepolia; every page must be seen before the hold counts
@@ -160,7 +162,15 @@ def t_identity(b):
     r = ask(); assert r[73] == 0
     k = ed25519.Ed25519PrivateKey.from_private_bytes(sh(b'ColdVault development certificate key, public on purpose'))
     assert b.ask(0x13, ed25519.Ed25519PrivateKey.generate().sign(sh(b'ColdVault device v1', r[:73])))[0] == 0xFFFF, 'certificate from a stranger'
-    cert = k.sign(sh(b'ColdVault device v1', r[:73])); c, m = b.ask(0x13, cert); assert c == 0x8013, (c, m)
+    d = sh(b'ColdVault device v1', r[:73]); cert = k.sign(d); assert b.ask(0x13, cert)[0] == 0xFFFF, 'certified without the SLH-DSA certificate'
+    subprocess.run([f('sign'), 'devcert-slh', d.hex(), f('cert')], check=True); slh = open(f('cert'), 'rb').read(); parts = [slh[i:i + 1024] for i in range(0, 7856, 1024)]
+    def store(ps): return [b.ask(0x14, bytes([i]) + p)[0] for i, p in enumerate(ps)] == [0x8014] * len(ps)
+    bad = list(parts); bad[4] = bytes(1024); assert store(bad) and b.ask(0x13, cert)[0] == 0xFFFF, 'certified with a damaged SLH-DSA certificate'
+    assert b.ask(0x14, b'\3' + parts[3])[0] == 0xFFFF, 'written over'
+    for x in (b'', b'\10', b'\0' + parts[0][:-1], b'\7' + parts[0]): assert b.ask(0x14, x)[0] == 0xFFFF, x[:1]
+    assert store(parts[:3]); b.power_on(); unlock(b, '8642'); b.want('Ready', 60000); assert store(parts)       # interrupted, then from the start
+    c, m = b.ask(0x13, cert); assert c == 0x8013, (c, m)
+    assert b''.join(b.ask(0x14, bytes([i]))[1] for i in range(8)) == slh; assert b.ask(0x14, b'\0' + parts[0])[0] == 0xFFFF, 'replaced after certification'
     assert b.ask(0x13, cert)[0] == 0xFFFF, 'certified twice'
     q = ask(); assert q[73] == 1 and q[74:138] == cert and q[8:73] == r[8:73]
     o = b.se.obj['44000001']; assert not any(p & (SE050.DELETE | 0x00100000 | 0x00080000) for _, p in o['policy']), 'the identity key could be replaced'
@@ -180,17 +190,18 @@ def t_dead_chip(b):
     b.power_on(); pin(b, '8642'); b.want('Ready', 60000); print('   a dead SE050 is reported and costs no PIN try; the wallet opens once it answers')
 
 def t_eight_wrong(b):
-    b.press(R); b.press(OK); u, s = [k for k, o in b.se.obj.items() if o['kind'] == 'pin'][0], [k for k, o in b.se.obj.items() if o['kind'] == 'file'][0]
+    b.press(R); b.press(OK); u, s = [k for k, o in b.se.obj.items() if o['kind'] == 'pin'][0], [k for k, o in b.se.obj.items() if o['kind'] == 'file']; assert len(s) == 2
     b.want('Enter PIN')
     for i in range(8):
         pin(b, '9191' if i % 2 else '2727')
         if i < 7: b.want(f'{7 - i} tries left', 60000); b.run((1000 << i) + 300)
     b.want('Device erased', 60000)
-    assert s not in b.se.obj, 'the secret is still in the SE050'
+    assert not any(k in b.se.obj for k in s), 'the secret or the encrypted seed is still in the SE050'
     assert u in b.se.obj and b.se.obj[u]['bad'] == 8, 'the PIN object must stay dead'
     assert bytes(b.flash[0xF0000:0xF4000]) == b'\xff' * 0x4000
     b.press(OK, 1700); b.want('New wallet'); w = create(b, '7410')
     assert len([o for o in b.se.obj.values() if o['kind'] == 'pin']) == 2, 'a new wallet must use a new PIN object'
+    assert len([o for o in b.se.obj.values() if o['kind'] == 'file']) == 2, 'files left behind'
     print('   eight wrong PINs erase flash and chip; a new wallet gets a fresh PIN object')
 
 def t_mistakes_then_right():

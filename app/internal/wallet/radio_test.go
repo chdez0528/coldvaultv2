@@ -3,8 +3,11 @@ package wallet
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/hkdf"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -113,7 +116,7 @@ func impostor(t *testing.T) string {
 		}
 		write(wire.Pair1, append(append([]byte{}, ds...), de...))
 		d := read()
-		if len(d) != 96 {
+		if len(d) != 96+mlkem.EncapsulationKeySize768 {
 			return
 		}
 		var ikm []byte
@@ -125,8 +128,13 @@ func impostor(t *testing.T) string {
 			s, _ := x.k.ECDH(pub)
 			ikm = append(ikm, s...)
 		}
-		k, _ := hkdf.Key(sha256.New, ikm, sum("ColdVault pair keys", d[:32], d[32:64], d[64:], ds, de), "ColdVault radio v1", 96)
-		write(wire.Pair2, k[64:])
+		ek, _ := mlkem.NewEncapsulationKey768(d[96:])
+		s, ct := ek.Encapsulate()
+		ikm = append(append(ikm, s...), make([]byte, 32)...)
+		k, _ := hkdf.Key(sha256.New, ikm, sum("ColdVault pair keys", d[:96], sum("", d[96:]), ds, de, sum("", ct)), "ColdVault radio v2", 96)
+		b, _ := aes.NewCipher(k[32:64])
+		g, _ := cipher.NewGCM(b)
+		write(wire.Pair2, append(append(ct, k[64:]...), g.Seal(nil, make([]byte, 12), make([]byte, 32), nil)...))
 		read()
 	}
 	go func() {
@@ -332,8 +340,8 @@ func TestEverythingByBluetooth(t *testing.T) {
 	if err := <-res; err != nil {
 		t.Fatal(err)
 	}
-	img := make([]byte, 4096)
-	copy(img, "CVF1")
+	img := make([]byte, 9216+3072)
+	copy(img, "CVF2")
 	img[20], img[21] = 0, 12
 	if err := s.Update(img); err == nil || !strings.Contains(err.Error(), "cable") {
 		t.Fatal(err)

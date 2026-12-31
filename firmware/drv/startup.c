@@ -42,6 +42,20 @@ __attribute__((naked, noreturn)) void Reset_Handler(void)
 {
     __asm volatile(
         "cpsid i                \n"
+#ifdef CV_BOOT
+        /* An alarm blocks SRAM2 and the backup registers until it is cleared, so that comes
+         * first: clocks and access on, note the flags, alarms off, session key gone. */
+        "ldr   r1, =0x46020C00  \n"                           /* RCC: PWR and RTC/TAMP clocks */
+        "ldr   r0, [r1, #0x94]  \n orr r0, r0, #4         \n str r0, [r1, #0x94] \n ldr r0, [r1, #0x94] \n"
+        "ldr   r0, [r1, #0xA8]  \n orr r0, r0, #0x200000  \n str r0, [r1, #0xA8] \n ldr r0, [r1, #0xA8] \n"
+        "ldr   r1, =0x46020800  \n movs r0, #1            \n str r0, [r1, #0x28] \n ldr r0, [r1, #0x28] \n"
+        "ldr   r1, =0x46007C00  \n ldr r2, [r1, #0x30]    \n movs r0, #0         \n"
+        "str   r0, [r1, #0x2C]  \n str r0, [r1, #0]       \n"
+        "mvn   r3, #0           \n str r3, [r1, #0x3C]    \n dsb                 \n"
+        "str   r0, [r1, #0x100] \n str r0, [r1, #0x104]   \n str r0, [r1, #0x108]\n str r0, [r1, #0x10C]\n"
+        "str   r0, [r1, #0x110] \n str r0, [r1, #0x114]   \n str r0, [r1, #0x118]\n str r0, [r1, #0x11C]\n"
+        "ldr   r1, =0x20000008  \n ldr r3, =0x504D4154    \n eor r3, r3, r2      \n str r2, [r1]        \n str r3, [r1, #4]\n"
+#endif
         "ldr   r1, =0x20000010  \n ldr r2, =0x20040000 \n movs r0, #0 \n"
         "1: str r0, [r1], #4    \n cmp r1, r2          \n blo 1b      \n"
         "ldr   r0, =_estack     \n msr msp, r0         \n"

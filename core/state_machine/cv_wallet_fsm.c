@@ -9,6 +9,8 @@
 #include <string.h>
 
 #include "cv_board.h"
+#include "cv_coin_util.h"
+#include "mbedtls/sha256.h"
 
 #define CV_BASE_REVIEW_PAGES    (4U)
 
@@ -117,8 +119,9 @@ void cv_fsm_lock_and_wipe_ram(cv_wallet_fsm_t *fsm)
     if (fsm == NULL) {
         return;
     }
-    cv_secure_zeroize(fsm->session_seed, sizeof(fsm->session_seed));
+    cv_session_drop(&fsm->session);
     fsm->seed_loaded = false;
+    fsm->hidden = false;
     fsm_clear_pending_tx(fsm);
     cv_pin_matrix_zeroize(&fsm->pin_matrix);
     cv_seed_verify_zeroize(&fsm->seed_verify);
@@ -135,6 +138,23 @@ void cv_fsm_lock_and_wipe_ram(cv_wallet_fsm_t *fsm)
     }
 }
 
+/** Opens the vault and keeps the secret encrypted from the first moment. */
+static cv_vault_err_t fsm_unlock(cv_wallet_fsm_t *fsm, const char *pin, size_t pin_len, uint32_t *remaining, uint32_t *backoff_ms)
+{
+    cv_secret_t sec;
+    memset(&sec, 0, sizeof(sec));
+    cv_vault_err_t rc = cv_vault_unlock(pin, pin_len, &sec, remaining, backoff_ms);
+    if (rc == CV_VAULT_OK && !cv_session_seal(&fsm->session, &sec)) { rc = CV_VAULT_ERR_CRYPTO_FAIL; }
+    cv_secure_zeroize(&sec, sizeof(sec));
+    return rc;
+}
+
+/** Ties the approved payment to the one that was shown, whatever happens to RAM in between. */
+static bool fsm_tx_digest(const cv_wallet_fsm_t *fsm, uint8_t out[32])
+{
+    return mbedtls_sha256((const uint8_t *)&fsm->pending_tx, sizeof(fsm->pending_tx), out, 0) == 0;
+}
+
 static void fsm_execute_signing(cv_wallet_fsm_t *fsm, uint64_t now_ms, uint32_t hold_duration_ms)
 {
     /* Hardened fault-injection double-check on all signing preconditions */
@@ -146,7 +166,7 @@ static void fsm_execute_signing(cv_wallet_fsm_t *fsm, uint64_t now_ms, uint32_t 
          (fsm->pending_summary.warning_flags & CV_WARN_BLIND_SIGN_BLOCKED) == 0U)
             ? CV_FI_TRUE
             : CV_FI_FALSE;
-    cv_fi_barrier();
+    cv_fi_delay();
     volatile uint32_t ok_2 =
         (fsm->seed_loaded &&
          fsm->pending_adapter != NULL &&
@@ -156,7 +176,10 @@ static void fsm_execute_signing(cv_wallet_fsm_t *fsm, uint64_t now_ms, uint32_t 
             ? CV_FI_TRUE
             : CV_FI_FALSE;
 
-    if (ok_1 != CV_FI_TRUE || ok_2 != CV_FI_TRUE) {
+    uint8_t digest[32];
+    bool same = fsm_tx_digest(fsm, digest) && cv_ct_memcmp(digest, fsm->pending_digest, sizeof(digest)) == 0;
+
+    if (ok_1 != CV_FI_TRUE || ok_2 != CV_FI_TRUE || !same) {
         fsm_clear_pending_tx(fsm);
         fsm->state = CV_STATE_IDLE;
         if (fsm->cb != NULL && fsm->cb->host_send_error != NULL) {
@@ -169,16 +192,24 @@ static void fsm_execute_signing(cv_wallet_fsm_t *fsm, uint64_t now_ms, uint32_t 
     fsm->state = CV_STATE_SIGNING;
     fsm_notify_ui(fsm, "Signing...");
 
-    cv_hd_key_t ephemeral_key;
+    cv_hd_key_t ephemeral_key, again;
     uint8_t signature[CV_MAX_SIG_LEN];
     size_t sig_len = sizeof(signature);
 
-    cv_crypto_err_t derr = cv_hd_derive_path(
-        fsm->session_seed,
-        fsm->pending_adapter->curve,
-        fsm->pending_tx.path,
-        fsm->pending_tx.path_len,
-        &ephemeral_key);
+    /* Derived twice: a key bent by a glitch must never sign. */
+    memset(&ephemeral_key, 0, sizeof(ephemeral_key));
+    memset(&again, 0, sizeof(again));
+    cv_crypto_err_t derr = cv_fsm_derive(fsm, fsm->pending_adapter->curve, fsm->pending_tx.path, fsm->pending_tx.path_len, &ephemeral_key);
+    cv_fi_delay();
+    if (derr == CV_CRYPTO_OK) {
+        derr = cv_fsm_derive(fsm, fsm->pending_adapter->curve, fsm->pending_tx.path, fsm->pending_tx.path_len, &again);
+    }
+    if (derr == CV_CRYPTO_OK && (cv_ct_memcmp(ephemeral_key.privkey, again.privkey, sizeof(again.privkey)) != 0 ||
+                                 cv_ct_memcmp(ephemeral_key.chain_code, again.chain_code, sizeof(again.chain_code)) != 0 ||
+                                 cv_ct_memcmp(ephemeral_key.right, again.right, sizeof(again.right)) != 0)) {
+        derr = CV_CRYPTO_ERR_DERIVE_FAIL;
+    }
+    cv_hd_key_zeroize(&again);
 
     if (derr != CV_CRYPTO_OK) {
         cv_hd_key_zeroize(&ephemeral_key);
@@ -282,10 +313,10 @@ void cv_fsm_handle_event(cv_wallet_fsm_t *fsm, const cv_fsm_event_t *evt)
             if (evt->type == CV_EVT_PIN_SUBMIT && evt->data.pin_input.pin != NULL) {
                 uint32_t remaining = 0U;
                 uint32_t backoff_ms = 0U;
-                cv_vault_err_t verr = cv_vault_unlock(
+                cv_vault_err_t verr = fsm_unlock(
+                    fsm,
                     evt->data.pin_input.pin,
                     evt->data.pin_input.pin_len,
-                    fsm->session_seed,
                     &remaining,
                     &backoff_ms);
 
@@ -295,7 +326,7 @@ void cv_fsm_handle_event(cv_wallet_fsm_t *fsm, const cv_fsm_event_t *evt)
                     fsm->state = CV_STATE_IDLE;
                     fsm_notify_ui(fsm, "Unlocked - Ready");
                 } else if (verr == CV_VAULT_ERR_WIPED) {
-                    cv_secure_zeroize(fsm->session_seed, sizeof(fsm->session_seed));
+                    cv_session_drop(&fsm->session);
                     fsm->seed_loaded = false;
                     fsm->state = CV_STATE_WIPED;
                     fsm_notify_ui(fsm, "WIPED after 8 failed PINs");
@@ -333,7 +364,7 @@ void cv_fsm_handle_event(cv_wallet_fsm_t *fsm, const cv_fsm_event_t *evt)
                 memset(&summary, 0, sizeof(summary));
                 if (adapter->parse_keyed != NULL) {
                     cv_hd_key_t account;
-                    if (cv_hd_derive_path(fsm->session_seed, adapter->curve, req->path, req->path_len, &account) == CV_CRYPTO_OK) {
+                    if (cv_fsm_derive(fsm, adapter->curve, req->path, req->path_len, &account) == CV_CRYPTO_OK) {
                         perr = adapter->parse_keyed(&account, req->raw_tx, req->raw_tx_len, &summary);
                     }
                     cv_hd_key_zeroize(&account);
@@ -359,6 +390,10 @@ void cv_fsm_handle_event(cv_wallet_fsm_t *fsm, const cv_fsm_event_t *evt)
                 fsm->review_total_pages  = (uint8_t)(CV_BASE_REVIEW_PAGES + fsm->pending_summary.extra_line_count);
                 fsm->highest_page_viewed = 0U;
                 fsm->all_fields_viewed   = false;
+                if (!fsm_tx_digest(fsm, fsm->pending_digest)) {
+                    fsm_clear_pending_tx(fsm);
+                    break;
+                }
                 fsm->state               = CV_STATE_REVIEW_TX;
 
                 fsm_render_review(fsm);
@@ -397,7 +432,7 @@ void cv_fsm_handle_event(cv_wallet_fsm_t *fsm, const cv_fsm_event_t *evt)
                      evt->data.hold_duration_ms >= CV_BTN_CONFIRM_HOLD_MS)
                         ? CV_FI_TRUE
                         : CV_FI_FALSE;
-                cv_fi_barrier();
+                cv_fi_delay();
                 volatile uint32_t confirm_2 =
                     (fsm->all_fields_viewed &&
                      evt->data.hold_duration_ms >= CV_BTN_CONFIRM_HOLD_MS)
@@ -425,6 +460,67 @@ void cv_fsm_handle_event(cv_wallet_fsm_t *fsm, const cv_fsm_event_t *evt)
             }
             break;
     }
+}
+
+cv_crypto_err_t cv_fsm_derive(const cv_wallet_fsm_t *fsm, cv_curve_t curve, const uint32_t *path, size_t path_len, cv_hd_key_t *out)
+{
+    cv_secret_t sec;
+    cv_crypto_err_t rc = CV_CRYPTO_ERR_DERIVE_FAIL;
+    if (fsm == NULL || out == NULL) { return CV_CRYPTO_ERR_INVALID_ARG; }
+    if (fsm->seed_loaded && cv_session_open(&fsm->session, &sec)) {
+        rc = cv_hd_derive_path(sec.seed, curve, path, path_len, out);
+    }
+    cv_secure_zeroize(&sec, sizeof(sec));
+    if (rc != CV_CRYPTO_OK) { cv_hd_key_zeroize(out); }
+    return rc;
+}
+
+bool cv_fsm_can_use_passphrase(const cv_wallet_fsm_t *fsm)
+{
+    cv_secret_t sec;
+    bool ok = fsm != NULL && fsm->state == CV_STATE_IDLE && fsm->seed_loaded && !fsm->hidden &&
+              cv_session_open(&fsm->session, &sec) && (sec.entropy_len == 16U || sec.entropy_len == 32U);
+    cv_secure_zeroize(&sec, sizeof(sec));
+    return ok;
+}
+
+bool cv_fsm_open_passphrase(cv_wallet_fsm_t *fsm, char *pass, size_t size, uint8_t code[4], uint64_t now_ms)
+{
+    static const uint32_t path[5] = { 44U | CV_BIP32_HARDENED, 60U | CV_BIP32_HARDENED, CV_BIP32_HARDENED, 0U, 0U };
+    static const char tag[] = "ColdVault wallet code v1";
+    cv_secret_t sec, next;
+    char words[CV_BIP39_MAX_MNEMONIC_LEN];
+    cv_hd_key_t k;
+    uint8_t pub[33U + sizeof(tag)], h[32];
+    bool ok = pass != NULL && size > 1U && pass[size - 1U] == '\0' && pass[0] != '\0' && code != NULL && cv_fsm_can_use_passphrase(fsm);
+    memset(&sec, 0, sizeof(sec));
+    memset(&next, 0, sizeof(next));
+    ok = ok && cv_session_open(&fsm->session, &sec) &&
+         cv_bip39_generate_mnemonic(sec.entropy, sec.entropy_len, words, sizeof(words)) == CV_CRYPTO_OK;
+    /* The words must lead to the seed in use; then the same words with the passphrase. */
+    ok = ok && cv_bip39_mnemonic_to_seed(words, "", next.seed) == CV_CRYPTO_OK && cv_ct_memcmp(next.seed, sec.seed, sizeof(sec.seed)) == 0 &&
+         cv_bip39_mnemonic_to_seed(words, pass, next.seed) == CV_CRYPTO_OK && cv_ct_memcmp(next.seed, sec.seed, sizeof(sec.seed)) != 0;
+    if (pass != NULL) { cv_secure_zeroize(pass, size); }
+    cv_secure_zeroize(words, sizeof(words));
+    cv_secure_zeroize(&sec, sizeof(sec));
+    /* The entropy stays out of the new session: it belongs to the normal wallet too. */
+    if (ok) {
+        ok = cv_hd_derive_path(next.seed, CV_CURVE_SECP256K1, path, 5U, &k) == CV_CRYPTO_OK && cv_secp_pub(&k, pub, NULL);
+        memcpy(pub + 33U, tag, sizeof(tag));
+        cv_keccak256(pub, sizeof(pub), h);
+        cv_hd_key_zeroize(&k);
+        if (!ok || !cv_session_seal(&fsm->session, &next)) {
+            ok = false;
+            cv_secure_zeroize(&next, sizeof(next));
+            cv_fsm_lock_and_wipe_ram(fsm);
+        } else {
+            memcpy(code, h, 4U);
+            fsm->hidden = true;
+            fsm->last_activity_ms = now_ms;
+        }
+    }
+    cv_secure_zeroize(&next, sizeof(next));
+    return ok;
 }
 
 /* =========================================================================
@@ -660,14 +756,19 @@ cv_vault_err_t cv_fsm_pin_matrix_submit(
             fsm_notify_ui(fsm, "PIN Mismatch - Try Again");
             ret = CV_VAULT_ERR_WRONG_PIN;
         } else {
-            uint8_t master_seed[CV_BIP39_SEED_LEN];
-            if (cv_bip39_mnemonic_to_seed(fsm->onboarding_mnemonic, "", master_seed) != CV_CRYPTO_OK) {
-                cv_memzero(master_seed, sizeof(master_seed));
+            cv_secret_t secret;
+            memset(&secret, 0, sizeof(secret));
+            secret.entropy_len = (uint8_t)cv_bip39_entropy(fsm->onboarding_mnemonic, secret.entropy);
+            if (secret.entropy_len == 0U || cv_bip39_mnemonic_to_seed(fsm->onboarding_mnemonic, "", secret.seed) != CV_CRYPTO_OK) {
+                cv_memzero(&secret, sizeof(secret));
                 ret = CV_VAULT_ERR_CRYPTO_FAIL;
             } else {
-                ret = cv_vault_provision(decoded_pin, pos_len, master_seed);
+                ret = cv_vault_provision(decoded_pin, pos_len, &secret);
+                if (ret == CV_VAULT_OK && !cv_session_seal(&fsm->session, &secret)) {
+                    (void)cv_vault_wipe();             /* nothing half finished: the words are still there to retry */
+                    ret = CV_VAULT_ERR_CRYPTO_FAIL;
+                }
                 if (ret == CV_VAULT_OK) {
-                    memcpy(fsm->session_seed, master_seed, CV_BIP39_SEED_LEN);
                     fsm->seed_loaded      = true;
                     fsm->last_activity_ms = now_ms;
                     fsm->setup_flow.pin_set = true;
@@ -676,7 +777,7 @@ cv_vault_err_t cv_fsm_pin_matrix_submit(
                     fsm_wipe_onboarding_secrets(fsm);
                     fsm_notify_ui(fsm, "Setup Complete - Wallet Ready");
                 }
-                cv_memzero(master_seed, sizeof(master_seed));
+                cv_memzero(&secret, sizeof(secret));
             }
         }
     } else if (purpose == CV_PIN_PURPOSE_UNLOCK) {
@@ -685,7 +786,7 @@ cv_vault_err_t cv_fsm_pin_matrix_submit(
         } else {
             uint32_t rem = 0U;
             uint32_t backoff = 0U;
-            ret = cv_vault_unlock(decoded_pin, pos_len, fsm->session_seed, &rem, &backoff);
+            ret = fsm_unlock(fsm, decoded_pin, pos_len, &rem, &backoff);
             if (remaining_out != NULL) {
                 *remaining_out = rem;
             }
@@ -698,7 +799,7 @@ cv_vault_err_t cv_fsm_pin_matrix_submit(
                 fsm->state            = CV_STATE_IDLE;
                 fsm_notify_ui(fsm, "Unlocked - Ready");
             } else if (ret == CV_VAULT_ERR_WIPED) {
-                cv_secure_zeroize(fsm->session_seed, sizeof(fsm->session_seed));
+                cv_session_drop(&fsm->session);
                 fsm->seed_loaded = false;
                 fsm->state       = CV_STATE_WIPED;
                 fsm_notify_ui(fsm, "WIPED after 8 failed PINs");

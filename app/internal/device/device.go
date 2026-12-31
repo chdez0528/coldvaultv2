@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"coldvault/app/internal/simdev"
+	"coldvault/app/internal/slh"
 	"coldvault/app/internal/wire"
 )
 
@@ -311,7 +312,34 @@ func (d *Device) Previous(first bool, vout uint32, tx []byte) error {
 func (d *Device) Identity(nonce []byte) ([]byte, error) {
 	return d.do(wire.Msg{Cmd: wire.Identity, Data: nonce}, 10*time.Second)
 }
-func (d *Device) Certify(cert []byte) error {
+
+const certPart = 1024 // see cv_app.h
+
+// Certificate reads the maker's SLH-DSA certificate, which is empty (0xFF) before
+// the device is certified.
+func (d *Device) Certificate() ([]byte, error) {
+	var c []byte
+	for i := 0; len(c) < slh.Size; i++ {
+		b, err := d.do(wire.Msg{Cmd: wire.CertPart, Data: []byte{byte(i)}}, 10*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		if len(b) != min(certPart, slh.Size-len(c)) {
+			return nil, errors.New("the device sent a damaged certificate")
+		}
+		c = append(c, b...)
+	}
+	return c, nil
+}
+
+// Certify stores both certificates for good. The device checks them first.
+func (d *Device) Certify(cert, slhCert []byte) error {
+	for i := 0; i*certPart < len(slhCert); i++ {
+		b := append([]byte{byte(i)}, slhCert[i*certPart:min((i+1)*certPart, len(slhCert))]...)
+		if _, err := d.do(wire.Msg{Cmd: wire.CertPart, Data: b}, 10*time.Second); err != nil {
+			return err
+		}
+	}
 	_, err := d.do(wire.Msg{Cmd: wire.Certify, Data: cert}, 10*time.Second)
 	return err
 }

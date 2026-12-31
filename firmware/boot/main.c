@@ -24,7 +24,8 @@
 #define RED   0xF9A6U
 #define GREEN 0x4EE9U
 #define CMD_PING   0x0001U
-#define CMD_BEGIN  0x0040U          /* 1024-byte header -> ok once confirmed on the device */
+#define CMD_HEADER 0x0043U          /* u32 offset, part of the 9216-byte header, in order */
+#define CMD_BEGIN  0x0040U          /* header complete -> ok once confirmed on the device */
 #define CMD_CHUNK  0x0041U          /* u32 offset, data (multiple of 16) */
 #define CMD_COMMIT 0x0042U
 #define CMD_ERROR  0xFFFFU
@@ -98,7 +99,7 @@ static struct {
     cv_wire_reasm_t rx;
     _Alignas(16) uint8_t header[IMG_HDR];
     bool confirm, receiving, commit, done;
-    uint32_t next, size, shown, last;
+    uint32_t next, size, shown, last, head;
 } U;
 
 static void reply(uint16_t cmd, const uint8_t *d, size_t n)
@@ -115,6 +116,7 @@ static void fail(const char *why)
     b[0] = 0xFFU;
     memcpy(b + 1, why, n);
     U.confirm = U.receiving = U.commit = false;
+    U.head = 0U;
     reply(CMD_ERROR, b, n + 1U);
     screen("Update refused", RED, why, "hold < to restart");
 }
@@ -130,11 +132,22 @@ static void message(const cv_wire_msg_t *m)
         /* Same shape as the app's answer; bit 7 says "update screen". */
         const uint8_t r[14] = { 2U, 0x80U, 0U, (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v };
         reply(CMD_PING | 0x8000U, r, sizeof(r));
+    } else if (m->cmd_id == CMD_HEADER) {
+        if (U.confirm || U.commit) { fail("Busy"); return; }
+        if (n < 5U) { fail("Unexpected data"); return; }
+        uint32_t off = ((uint32_t)d[0] << 24) | ((uint32_t)d[1] << 16) | ((uint32_t)d[2] << 8) | d[3];
+        size_t len = n - 4U;
+        U.receiving = false;
+        if (off == 0U) { U.head = 0U; }
+        if (off != U.head || len > IMG_HDR - off) { fail("Data out of order"); return; }
+        memcpy(U.header + off, d + 4, len);
+        U.head += (uint32_t)len;
+        reply(CMD_HEADER | 0x8000U, NULL, 0U);
     } else if (m->cmd_id == CMD_BEGIN) {
         if (U.confirm || U.commit) { fail("Busy"); return; }
-        if (n != IMG_HDR) { fail("Not a ColdVault firmware file."); return; }
+        if (n != 0U || U.head != IMG_HDR) { fail("Not a ColdVault firmware file."); return; }
         U.receiving = false;
-        memcpy(U.header, d, IMG_HDR);
+        U.head = 0U;
         const cv_image_header_t *h = (const cv_image_header_t *)U.header;
         if (image_header_ok(h, 0U) != CV_FI_TRUE) { fail("This firmware is not signed by the maker."); return; }
         if (h->version < floor_get()) { fail("This firmware is too old for this device."); return; }
@@ -183,7 +196,8 @@ static void accept(void)
 {
     U.confirm = false;
     screen("Update", AMBER, "Receiving. The old version stays until the new one is checked.", NULL);
-    if (flash_erase_page(FL_STAGE) != 0) { fail("Flash error"); return; }
+    /* The header and the start of the code share the second page. */
+    for (uint32_t a = FL_STAGE; a < FL_STAGE + IMG_HDR; a += FL_PAGE) { if (flash_erase_page(a) != 0) { fail("Flash error"); return; } }
     U.size = ((const cv_image_header_t *)U.header)->size;
     U.next = 0U; U.shown = 0U; U.receiving = true; U.last = sys_ms();
     reply(CMD_BEGIN | 0x8000U, NULL, 0U);
@@ -237,13 +251,14 @@ int main(void)
     flag[0] = 0U; flag[1] = 0U;
     sys_init();
     board_init();
+    (void)rng_init();                                  /* only times the double checks: without it they still run */
     sys_delay_ms(5U);
     bool key = buttons_read() == CV_BTN_SW3;
     uint32_t floor = floor_get();
 
     if (!asked && !key) {
         if (image_ok(FL_APP, floor) == CV_FI_TRUE) {
-            cv_fi_barrier();
+            cv_fi_delay();
             if (image_ok(FL_APP, floor) == CV_FI_TRUE) { start_app(); }
         }
         /* The app is broken but a complete, confirmed update is waiting: finish it. */

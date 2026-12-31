@@ -94,19 +94,21 @@ typedef struct {
 
 /**
  * @brief ColdVault FSM runtime context.
- *        session_seed is held ONLY while unlocked and wiped on lock/timeout/wipe.
+ *        The seed is held ONLY while unlocked, encrypted, and wiped on lock/timeout/wipe.
  */
 typedef struct {
     cv_wallet_state_t        state;
     const cv_fsm_callbacks_t *cb;
 
     /* Session state (wiped whenever leaving IDLE/REVIEW_TX/SIGNING) */
-    uint8_t                  session_seed[CV_BIP39_SEED_LEN];
+    cv_session_t             session;              /**< Encrypted; opened only inside one operation */
+    bool                     hidden;               /**< A passphrase wallet is open */
     bool                     seed_loaded;
     uint64_t                 last_activity_ms;
 
     /* Active transaction review state */
     cv_tx_request_t          pending_tx;
+    uint8_t                  pending_digest[32];
     cv_clear_sign_summary_t  pending_summary;
     const cv_coin_adapter_t *pending_adapter;
     uint64_t                 review_started_ms;
@@ -140,6 +142,19 @@ void cv_fsm_handle_event(cv_wallet_fsm_t *fsm, const cv_fsm_event_t *evt);
  * @brief Immediately zeroize all in-RAM seed and pending TX buffers and lock.
  */
 void cv_fsm_lock_and_wipe_ram(cv_wallet_fsm_t *fsm);
+
+/** Derive a key of the open wallet. The seed is decrypted only for this call. Wipe the result. */
+cv_crypto_err_t cv_fsm_derive(const cv_wallet_fsm_t *fsm, cv_curve_t curve, const uint32_t *path, size_t path_len, cv_hd_key_t *out);
+
+/** True in the normal wallet, if it was set up by firmware 1.4 or later. */
+bool cv_fsm_can_use_passphrase(const cv_wallet_fsm_t *fsm);
+
+/**
+ * Switch from the normal wallet to the one behind a BIP-39 passphrase, until the
+ * device locks. Always wipes pass (size bytes, NUL-terminated). code identifies the
+ * wallet, so that a person can tell a typing mistake from the right one.
+ */
+bool cv_fsm_open_passphrase(cv_wallet_fsm_t *fsm, char *pass, size_t size, uint8_t code[4], uint64_t now_ms);
 
 
 /** @brief Abandon first-time setup and wipe the words and PIN from RAM. */
