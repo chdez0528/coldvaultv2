@@ -16,6 +16,7 @@ const (
 	Account  = 0x0011
 	Identity = 0x0012
 	Certify  = 0x0013
+	CertPart = 0x0014
 	Previous = 0x0021
 	Sign     = 0x0020
 	Lock     = 0x0030

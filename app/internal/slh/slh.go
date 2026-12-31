@@ -19,6 +19,8 @@ const (
 	secret   = 64
 	Firmware = "ColdVault firmware" // what a signature is for, see cv_image.h
 
+	Device = "ColdVault device"
+
 	mark = "slh-dsa-sha2-128s " // so that no other key file is taken for this one
 )
 

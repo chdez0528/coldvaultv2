@@ -7,7 +7,8 @@
 //	coldvault-sign compare <release_key.c | dev> <release_slh_key.c | dev> <released file> <boot.bin> <code.bin> <major.minor.patch>
 //	coldvault-sign pack <boot.bin> <file.cvf> <factory.bin>
 //	coldvault-sign genuine-key <private key file> <genuine_key.c> <maker.pub>
-//	coldvault-sign certify <private key file | dev>     (device connected by USB)
+//	coldvault-sign genuine-key-slh <private key file> <genuine_slh_key.c> <maker-slh.pub>
+//	coldvault-sign certify <private key file | dev> <slh private key file | dev>     (device connected by USB)
 //
 // Firmware carries two signatures, and a device wants both: Ed25519, and SLH-DSA
 // (FIPS 205), which is meant to hold against quantum computers.
@@ -59,6 +60,9 @@ func keyC(pub []byte) string {
 }
 func slhC(pub []byte) string {
 	return cArray(pub, "SLH-DSA-SHA2-128s. The bootloader runs only what this key signed as well.", "cv_release_slh_key")
+}
+func genuineSLHC(pub []byte) string {
+	return cArray(pub, "SLH-DSA-SHA2-128s. Certifies device identities as well.", "cv_genuine_slh_key")
 }
 func genuineC(pub []byte) string {
 	return cArray(pub, "Certifies device identities. Not the update key.", "cv_genuine_key")
@@ -118,11 +122,17 @@ func privateSLH(f string) (*slh.Private, error) {
 }
 
 // certify signs the identity of the one device that is plugged in.
-func certify(f string) error {
-	k := genuine.DevKey()
+func certify(f, f2 string) error {
+	k, k2 := genuine.DevKey(), genuine.DevKeySLH()
+	if (f == "dev") != (f2 == "dev") {
+		return errors.New("use dev for both keys or for neither")
+	}
 	if f != "dev" {
 		var err error
 		if k, err = private(f); err != nil {
+			return err
+		}
+		if k2, err = privateSLH(f2); err != nil {
 			return err
 		}
 	}
@@ -140,20 +150,20 @@ func certify(f string) error {
 	if err != nil {
 		return err
 	}
-	c, err := genuine.Certify(k, r, n)
+	c, c2, err := genuine.Certify(k, k2, r, n)
 	if err != nil {
 		return err
 	}
 	if r[73] == 1 {
 		return errors.New("this device already has a certificate")
 	}
-	if err := d.Certify(c); err != nil {
+	if err := d.Certify(c, c2); err != nil {
 		return err
 	}
 	if r, err = d.Identity(n); err != nil {
 		return err
 	}
-	if _, err := genuine.Check(k.Public().(ed25519.PublicKey), r, n); err != nil {
+	if _, err := genuine.Check(k.Public().(ed25519.PublicKey), k2.Public(), r, n, d.Certificate); err != nil {
 		return err
 	}
 	fmt.Printf("device %x certified\n", r[:8])
@@ -321,7 +331,7 @@ func run(a []string) error {
 			return os.WriteFile(a[2], []byte(genuineC(pub)), 0o644)
 		}
 		return os.WriteFile(a[2], []byte(keyC(pub)), 0o644)
-	case len(a) == 3 && a[0] == "keygen-slh":
+	case len(a) == 3 && a[0] == "keygen-slh", len(a) == 4 && a[0] == "genuine-key-slh":
 		if _, err := os.Stat(a[2]); err == nil {
 			return errors.New(a[2] + " exists already: a key was made before")
 		}
@@ -339,9 +349,27 @@ func run(a []string) error {
 		if err != nil {
 			return err
 		}
+		if a[0] == "genuine-key-slh" {
+			if err := os.WriteFile(a[3], []byte(hex.EncodeToString(k.Public())+"\n"), 0o644); err != nil {
+				return err
+			}
+			return os.WriteFile(a[2], []byte(genuineSLHC(k.Public())), 0o644)
+		}
 		return os.WriteFile(a[2], []byte(slhC(k.Public())), 0o644)
-	case len(a) == 2 && a[0] == "certify":
-		return certify(a[1])
+	case len(a) == 3 && a[0] == "certify":
+		return certify(a[1], a[2])
+	case len(a) == 2 && a[0] == "devgenuine-slh":
+		return os.WriteFile(a[1], []byte(genuineSLHC(genuine.DevKeySLH().Public())), 0o644)
+	case len(a) == 3 && a[0] == "devcert-slh": // for tests/board: the public key signs a digest
+		h, err := hex.DecodeString(a[1])
+		if err != nil {
+			return err
+		}
+		s, err := genuine.DevKeySLH().Sign(slh.Device, h)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(a[2], s, 0o644)
 	case len(a) == 2 && a[0] == "devgenuine":
 		return os.WriteFile(a[1], []byte(genuineC(genuine.DevKey().Public().(ed25519.PublicKey))), 0o644)
 	case len(a) == 2 && a[0] == "devkey":
@@ -406,7 +434,7 @@ func run(a []string) error {
 		fmt.Printf("good signatures, version %d.%d.%d\n", b[14], b[13], b[12])
 		return nil
 	}
-	return errors.New("usage: coldvault-sign keygen <private> <release_key.c> | keygen-slh <private> <release_slh_key.c> | sign <private|dev> <slh private|dev> <code.bin> <version> <floor> <out.cvf> | check <release_key.c|dev> <release_slh_key.c|dev> <file.cvf> | compare <release_key.c|dev> <release_slh_key.c|dev> <released file> <boot.bin> <code.bin> <version> | pack <boot.bin> <file.cvf> <factory.bin> | genuine-key <private> <genuine_key.c> <maker.pub> | certify <private|dev>")
+	return errors.New("usage: coldvault-sign keygen <private> <release_key.c> | keygen-slh <private> <release_slh_key.c> | sign <private|dev> <slh private|dev> <code.bin> <version> <floor> <out.cvf> | check <release_key.c|dev> <release_slh_key.c|dev> <file.cvf> | compare <release_key.c|dev> <release_slh_key.c|dev> <released file> <boot.bin> <code.bin> <version> | pack <boot.bin> <file.cvf> <factory.bin> | genuine-key <private> <genuine_key.c> <maker.pub> | genuine-key-slh <private> <genuine_slh_key.c> <maker-slh.pub> | certify <private|dev> <slh private|dev>")
 }
 
 func main() {

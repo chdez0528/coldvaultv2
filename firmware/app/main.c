@@ -9,9 +9,11 @@
 #include "cv_radio.h"
 #include "cv_wallet_fsm.h"
 #include "mbedtls/sha256.h"
+#include "slh_dsa.h"
 #include <sodium/crypto_sign_ed25519.h>
 
 extern const uint8_t cv_genuine_key[32];   /* certifies identities; not the update key */
+extern const uint8_t cv_genuine_slh_key[32];
 
 #define WHITE 0xFFFFU
 #define AMBER 0xFD20U
@@ -90,12 +92,22 @@ static int identity(const uint8_t nonce[32], uint8_t o[CV_IDENTITY_MAX], size_t 
     return 0;
 }
 static cv_app_platform_t g_pf;
+static int cert_write(uint32_t at, const uint8_t *in, size_t n)
+{
+    static _Alignas(16) uint8_t b[CV_CERT_PART];
+    if (g_dev.certified == 1U || n > sizeof(b) || (at == 0U && flash_erase_page(FL_CERT) != 0)) { return -1; }
+    for (uint32_t i = 0U; i < n; i++) { if (((const uint8_t *)FL_CERT)[at + i] != 0xFFU) { return -1; } }   /* begin again with part 0 */
+    memcpy(b, in, n);
+    return flash_write(FL_CERT + at, b, n);
+}
 static int certify(const uint8_t cert[64])
 {
+    static const uint8_t ctx[] = "ColdVault device";
     uint8_t id[8], key[65], h[32];
     if (g_dev.certified == 1U || device_uid(id) != 0 || se050_identity_public(key) != 0 ||
         tagged("ColdVault device v1", id, 8U, key, 65U, h) != 0 ||
-        crypto_sign_ed25519_verify_detached(cert, h, 32U, cv_genuine_key) != 0) { return -1; }
+        crypto_sign_ed25519_verify_detached(cert, h, 32U, cv_genuine_key) != 0 ||
+        slh_verify(h, 32U, (const uint8_t *)FL_CERT, CV_CERT_SLH, ctx, sizeof(ctx) - 1U, cv_genuine_slh_key, &slh_dsa_sha2_128s) != 1) { return -1; }
     cv_device_t d = g_dev;
     memcpy(d.cert, cert, 64U);
     d.certified = 1U;
@@ -114,7 +126,8 @@ static cv_app_platform_t g_pf = {
     .notice = "DEVELOPMENT BUILD. Not locked, not for real money.",
 #endif
     .radio = radio_power, .radio_send = radio_send, .radio_drop = radio_drop, .pairs_load = pairs_load, .pairs_save = pairs_save,
-    .enter_update = enter_update, .identity = identity, .certify = certify
+    .enter_update = enter_update, .identity = identity, .certify = certify,
+    .cert = (const uint8_t *)FL_CERT, .cert_write = cert_write
 };
 
 /* --------------------------------------------------------- plain screens */

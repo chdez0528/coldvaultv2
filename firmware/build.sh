@@ -25,17 +25,19 @@ KIND="$MODE"
 if [ "$MODE" = check ]; then if "$O/sign" check dev dev "$FILE" >/dev/null 2>&1; then KIND=dev; else KIND=release; fi; fi
 if [ "$KIND" = release ]; then
   if [ "$MODE" = check ]; then
-    [ -f "${PUB:=firmware/keys/release_key.c}" ] && [ -f "${PUB_SLH:=firmware/keys/release_slh_key.c}" ] && [ -f "${GENUINE:=firmware/keys/genuine_key.c}" ] || { echo "Cannot check: the maker's public keys are not in firmware/keys."; exit 1; }
+    [ -f "${PUB:=firmware/keys/release_key.c}" ] && [ -f "${PUB_SLH:=firmware/keys/release_slh_key.c}" ] && [ -f "${GENUINE:=firmware/keys/genuine_key.c}" ] && [ -f "${GENUINE_SLH:=firmware/keys/genuine_slh_key.c}" ] || { echo "Cannot check: the maker's public keys are not in firmware/keys."; exit 1; }
   fi
   [ -n "$2" ] && [ -f "${PUB:=firmware/keys/release_key.c}" ] || { echo "Make your key first:  coldvault-sign keygen <private file> firmware/keys/release_key.c"; exit 1; }
   [ "$MODE" = check ] || [ -n "$3" ] && [ -f "${PUB_SLH:=firmware/keys/release_slh_key.c}" ] || { echo "Make your quantum-safe key first:  coldvault-sign keygen-slh <private file> firmware/keys/release_slh_key.c"; exit 1; }
   "$O/sign" devkey-slh "$O/devs.c"; ! cmp -s "$O/devs.c" "$PUB_SLH" || { echo "That is the public development key"; exit 1; }
   "$O/sign" devkey "$O/dev.c"; ! cmp -s "$O/dev.c" "$PUB" || { echo "That is the public development key"; exit 1; }
   [ -f "${GENUINE:=firmware/keys/genuine_key.c}" ] || { echo "Make the certificate key first:  coldvault-sign genuine-key <private file> firmware/keys/genuine_key.c app/internal/genuine/maker.pub"; exit 1; }
+  [ -f "${GENUINE_SLH:=firmware/keys/genuine_slh_key.c}" ] || { echo "Make the quantum-safe certificate key first:  coldvault-sign genuine-key-slh <private file> firmware/keys/genuine_slh_key.c app/internal/genuine/maker-slh.pub"; exit 1; }
+  "$O/sign" devgenuine-slh "$O/devgs.c"; ! cmp -s "$O/devgs.c" "$GENUINE_SLH" || { echo "That is the public development certificate key"; exit 1; }
   "$O/sign" devgenuine "$O/devg.c"; ! cmp -s "$O/devg.c" "$GENUINE" || { echo "That is the public development certificate key"; exit 1; }
   KEY="$PUB"; KEY_SLH="$PUB_SLH"; PRIV="$2"; PRIV_SLH="$3"; REL=-DCV_RELEASE
 else
-  "$O/sign" devkey "$O/dev_key.c"; KEY="$O/dev_key.c"; KEY_SLH="$O/dev_slh_key.c"; "$O/sign" devkey-slh "$KEY_SLH"; PRIV=dev; PRIV_SLH=dev; REL=; GENUINE="$O/dev_genuine.c"; "$O/sign" devgenuine "$GENUINE"
+  "$O/sign" devkey "$O/dev_key.c"; KEY="$O/dev_key.c"; KEY_SLH="$O/dev_slh_key.c"; "$O/sign" devkey-slh "$KEY_SLH"; PRIV=dev; PRIV_SLH=dev; REL=; GENUINE="$O/dev_genuine.c"; "$O/sign" devgenuine "$GENUINE"; GENUINE_SLH="$O/dev_genuine_slh.c"; "$O/sign" devgenuine-slh "$GENUINE_SLH"
 fi
 BASE="--target=thumbv8m.main-none-eabi -mcpu=cortex-m33 -mfloat-abi=soft -mthumb -Os -g -std=gnu11 -ffreestanding -nostdlibinc -fno-builtin-memcpy -ffunction-sections -fdata-sections -fno-common -DNDEBUG -DSTM32U585xx $REL"
 OWN="-Wall -Wextra -Werror -Wshadow -fstack-protector-strong"
@@ -56,7 +58,7 @@ for d in a b; do
 done
 cc b firmware/boot/main.c $OWN -DCV_BOOT
 rm "$O/a/image.o"
-cc a "$GENUINE" $OWN
+cc a "$GENUINE" $OWN; cc a "$GENUINE_SLH" $OWN
 SRC="$S" firmware/radio/build.sh "$O/radio"
 cc a "$O/radio/radio_image.c" $OWN
 for f in firmware/app/*.c firmware/port/*.c core/app/cv_app.c core/app/cv_ble.c core/crypto/*.c core/storage/*.c core/coins/*.c core/state_machine/*.c core/ui_flow/*.c; do cc a "$f" $OWN; done

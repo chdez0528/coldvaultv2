@@ -795,7 +795,7 @@ static void host_message(const cv_wire_msg_t *m)
         reply(CV_APP_LOCK | 0x8000U, NULL, 0U);
         return;
     }
-    if (A.link && (m->cmd_id == CV_APP_UPDATE || m->cmd_id == CV_APP_CERTIFY)) { refuse(-1, "Use the USB cable for this"); return; }
+    if (A.link && (m->cmd_id == CV_APP_UPDATE || m->cmd_id == CV_APP_CERTIFY || (m->cmd_id == CV_APP_CERTPART && m->payload_len != 1U))) { refuse(-1, "Use the USB cable for this"); return; }
     if (m->cmd_id == CV_APP_UPDATE) {
         if (A.pf->enter_update == NULL) { refuse(-1, "This device cannot be updated"); return; }
         bool ok = A.pending == 0U && A.deferred == D_NONE &&
@@ -819,6 +819,21 @@ static void host_message(const cv_wire_msg_t *m)
         if (rc != 0) { refuse(-6, ask ? "The security chip did not answer" : "Certificate refused"); return; }
         reply((uint16_t)(m->cmd_id | 0x8000U), out, n);
         A.dirty = true;                                /* the first screen may show a notice about it */
+        return;
+    }
+    if (m->cmd_id == CV_APP_CERTPART) {
+        if (A.pf->cert == NULL || A.pf->cert_write == NULL) { refuse(-6, "This device has no identity"); return; }
+        if (A.pending != 0U || A.deferred != D_NONE) { refuse(-5, "The device is busy"); return; }
+        uint32_t at = (m->payload_len > 0U) ? m->payload[0] * CV_CERT_PART : CV_CERT_SLH;
+        size_t n = (at < CV_CERT_SLH) ? CV_CERT_SLH - at : 0U;
+        if (n > CV_CERT_PART) { n = CV_CERT_PART; }
+        if (n == 0U || (m->payload_len != 1U && m->payload_len != n + 1U)) { refuse(-1, "Bad request"); return; }
+        if (m->payload_len == 1U) {
+            reply(CV_APP_CERTPART | 0x8000U, A.pf->cert + at, n);
+        } else {
+            if (A.pf->cert_write(at, m->payload + 1, n) != 0) { refuse(-6, "Certificate refused"); return; }
+            reply(CV_APP_CERTPART | 0x8000U, NULL, 0U);
+        }
         return;
     }
     if (m->cmd_id != CV_APP_ADDRESS && m->cmd_id != CV_APP_SIGN && m->cmd_id != CV_APP_ACCOUNT && m->cmd_id != CV_APP_PREV) { refuse(-1, "Unknown command"); return; }
