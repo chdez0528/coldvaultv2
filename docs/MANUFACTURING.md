@@ -21,6 +21,9 @@ And the key that marks devices as yours:
 1. Raise the number in `core/app/include/cv_version.h`.
 2. `make release KEY=coldvault-private.key`. Set `FLOOR=1.2.0` before it when older versions must no longer install, for example after a security fix.
 3. You get `coldvault-X.Y.Z.cvf` for customers' updates and `coldvault-X.Y.Z-factory.bin` for new boards.
+4. Commit everything, including `firmware/keys/release_key.c` and `genuine_key.c`, and tag that commit `vX.Y.Z`. Then run `make check FILE=<the .cvf>` in a fresh copy of the repository: it must say `MATCH`, or customers cannot check the file either.
+
+Release builds need clang, lld and llvm 18.1.3, as in Ubuntu 24.04. To move to another compiler, change `LLVM` in `firmware/build.sh` as part of a new version.
 
 ## Each board
 

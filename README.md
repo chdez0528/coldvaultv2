@@ -53,6 +53,15 @@ Board tests take several minutes each: `test_board`, `test_update`, `test_leaks`
 
 Customer builds: `docs/MANUFACTURING.md`.
 
+## Check a released firmware
+
+On Ubuntu 24.04 (in Windows: WSL), with `clang`, `lld` and `llvm` from Ubuntu, `git`, `make`, `cmake`, `python3` and Go. Check out the source of the version you want to check, then:
+
+    scripts/get-libs.sh
+    make check FILE=coldvault-X.Y.Z.cvf     # or a -factory.bin file
+
+`MATCH` means that the file is exactly what this source builds and that the maker signed it. Customer firmware can be checked once the maker's public keys are in `firmware/keys`. The check covers the file, not what is inside a device you hold.
+
 ## How a wallet is protected
 
     PIN --PBKDF2--> pin key --> SE050: right PIN? then releases secret S (8 tries, then never)
@@ -86,6 +95,6 @@ PINs have 4 to 50 digits. Passphrases are deliberately not supported.
 
 ## License
 
-You may read this code, but not copy, change, build, share or sell it without written permission. It is not open source. See [LICENSE](LICENSE).
+You may read this code, and build the firmware privately to check that a released version matches it. You may not otherwise copy, change, build, share or sell it without written permission. It is not open source. See [LICENSE](LICENSE).
 
 Code from other projects keeps its own license: `core/trezor_crypto` is MIT (Trezor). `third_party/cmsis` is Apache-2.0 (Arm, ST), `third_party/tinyusb` is MIT, `third_party/se05x` is Apache-2.0 (NXP). The Bluetooth image is built from NimBLE-Arduino (Apache-2.0), FreeRTOS (MIT) and Nordic files (BSD) taken from n-able-Arduino. None of its LGPL files are compiled in. `app/vendor` keeps each library's own license.
