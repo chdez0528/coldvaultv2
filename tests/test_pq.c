@@ -1,7 +1,10 @@
 /* NIST's own test cases (tests/pq-vectors.txt) for the quantum-safe algorithms. */
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define MLK_CONFIG_FILE "cv_mlkem.h"
+#include "mlkem_native.h"
 #include "slh_dsa.h"
 
 static size_t unhex(const char *s, uint8_t **out)
@@ -17,7 +20,7 @@ static size_t unhex(const char *s, uint8_t **out)
 int main(int argc, char **argv)
 {
     static char line[200000];
-    unsigned good = 0U, bad = 0U, fails = 0U;
+    unsigned good = 0U, bad = 0U, fails = 0U, kem = 0U, keys = 0U;
     FILE *f = (argc > 1) ? fopen(argv[1], "r") : NULL;
     if (f == NULL) { return 2; }
     while (fgets(line, sizeof(line), f) != NULL) {
@@ -37,9 +40,23 @@ int main(int argc, char **argv)
             } else { bad++; }
             free(k); free(c); free(m); free(s);
         }
+        bool secret = n == 6U && strcmp(w[0], "kem") == 0, key = n == 4U && strcmp(w[0], "kemkey") == 0;
+        if (secret || key) {
+            uint8_t *ek, *m, *c, *k, ct[1088], ss[32], zero[32] = { 0 };
+            if (unhex(w[secret ? 2 : 3], &ek) != 1184U) { printf("FAIL kem %s\n", w[1]); fails++; free(ek); continue; }
+            if (secret) {
+                (void)unhex(w[3], &m); (void)unhex(w[4], &c); (void)unhex(w[5], &k);
+                if (cv_mlkem_enc_derand(ct, ss, ek, m) != 0 || memcmp(ct, c, 1088U) != 0 || memcmp(ss, k, 32U) != 0) { printf("FAIL kem %s\n", w[1]); fails++; }
+                free(m); free(c); free(k); kem++;
+            } else {
+                if ((cv_mlkem_enc_derand(ct, ss, ek, zero) == 0) != (w[2][0] == '1')) { printf("FAIL kem key %s\n", w[1]); fails++; }
+                keys++;
+            }
+            free(ek);
+        }
     }
     (void)fclose(f);
-    if (good < 2U || bad < 6U) { printf("FAIL: test cases are missing\n"); fails++; }
-    printf("quantum-safe: %u good and %u bad signatures of NIST, %u failures\n", good, bad, fails);
+    if (kem < 6U || keys < 6U || good < 2U || bad < 6U) { printf("FAIL: test cases are missing\n"); fails++; }
+    printf("quantum-safe: %u good and %u bad signatures, %u ML-KEM secrets and %u keys of NIST, %u failures\n", good, bad, kem, keys, fails);
     return (fails == 0U) ? 0 : 1;
 }

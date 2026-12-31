@@ -6,6 +6,8 @@ import (
 	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -58,19 +60,20 @@ func (c *channel) open(m wire.Msg) (*wire.Msg, error) {
 type Pairing struct {
 	Key    []byte `json:"key"`
 	Device []byte `json:"device"`
+	Secret []byte `json:"secret"` // the resume secret; a file without it is from before ML-KEM
 	file   string
 }
 
 func LoadPairing(dir string) *Pairing {
 	p := &Pairing{file: filepath.Join(dir, "bluetooth.json")}
 	b, err := os.ReadFile(p.file)
-	if err != nil || json.Unmarshal(b, p) != nil || len(p.Key) != 32 || len(p.Device) != 32 {
-		p.Key, p.Device = nil, nil
+	if err != nil || json.Unmarshal(b, p) != nil || len(p.Key) != 32 || len(p.Device) != 32 || len(p.Secret) != 32 {
+		p.Key, p.Device, p.Secret = nil, nil, nil
 	}
 	return p
 }
 func (p *Pairing) Known() bool { return p != nil && p.Key != nil }
-func (p *Pairing) Forget()     { p.Key, p.Device = nil, nil; os.Remove(p.file) }
+func (p *Pairing) Forget()     { p.Key, p.Device, p.Secret = nil, nil, nil; os.Remove(p.file) }
 
 func digest(tag string, a ...[]byte) []byte {
 	h := sha256.New()
@@ -80,7 +83,18 @@ func digest(tag string, a ...[]byte) []byte {
 	}
 	return h.Sum(nil)
 }
-func derive(static, eph *ecdh.PrivateKey, ds, de, transcript []byte) (*channel, []byte, error) {
+
+const (
+	version = 2
+	kemKey  = mlkem.EncapsulationKeySize768
+	kemCT   = mlkem.CiphertextSize768
+)
+
+func hash(b []byte) []byte { h := sha256.Sum256(b); return h[:] }
+
+// derive mixes ML-KEM-768 with three X25519 exchanges, so that both would have to
+// be broken. psk is the resume secret, 32 zero bytes while pairing.
+func derive(static, eph *ecdh.PrivateKey, kem *mlkem.DecapsulationKey768, ds, de, ct, psk, transcript []byte) (*channel, []byte, error) {
 	dsk, err1 := ecdh.X25519().NewPublicKey(ds)
 	dek, err2 := ecdh.X25519().NewPublicKey(de)
 	if err1 != nil || err2 != nil {
@@ -94,7 +108,12 @@ func derive(static, eph *ecdh.PrivateKey, ds, de, transcript []byte) (*channel, 
 		}
 		ikm = append(ikm, s...)
 	}
-	k, err := hkdf.Key(sha256.New, ikm, transcript, "ColdVault radio v1", 96)
+	s, err := kem.Decapsulate(ct) // a wrong ciphertext gives another secret, and the proof fails
+	if err != nil {
+		return nil, nil, errAir
+	}
+	ikm = append(append(ikm, s...), psk...)
+	k, err := hkdf.Key(sha256.New, ikm, transcript, "ColdVault radio v2", 96)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -164,16 +183,22 @@ func OpenPairedAt(p *Pairing, simAddr string, search time.Duration) (*Device, er
 	if err != nil {
 		return fail(err)
 	}
-	as, ae, r := static.PublicKey().Bytes(), eph.PublicKey().Bytes(), &wire.Reader{}
-	if err := hand(l, wire.Msg{Cmd: wire.Resume, Data: append(append([]byte{1}, as...), ae...)}); err != nil {
-		return fail(err)
-	}
-	a, err := answer(l, r, wire.Resume, 64, 10*time.Second)
+	kem, err := mlkem.GenerateKey768()
 	if err != nil {
 		return fail(err)
 	}
-	c, proof, err := derive(static, eph, p.Device, a[:32], digest("ColdVault resume keys", as, ae, p.Device, a[:32]))
-	if err != nil || !bytes.Equal(proof, a[32:]) {
+	ek := kem.EncapsulationKey().Bytes()
+	as, ae, r := static.PublicKey().Bytes(), eph.PublicKey().Bytes(), &wire.Reader{}
+	if err := hand(l, wire.Msg{Cmd: wire.Resume, Data: bytes.Join([][]byte{{version}, as, ae, ek}, nil)}); err != nil {
+		return fail(err)
+	}
+	a, err := answer(l, r, wire.Resume, 32+kemCT+32, 10*time.Second)
+	if err != nil {
+		return fail(err)
+	}
+	de, ct := a[:32], a[32:32+kemCT]
+	c, proof, err := derive(static, eph, kem, p.Device, de, ct, p.Secret, digest("ColdVault resume keys", as, ae, hash(ek), p.Device, de, hash(ct)))
+	if err != nil || !hmac.Equal(proof, a[32+kemCT:]) {
 		return fail(errors.New("this is not the ColdVault you paired with"))
 	}
 	return startWith(l, c), nil
@@ -198,12 +223,14 @@ func PairAt(dir, simAddr string, search time.Duration, ask func(string) <-chan b
 	fail := func(err error) (*Device, *Pairing, error) { l.Close(); return nil, nil, err }
 	static, err1 := ecdh.X25519().GenerateKey(rand.Reader)
 	eph, err2 := ecdh.X25519().GenerateKey(rand.Reader)
+	kem, err4 := mlkem.GenerateKey768()
 	nonce := make([]byte, 32)
-	if _, err3 := rand.Read(nonce); err1 != nil || err2 != nil || err3 != nil {
+	if _, err3 := rand.Read(nonce); err1 != nil || err2 != nil || err3 != nil || err4 != nil {
 		return fail(errors.New("no random numbers"))
 	}
 	as, ae, r := static.PublicKey().Bytes(), eph.PublicKey().Bytes(), &wire.Reader{}
-	if err := hand(l, wire.Msg{Cmd: wire.Pair1, Data: append([]byte{1}, digest("ColdVault pair commit", as, ae, nonce)...)}); err != nil {
+	ek := kem.EncapsulationKey().Bytes()
+	if err := hand(l, wire.Msg{Cmd: wire.Pair1, Data: append([]byte{version}, digest("ColdVault pair commit", as, ae, nonce, hash(ek))...)}); err != nil {
 		return fail(err)
 	}
 	a, err := answer(l, r, wire.Pair1, 64, 10*time.Second)
@@ -211,21 +238,19 @@ func PairAt(dir, simAddr string, search time.Duration, ask func(string) <-chan b
 		return fail(errors.New("the device refused. On the device, choose Bluetooth, then Pair an app"))
 	}
 	ds, de := a[:32], a[32:]
-	c, proof, err := derive(static, eph, ds, de, digest("ColdVault pair keys", as, ae, nonce, ds, de))
-	if err != nil {
+	if err := hand(l, wire.Msg{Cmd: wire.Pair2, Data: bytes.Join([][]byte{as, ae, nonce, ek}, nil)}); err != nil {
 		return fail(err)
 	}
-	if err := hand(l, wire.Msg{Cmd: wire.Pair2, Data: bytes.Join([][]byte{as, ae, nonce}, nil)}); err != nil {
-		return fail(err)
-	}
-	said := ask(fmt.Sprintf("%06d", binary.BigEndian.Uint32(digest("ColdVault pair code", as, ae, nonce, ds, de))%1000000))
+	said := ask(fmt.Sprintf("%06d", binary.BigEndian.Uint32(digest("ColdVault pair code", as, ae, nonce, hash(ek), ds, de))%1000000))
 	type reply struct {
-		proof []byte
-		err   error
+		b   []byte
+		err error
 	}
+	var c *channel
+	var secret []byte
 	device := make(chan reply, 1)
 	go func() {
-		b, err := answer(l, r, wire.Pair2, 32, pairWait)
+		b, err := answer(l, r, wire.Pair2, kemCT+32+32+16, pairWait)
 		device <- reply{b, err}
 	}()
 	late := time.NewTimer(pairWait)
@@ -241,15 +266,21 @@ func PairAt(dir, simAddr string, search time.Duration, ask func(string) <-chan b
 			if x.err != nil {
 				return fail(errors.New("the code was not confirmed on the device"))
 			}
-			if !bytes.Equal(x.proof, proof) {
+			ct := x.b[:kemCT]
+			ch, proof, err := derive(static, eph, kem, ds, de, ct, make([]byte, 32), digest("ColdVault pair keys", as, ae, nonce, hash(ek), ds, de, hash(ct)))
+			if err != nil || !hmac.Equal(proof, x.b[kemCT:kemCT+32]) {
 				return fail(errAir)
 			}
+			if secret, err = ch.in.Open(nil, make([]byte, 12), x.b[kemCT+32:], nil); err != nil {
+				return fail(errAir)
+			}
+			c, ch.rx = ch, 1
 			there = true
 		case <-late.C:
 			return fail(ErrCodes)
 		}
 	}
-	p := &Pairing{Key: static.Bytes(), Device: ds, file: filepath.Join(dir, "bluetooth.json")}
+	p := &Pairing{Key: static.Bytes(), Device: ds, Secret: secret, file: filepath.Join(dir, "bluetooth.json")}
 	d := startWith(l, c)
 	if d.sim { // remember nothing about a program that is not the simulator
 		if _, _, err := d.Status(); err != nil {

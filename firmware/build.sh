@@ -40,7 +40,7 @@ fi
 BASE="--target=thumbv8m.main-none-eabi -mcpu=cortex-m33 -mfloat-abi=soft -mthumb -Os -g -std=gnu11 -ffreestanding -nostdlibinc -fno-builtin-memcpy -ffunction-sections -fdata-sections -fno-common -DNDEBUG -DSTM32U585xx $REL"
 OWN="-Wall -Wextra -Werror -Wshadow -fstack-protector-strong"
 DEF="-DCV_USE_TREZOR_CRYPTO=1 -DCV_USE_SECP256K1=1 -DCV_USE_LIBSODIUM=1 -DUSE_KECCAK=1 -DUSE_BIP39_CACHE=0 -DCV_PIN_PBKDF2_ITERS=20000U -DCV_POOL_SIZE=12288U -DMBEDTLS_CONFIG_FILE=\"cv_mbedtls.h\" -DT1oI2C -DT1oI2C_UM11225 -DWITH_PLATFORM_SCP03 -Dsodium_misuse=abort"
-INC="-Ifirmware/inc -Ifirmware/port -isystem core/libc/include -isystem third_party/cmsis -isystem third_party/tinyusb/src -isystem third_party/se05x/apdu -isystem third_party/se05x/apdu/scp03 -isystem third_party/se05x/t1oi2c -isystem $S/mbedtls/include -isystem $S/secp256k1/include -isystem $N/include -isystem $N/include/sodium -isystem $S/slhdsa-c"
+INC="-Ifirmware/inc -Ifirmware/port -isystem core/libc/include -isystem third_party/cmsis -isystem third_party/tinyusb/src -isystem third_party/se05x/apdu -isystem third_party/se05x/apdu/scp03 -isystem third_party/se05x/t1oi2c -isystem $S/mbedtls/include -isystem $S/secp256k1/include -isystem $N/include -isystem $N/include/sodium -isystem $S/slhdsa-c -isystem $S/mlkem-native/mlkem"
 for c in app crypto storage coins state_machine wire_protocol ui_flow trezor_crypto; do INC="$INC -Icore/$c/include"; done; INC="$INC -Icore/app"
 cc() { d=$1; f=$2; shift 2; clang $BASE $DEF $INC "$@" -c "$f" -o "$O/$d/$(basename "$f" .c).o"; }
 sod() { cc "$1" "$N/$2.c" -w -DCONFIGURED=1 -DSODIUM_STATIC -include stdlib.h -I"$N/include/sodium"; }
@@ -62,6 +62,7 @@ cc a "$O/radio/radio_image.c" $OWN
 for f in firmware/app/*.c firmware/port/*.c core/app/cv_app.c core/app/cv_ble.c core/crypto/*.c core/storage/*.c core/coins/*.c core/state_machine/*.c core/ui_flow/*.c; do cc a "$f" $OWN; done
 for f in core/trezor_crypto/src/*.c third_party/se05x/apdu/*.c third_party/se05x/apdu/scp03/*.c third_party/se05x/t1oi2c/*.c; do cc a "$f" -w; done
 for f in aes cipher cipher_wrap cmac constant_time gcm hkdf md pkcs5 ripemd160 sha512; do cc a "$S/mbedtls/library/$f.c" -w -I"$S/mbedtls/library"; done
+cc a "$S/mlkem-native/mlkem/mlkem_native.c" -w -DMLK_CONFIG_FILE='"cv_mlkem.h"'
 sod a crypto_sign/ed25519/ref10/keypair
 for f in crypto_scalarmult/curve25519/scalarmult_curve25519 crypto_scalarmult/curve25519/ref10/x25519_ref10 crypto_core/ed25519/core_ed25519 crypto_scalarmult/ed25519/ref10/scalarmult_ed25519_ref10; do sod a $f; done
 for f in secp256k1 precomputed_ecmult precomputed_ecmult_gen; do

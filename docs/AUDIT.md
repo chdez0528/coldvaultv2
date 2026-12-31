@@ -59,10 +59,13 @@ A large quantum computer, which does not exist today, would break Ed25519, X2551
 | Part | State |
 |---|---|
 | Firmware updates | Two signatures over the same header: Ed25519 and SLH-DSA-SHA2-128s (FIPS 205, category 1). Both must be good, so breaking one is not enough. Sealing freezes the bootloader, so this has to be in it before a unit is sealed. |
+| Bluetooth | Every connection mixes X25519 with ML-KEM-768 (FIPS 203). Someone who records it today cannot read it later without breaking both. Apps paired before this have to pair again. |
 | The coins | Each network has to choose its own new signature. Until then no wallet can protect a coin whose public key is known. |
 
 - The device checks SLH-DSA with `slhdsa-c`, the tool signs with Cloudflare's CIRCL: two independent programs that have to agree. `slhdsa-c` passes NIST's test cases, but its authors still call it work in progress. It only checks public data here, and a mistake in it cannot weaken the Ed25519 check beside it.
 - The two checks take about 13 million instructions per start for each pass, two passes, estimated 0.2 seconds in all at 160 MHz. To be measured on a board.
+- The Bluetooth exchange uses `mlkem-native` 2.1.0 on the device and Go's own library in the app. At pairing the app also gets a secret, inside the encrypted channel, that every later connection needs. So a copied or computed X25519 key is not enough to pose as either side.
+- What remains: someone who can break X25519 within the minute of pairing could pose as the device towards the app, because the code on both screens does not cover the ML-KEM answer. He could not reach the device or approve anything.
 - The bootloader takes 56.9 of its 64 KB.
 
 ## New in 1.3.0
@@ -83,7 +86,7 @@ A large quantum computer, which does not exist today, would break Ed25519, X2551
 | Fuzzing hostile USB input (`make fuzz`) | 1.1.0: 3.2 million inputs, no failure. 1.3.0, with all 24 coin types: about 165,000 inputs, no failure. Signatures are made only after every page was shown and OK was held |
 | Published test phrase on the ARM image | Bitcoin, Ethereum and Solana addresses match. An independent program recovers the right signer. |
 | Changed code, header or either signature; one signature missing, from another key or from another version; damaged file; downgrade | All refused |
-| SLH-DSA against NIST's test cases (`tests/pq-vectors.txt`) | All as NIST says |
+| SLH-DSA against NIST's test cases and ML-KEM against NIST's test cases (`tests/pq-vectors.txt`) | All as NIST says |
 | Power cut at 11 points of an update and 11 of a PIN entry | Always starts, wallet always opens |
 | Restoring flash and faking the counter between guesses | No extra tries |
 | Secrets in RAM after locking, and on both chips' wires | None |
