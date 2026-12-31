@@ -35,7 +35,7 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 
 | Attack | What stops it |
 |---|---|
-| Someone loads their own firmware | The bootloader runs only images signed with your Ed25519 key, and checks code and signature at every start. |
+| Someone loads their own firmware | The bootloader runs only images signed with both of your keys, Ed25519 and SLH-DSA, and checks code and signatures at every start. |
 | An old, weaker version is put back | Signed images carry a minimum version. The device refuses anything below it. |
 | Power is cut during an update | The old version stays until the new one is complete and checked. Then installing resumes. |
 | A stolen device, PIN guessing | 8 tries, counted inside the SE050, with growing waits. Then the wallet is erased. |
@@ -51,6 +51,24 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 | Two devices get the same seed | Seeds mix three independent hardware generators and stop if one fails. |
 | Another program on the computer answers in place of the device | A local connection may only be the simulator, which gets test networks only. Certifying a device works by USB only. |
 | A library file placed beside the app | The app loads Windows libraries from the system folder only. |
+
+## Quantum computers
+
+A large quantum computer, which does not exist today, would break Ed25519, X25519 and the P-256 and secp256k1 curves. SHA-256 and AES-256 are expected to hold.
+
+| Part | State |
+|---|---|
+| Firmware updates | Two signatures over the same header: Ed25519 and SLH-DSA-SHA2-128s (FIPS 205, category 1). Both must be good, so breaking one is not enough. Sealing freezes the bootloader, so this has to be in it before a unit is sealed. |
+| Genuine check | The maker's certificate is signed twice as well, Ed25519 and SLH-DSA. **Only partly protected:** the device answers with a P-256 key inside the SE050, and that chip has no quantum-safe signature. Changing that needs another chip. |
+| Bluetooth | Every connection mixes X25519 with ML-KEM-768 (FIPS 203). Someone who records it today cannot read it later without breaking both. Apps paired before this have to pair again. |
+| The coins | Each network has to choose its own new signature. Until then no wallet can protect a coin whose public key is known. |
+
+- The device checks SLH-DSA with `slhdsa-c`, the tool signs with Cloudflare's CIRCL: two independent programs that have to agree. `slhdsa-c` passes NIST's test cases, but its authors still call it work in progress. It only checks public data here, and a mistake in it cannot weaken the Ed25519 check beside it.
+- The two checks take about 13 million instructions per start for each pass, two passes, estimated 0.2 seconds in all at 160 MHz. To be measured on a board.
+- The Bluetooth exchange uses `mlkem-native` 2.1.0 on the device and Go's own library in the app. At pairing the app also gets a secret, inside the encrypted channel, that every later connection needs. So a copied or computed X25519 key is not enough to pose as either side.
+- What remains: someone who can break X25519 within the minute of pairing could pose as the device towards the app, because the code on both screens does not cover the ML-KEM answer. He could not reach the device or approve anything.
+- The bootloader takes 56.9 of its 64 KB.
+- Room for the coins' future signatures: about 340 KB of the app's place in flash is free, and 512 KB of memory (SRAM3) is not used at all. ML-DSA-44 has 2,420-byte signatures and SLH-DSA-128s 7,856, while one message holds 2,200, so such answers will need parts, as the certificate has now. That can come by update. No format is guessed here before a network has settled it.
 
 ## New in 1.4.0
 
@@ -77,7 +95,8 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 | Core tests under ASan and UBSan (`make test`) | 505 checks pass, 40 payments match |
 | Fuzzing hostile USB input (`make fuzz`) | 1.1.0: 3.2 million inputs, no failure. 1.3.0, with all 24 coin types: about 165,000 inputs, no failure. 1.4.0: about 544,000 inputs, no failure. Signatures are made only after every page was shown and OK was held |
 | Published test phrase on the ARM image | Bitcoin, Ethereum and Solana addresses match. An independent program recovers the right signer. |
-| Changed code, header or signature; wrong key; damaged file; downgrade | All refused |
+| Changed code, header or either signature; one signature missing, from another key or from another version; damaged file; downgrade | All refused |
+| SLH-DSA against NIST's test cases and ML-KEM against NIST's test cases (`tests/pq-vectors.txt`) | All as NIST says |
 | Power cut at 11 points of an update and 11 of a PIN entry | Always starts, wallet always opens |
 | Restoring flash and faking the counter between guesses | No extra tries |
 | Secrets in RAM after locking, and on both chips' wires | None |
@@ -99,8 +118,8 @@ Reference points: [Trezor boot stages](https://docs.trezor.io/trezor-firmware/co
 | O2 | Must do | Outside audit, including glitching and power analysis of the MCU. |
 | O3 | Must do | Genuineness is built, but the repository holds a **public development key**. Make your own certificate key before selling, or anyone can certify a fake. |
 | O4 | Medium | The SE050 channel keys sit in MCU flash and rely on RDP level 2. Wrapping them with the STM32's hardware key would help. TrustZone is not used. |
-| O5 | Medium | One signing key. Losing it ends updates, and leaking it lets anyone sign. Two-of-three signing would be better. |
-| O6 | Medium | The ATECC608B bus is plain, and error answers on the SE050 bus are not authenticated. Someone with a probe can cause a wrong-PIN count or an erase, but learns no secret. |
+| O5 | Medium | Two signing keys, and both are needed. Losing either ends updates. Two-of-three signing would be better against loss. |
+| O6 | Medium | The ATECC608B bus is plain, and error answers on the SE050 bus are not authenticated. Someone with a probe can cause a wrong-PIN count or an erase. What the ATECC608B is sent is worked out from the SE050's secret and the PIN together, so the bus shows nothing by which to test a PIN (from 1.4; a wallet made by 1.3 keeps the older form until it is erased and restored). |
 | O7 | Low | Solana main and test networks look the same in a transaction, so the device shows only "Solana". |
 | O8 | Low | Bitcoin, Bluetooth and genuineness are new in 1.1 and need the same outside review as the rest. |
 | O9 | Low | Each paired app sends the same identity when it reconnects, so someone nearby could recognise it. The content stays private. |

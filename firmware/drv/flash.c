@@ -15,7 +15,7 @@ static bool mine(uint32_t a, size_t n)
 #ifdef CV_BOOT
     return false;
 #else
-    return a >= FL_RADIO && a < FL_RADIO + (2U * FL_PAGE) && n <= FL_RADIO + (2U * FL_PAGE) - a;
+    return a >= FL_RADIO && a < FL_CERT + FL_PAGE && n <= FL_CERT + FL_PAGE - a;      /* the two are neighbours */
 #endif
 }
 #define ERRS (FLASH_NSSR_OPERR | FLASH_NSSR_PROGERR | FLASH_NSSR_WRPERR | FLASH_NSSR_PGAERR | \

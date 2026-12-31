@@ -21,7 +21,10 @@
 #define CV_APP_ADDRESS  0x0010U /* u16 coin, u8 show, u8 n, u32 path[n] -> ASCII */
 #define CV_APP_ACCOUNT  0x0011U /* u16 coin -> Bitcoin account: public key 33, chain code 32 */
 #define CV_APP_IDENTITY 0x0012U /* 32 random bytes -> id 8, key 65, certified 1, certificate 64, signature DER */
-#define CV_APP_CERTIFY  0x0013U /* the maker's certificate 64, accepted once */
+#define CV_APP_CERTIFY  0x0013U /* the maker's certificate 64, accepted once, after all parts of the second one */
+#define CV_APP_CERTPART 0x0014U /* the maker's SLH-DSA certificate: u8 part -> up to 1024 bytes of it; u8 part, bytes -> stored */
+#define CV_CERT_SLH  7856U
+#define CV_CERT_PART 1024U
 #define CV_APP_PREV     0x0021U /* u8 flags, u32 vout, bytes: see cv_btc.h */
 #define CV_APP_SIGN     0x0020U /* u16 coin, u8 n, u32 path[n], raw tx  -> signature */
 #define CV_APP_LOCK     0x0030U
@@ -45,6 +48,8 @@ typedef struct {
     int (*pairs_save)(const void *in, size_t n);
     int (*identity)(const uint8_t nonce[32], uint8_t out[CV_IDENTITY_MAX], size_t *n);   /* or NULL */
     int (*certify)(const uint8_t certificate[64]);                                      /* or NULL */
+    const uint8_t *cert;            /* where the SLH-DSA certificate is kept, or NULL */
+    int (*cert_write)(uint32_t at, const uint8_t *in, size_t n);     /* or NULL; refuses once certified */
     const char *alarm;              /* why the device restarted itself, shown once, or NULL */
 } cv_app_platform_t;
 

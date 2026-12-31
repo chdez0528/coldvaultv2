@@ -3,13 +3,21 @@
  * trusted. The Bluetooth chip and everyone in range see only ciphertext.
  *
  * Packets are the same 64-byte ones as on USB, with these commands only:
- *   PAIR1   u8 1, commitment 32                  -> device static 32, device ephemeral 32
- *   PAIR2   app static 32, app ephemeral 32, nonce 32
- *                                                -> proof 32, once the person has confirmed the code
- *   RESUME  u8 1, app static 32, app ephemeral 32 -> device ephemeral 32, proof 32
+ *   PAIR1   u8 2, commitment 32                  -> device static 32, device ephemeral 32
+ *   PAIR2   app static 32, app ephemeral 32, nonce 32, app ML-KEM key 1184
+ *                -> ML-KEM ciphertext 1088, proof 32, AES-256-GCM(resume secret 32), tag 16,
+ *                   once the person has confirmed the code
+ *   RESUME  u8 2, app static 32, app ephemeral 32, app ML-KEM key 1184
+ *                -> device ephemeral 32, ML-KEM ciphertext 1088, proof 32
  *   DATA    u64 counter, AES-256-GCM(u16 command, payload), tag 16      both ways
  *
- * commitment = SHA-256("ColdVault pair commit" | app static | app ephemeral | nonce).
+ * Every connection mixes X25519 with ML-KEM-768 (FIPS 203), so someone who records it
+ * would have to break both, also with a quantum computer. The ML-KEM key is new each
+ * time. The resume secret, given to the app at pairing, goes into every later key: it
+ * proves both sides without relying on X25519.
+ *
+ * commitment = SHA-256("ColdVault pair commit" | app static | app ephemeral | nonce |
+ * SHA-256(app ML-KEM key)).
  * It binds the app before it sees the device's keys, so someone in the middle gets
  * one guess in a million at a matching code, not as many as he can compute.
  */
@@ -29,6 +37,7 @@
 typedef struct {
     uint32_t version, count;
     uint8_t key[32];                    /* this device's X25519 key for the radio only */
+    uint8_t secret[32];                 /* the resume secret of each app is worked out from this */
     uint8_t peer[CV_BLE_MAX_PEERS][32]; /* paired apps, newest first */
 } cv_ble_store_t;
 

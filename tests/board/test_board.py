@@ -7,6 +7,7 @@ def f(n): return os.path.join(D, n)
 VER = tuple(int(x) for x in re.findall(r'_(?:MAJOR|MINOR|PATCH) (\d+)U', open(os.path.join(HERE, '../../core/app/include/cv_version.h')).read())); V = '%d.%d.%d' % VER
 IMG = open(f(f'coldvault-{V}-factory.bin'), 'rb').read()
 CVF = open(f(f'coldvault-{V}.cvf'), 'rb').read()
+HDR = 9216                                  # firmware file header, both signatures in it
 def new(image=IMG, **k): return Board(image, f('boot.elf'), f('app.elf'), **k)
 L, OK, R = 1, 2, 3
 
@@ -161,7 +162,15 @@ def t_identity(b):
     r = ask(); assert r[73] == 0
     k = ed25519.Ed25519PrivateKey.from_private_bytes(sh(b'ColdVault development certificate key, public on purpose'))
     assert b.ask(0x13, ed25519.Ed25519PrivateKey.generate().sign(sh(b'ColdVault device v1', r[:73])))[0] == 0xFFFF, 'certificate from a stranger'
-    cert = k.sign(sh(b'ColdVault device v1', r[:73])); c, m = b.ask(0x13, cert); assert c == 0x8013, (c, m)
+    d = sh(b'ColdVault device v1', r[:73]); cert = k.sign(d); assert b.ask(0x13, cert)[0] == 0xFFFF, 'certified without the SLH-DSA certificate'
+    subprocess.run([f('sign'), 'devcert-slh', d.hex(), f('cert')], check=True); slh = open(f('cert'), 'rb').read(); parts = [slh[i:i + 1024] for i in range(0, 7856, 1024)]
+    def store(ps): return [b.ask(0x14, bytes([i]) + p)[0] for i, p in enumerate(ps)] == [0x8014] * len(ps)
+    bad = list(parts); bad[4] = bytes(1024); assert store(bad) and b.ask(0x13, cert)[0] == 0xFFFF, 'certified with a damaged SLH-DSA certificate'
+    assert b.ask(0x14, b'\3' + parts[3])[0] == 0xFFFF, 'written over'
+    for x in (b'', b'\10', b'\0' + parts[0][:-1], b'\7' + parts[0]): assert b.ask(0x14, x)[0] == 0xFFFF, x[:1]
+    assert store(parts[:3]); b.power_on(); unlock(b, '8642'); b.want('Ready', 60000); assert store(parts)       # interrupted, then from the start
+    c, m = b.ask(0x13, cert); assert c == 0x8013, (c, m)
+    assert b''.join(b.ask(0x14, bytes([i]))[1] for i in range(8)) == slh; assert b.ask(0x14, b'\0' + parts[0])[0] == 0xFFFF, 'replaced after certification'
     assert b.ask(0x13, cert)[0] == 0xFFFF, 'certified twice'
     q = ask(); assert q[73] == 1 and q[74:138] == cert and q[8:73] == r[8:73]
     o = b.se.obj['44000001']; assert not any(p & (SE050.DELETE | 0x00100000 | 0x00080000) for _, p in o['policy']), 'the identity key could be replaced'

@@ -37,7 +37,9 @@ static int r_ld(void *o, size_t n) { (void)o; (void)n; return 1; }
 static int r_sv(const void *o, size_t n) { (void)o; (void)n; return 0; }
 static int ident(const uint8_t n[32], uint8_t o[CV_IDENTITY_MAX], size_t *l) { memcpy(o, n, 32U); *l = 200U; return 0; }
 static int cert(const uint8_t c[64]) { return c[0]; }
-static const cv_app_platform_t P = { .vault = &H, .send_packet = tx, .enter_update = upd, .radio = r_on, .radio_send = r_tx, .radio_drop = r_drop, .pairs_load = r_ld, .pairs_save = r_sv, .identity = ident, .certify = cert };
+static const uint8_t g_cert[CV_CERT_SLH];
+static int cwr(uint32_t a, const uint8_t *i, size_t n) { if (a + n > CV_CERT_SLH) { abort(); } return i[0] & i[n - 1U] & 1; }
+static const cv_app_platform_t P = { .vault = &H, .send_packet = tx, .enter_update = upd, .radio = r_on, .radio_send = r_tx, .radio_drop = r_drop, .pairs_load = r_ld, .pairs_save = r_sv, .identity = ident, .certify = cert, .cert = g_cert, .cert_write = cwr };
 static void key(cv_key_t k, unsigned ms) { cv_app_key(k, true); g_t += ms; cv_app_tick(); cv_app_key(k, false); g_t += 50U; for (int i = 0; i < 5; i++) { cv_app_tick(); } }
 int LLVMFuzzerInitialize(int *a, char ***b) { (void)a; (void)b; (void)sodium_init(); (void)cv_coin_registry_init(); return 0; }
 void fuzz_report(void) { printf("%u signatures made, %u radio packets answered\n", g_signed, g_air); }

@@ -1,5 +1,5 @@
 # make              development firmware: public key, never locks the chip
-# make release KEY=<your private key file>    customer firmware
+# make release KEY=<your private key file> SLHKEY=<your quantum-safe private key file>    customer firmware
 # make check FILE=<released .cvf or factory file>    does it match this source?
 # make test         wallet core under ASan and UBSan
 # make fuzz         hostile USB input for two minutes
@@ -8,7 +8,7 @@
 all:
 	firmware/build.sh
 release:
-	firmware/build.sh release "$(KEY)"
+	firmware/build.sh release "$(KEY)" "$(SLHKEY)"
 check:
 	firmware/build.sh check "$(FILE)"
 test:

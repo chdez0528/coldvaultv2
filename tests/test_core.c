@@ -85,8 +85,10 @@ static int mock_atecc_rng(uint8_t *out, size_t len)
     return 0;
 }
 
+static uint8_t g_seen_se[32], g_seen_at[32];       /* what each chip was given last */
 static int mock_se050_derive(const uint8_t *pk, size_t len, uint8_t out[32])
 {
+    memcpy(g_seen_se, pk, 32U);
     uint8_t key[32];
     memset(key, 0x50, sizeof(key));
     crypto_auth_hmacsha256(out, pk, len, key);
@@ -95,6 +97,7 @@ static int mock_se050_derive(const uint8_t *pk, size_t len, uint8_t out[32])
 
 static int mock_atecc_derive(const uint8_t *pk, size_t len, uint8_t out[32])
 {
+    memcpy(g_seen_at, pk, 32U);
     uint8_t key[32];
     memset(key, 0x60, sizeof(key));
     crypto_auth_hmacsha256(out, pk, len, key);
@@ -1226,7 +1229,9 @@ static void test_v14(void)
     sec.entropy_len = (uint8_t)cv_bip39_entropy(ABANDON, sec.entropy);
     CHECK(cv_vault_provision("8302", 4U, &sec) == CV_VAULT_OK && g_mock_nvs_len == sizeof(cv_vault_record_t));
     g_mock_time_ms += 200000U;
+    CHECK(memcmp(g_seen_se, g_seen_at, 32U) != 0 && !is_all_zero(g_seen_at, 32U));       /* the ATECC608B never gets the PIN key */
     CHECK(enter_pin(&fsm, &trng, "8302") == CV_VAULT_OK && cv_fsm_can_use_passphrase(&fsm));
+    CHECK(memcmp(g_seen_se, g_seen_at, 32U) != 0 && !is_all_zero(g_seen_at, 32U));
     snprintf(pass, sizeof(pass), "TREZOR");
     CHECK(cv_fsm_open_passphrase(&fsm, pass, sizeof(pass), code, g_mock_time_ms) && fsm.hidden && is_all_zero(pass, sizeof(pass)));
     uint8_t want[64];

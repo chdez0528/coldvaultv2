@@ -3,7 +3,7 @@ app can talk to it. A robot finger answers. Usage: serve.py <build/fw-dev> <port
 import select, socket
 from test_board import *
 port, out = int(only[0]), only[1]
-open(f('n.bin'), 'wb').write(CVF[1024:]); subprocess.run([f('sign'), 'sign', 'dev', f('n.bin'), '1.5.2', '1.0.0', out], check=True)
+open(f('n.bin'), 'wb').write(CVF[HDR:]); subprocess.run([f('sign'), 'sign', 'dev', 'dev', f('n.bin'), '1.5.2', '1.0.0', out], check=True)
 b = new(); factory(b); restore(b, ABANDON, '8642')
 srv = socket.create_server(('127.0.0.1', port)); srv.setblocking(False); conn = None; buf = b''
 print('ready', flush=True); hold = 0; resets = len(b.trace); seen = set()

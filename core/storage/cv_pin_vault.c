@@ -24,6 +24,7 @@
 #define CV_KEK_LEN              (32U)
 
 static const uint8_t CV_HKDF_INFO_KEK[]      = "ColdVault-Vault-KEK-v1";
+static const uint8_t CV_ATECC_TAG[]          = "ColdVault-ATECC-input-v2";
 static const uint8_t CV_HKDF_INFO_VERIFIER[] = "ColdVault-PIN-Verifier-v1";
 
 static const cv_vault_hal_t *g_hal = NULL;
@@ -109,6 +110,7 @@ static cv_vault_err_t build_vault_aad(uint32_t version, uint8_t aad_out[12])
  */
 static cv_vault_err_t derive_vault_keys(
     bool enroll,
+    uint32_t version,
     const char *pin,
     size_t pin_len,
     const uint8_t salt[CV_VAULT_SALT_LEN],
@@ -119,12 +121,14 @@ static cv_vault_err_t derive_vault_keys(
     uint8_t pin_key[32];
     uint8_t se050_sec[CV_VAULT_SE_SECRET_LEN];
     uint8_t atecc_sec[CV_VAULT_SE_SECRET_LEN];
+    uint8_t at_in[32];
     uint8_t ikm[32U + CV_VAULT_SE_SECRET_LEN + CV_VAULT_SE_SECRET_LEN];
     cv_vault_err_t ret = CV_VAULT_ERR_CRYPTO_FAIL;
 
     memset(pin_key, 0, sizeof(pin_key));
     memset(se050_sec, 0, sizeof(se050_sec));
     memset(atecc_sec, 0, sizeof(atecc_sec));
+    memset(at_in, 0, sizeof(at_in));
     memset(ikm, 0, sizeof(ikm));
 
     if (pbkdf2_iters < CV_PIN_PBKDF2_ITERS) {
@@ -158,7 +162,17 @@ static cv_vault_err_t derive_vault_keys(
         ret = (se_rc == 1) ? CV_VAULT_ERR_WRONG_PIN : CV_VAULT_ERR_SE_FAIL;
         goto cleanup;
     }
-    if (g_hal->atecc_derive_secret(pin_key, sizeof(pin_key), atecc_sec) != 0) {
+    /* The ATECC608B is asked in the clear, so it gets a value that says nothing about
+     * the PIN to anyone who lacks the SE050's secret. Version 1 records did not. */
+    if (version == 1U) {
+        memcpy(at_in, pin_key, sizeof(at_in));
+    } else if (mbedtls_hkdf(sha256_info, se050_sec, sizeof(se050_sec),
+                            pin_key, sizeof(pin_key),
+                            CV_ATECC_TAG, sizeof(CV_ATECC_TAG) - 1U,
+                            at_in, sizeof(at_in)) != 0) {
+        goto cleanup;
+    }
+    if (g_hal->atecc_derive_secret(at_in, sizeof(at_in), atecc_sec) != 0) {
         ret = CV_VAULT_ERR_SE_FAIL;
         goto cleanup;
     }
@@ -188,6 +202,7 @@ cleanup:
     cv_secure_zeroize(pin_key, sizeof(pin_key));
     cv_secure_zeroize(se050_sec, sizeof(se050_sec));
     cv_secure_zeroize(atecc_sec, sizeof(atecc_sec));
+    cv_secure_zeroize(at_in, sizeof(at_in));
     cv_secure_zeroize(ikm, sizeof(ikm));
     if (ret != CV_VAULT_OK) {
         cv_secure_zeroize(kek_out, CV_KEK_LEN);
@@ -274,7 +289,7 @@ cv_vault_err_t cv_vault_provision(
     rec.counter_baseline = hw_counter;
     rec.nvs_fail_count = 0U;
 
-    ret = derive_vault_keys(true, pin, pin_len, rec.salt, rec.pbkdf2_iters,
+    ret = derive_vault_keys(true, rec.version, pin, pin_len, rec.salt, rec.pbkdf2_iters,
                             kek, rec.pin_verifier);
     if (ret != CV_VAULT_OK) {
         goto cleanup;
@@ -468,7 +483,7 @@ cv_vault_err_t cv_vault_unlock(
     }
 
     /* Derive candidate KEK and PIN verifier */
-    ret = derive_vault_keys(false, pin, pin_len, rec.salt, rec.pbkdf2_iters,
+    ret = derive_vault_keys(false, rec.version, pin, pin_len, rec.salt, rec.pbkdf2_iters,
                             kek, computed_verifier);
     if (ret == CV_VAULT_ERR_WRONG_PIN) {
         ret = handle_failed_unlock(effective_fails, CV_VAULT_ERR_WRONG_PIN,

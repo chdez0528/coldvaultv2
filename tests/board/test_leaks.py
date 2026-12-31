@@ -19,6 +19,11 @@ def ram(): return bytes(b.uc.mem_read(0x20000000, 0x40000))
 file = [o['v'] for o in b.se.obj.values() if o['kind'] == 'file'][0]; pinv = [o['v'] for o in b.se.obj.values() if o['kind'] == 'pin'][0]
 secrets = {'seed': seed, 'half seed': seed[:16], 'words': b'abandon abandon', 'last words': b'abandon about', 'PIN text': b'8642\0', 'PIN digits': b'\x08\x06\x04\x02', 'BIP32 master key': m[:32],
            'Solana key': solk, 'SE050 secret': file, 'SE050 PIN value': pinv}
+# The PIN key, as anyone holding a copy of the flash and the right PIN would work it out.
+rec = next(bytes(b.flash[a + 32:a + 256]) for a in range(0xF0000, 0xF4000, 256) if bytes(b.flash[a:a + 4]) == b'CVR1')
+version, iters = struct.unpack('<II', rec[:8]); assert version > 1
+secrets['PIN key'] = hashlib.pbkdf2_hmac('sha512', b'8642', rec[16:48], iters, 32)
+assert hmac.new(secrets['PIN key'], b'ColdVault-SE050-PIN-v1', hashlib.sha256).digest()[:16] == pinv, 'not the key the device uses'
 def find(where, skip=()): return [k for k, v in secrets.items() if k not in skip and v in where]
 b.until(lambda: b.usb.mounted, 5000, 'USB'); b.ask(0x10, b'\0\2\0' + PATH_ETH); b.ask(0x10, b'\0\3\0' + PATH_SOL)
 print('unlocked, RAM holds:', find(ram())); assert not find(ram()), find(ram())
