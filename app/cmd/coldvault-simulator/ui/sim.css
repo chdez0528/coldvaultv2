@@ -10,8 +10,8 @@ canvas{display:block;width:100%;aspect-ratio:1;background:#000;border-radius:12p
 #keys{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:12px;margin-top:20px}
 #keys button{height:56px;display:grid;place-content:center;border:1px solid var(--line);border-radius:9999px;background:var(--lift);color:#fff;font:600 16px "Inter CV",Inter,"Segoe UI",sans-serif;cursor:pointer;touch-action:none}
 #keys button:hover{background:#25252e}
-#keys .ok{background:var(--accent);border-color:var(--accent);color:#04130d}#keys .ok:hover{background:#2bcb95}
-#keys button.on{transform:translateY(2px) scale(.97);filter:brightness(1.25)}
+#keys .ok{background:#fff;border-color:#fff;color:#0B0B0E}#keys .ok:hover{background:#dcdce2}
+#keys button.on{transform:translateY(2px) scale(.97);filter:brightness(1.25)}#keys .ok.on{filter:brightness(.8)}
 svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round}
 p{margin:16px 4px 0;color:var(--soft)}.warn{color:var(--bad);font-weight:500}
 footer{display:flex;gap:10px;margin-top:18px}

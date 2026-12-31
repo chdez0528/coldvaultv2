@@ -37,7 +37,7 @@ main>h1+.card{margin-top:22px}
 
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:8px 16px;border-radius:12px;border:1px solid var(--line);background:var(--lift);font-weight:500}
 .btn:hover{background:#25252e;border-color:#363643}.btn:active,.round:active{transform:scale(.97)}
-.main{min-height:46px;padding:10px 22px;background:var(--accent);border-color:var(--accent);color:#04130d;font-weight:600}.main:hover{background:#2bcb95;border-color:#2bcb95}
+.main{min-height:46px;padding:10px 22px;background:#fff;border-color:#fff;color:#0B0B0E;font-weight:600}.main:hover{background:#dcdce2;border-color:#dcdce2}
 .danger{color:var(--bad);background:#f47c7c14;border-color:#f47c7c40}.danger:hover{background:#f47c7c26;border-color:#f47c7c73}
 .pill{min-height:34px;padding:5px 14px;border-radius:9999px;font-size:13px}.pill svg{width:15px;height:15px}
 .round{display:inline-grid;place-content:center;width:38px;height:38px;flex:none;border-radius:50%;border:1px solid var(--line);background:var(--lift)}
