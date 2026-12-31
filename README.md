@@ -2,7 +2,7 @@
 
 Firmware and companion app for the ColdVault hardware wallet: STM32U585CIU6, NXP SE050C1, Microchip ATECC608B, ST7789 display, nRF52840 radio.
 
-> **Firmware 1.1.0 is complete but has only run on an emulated board.** Test it on real hardware before any real money. See `docs/AUDIT.md`.
+> **Firmware 1.3.0 is complete but has only run on an emulated board.** Test it on real hardware before any real money. See `docs/AUDIT.md`.
 
 | Path | What it is |
 |---|---|
@@ -18,13 +18,21 @@ Firmware and companion app for the ColdVault hardware wallet: STM32U585CIU6, NXP
 | `tests/board` | Runs the real images on an emulated board. |
 | `docs/` | [Audit](docs/AUDIT.md), [manufacturing](docs/MANUFACTURING.md), [board review](docs/BOARD.md), [pin map](docs/PINMAP.md). |
 
-**Coins:** Bitcoin, Solana, and Ethereum with BNB Smart Chain, Polygon, Arbitrum One, Avalanche C-Chain and Base. 1,120 different tokens (1,619 network and token pairs) are built in, each confirmed by at least two public token lists. Anything unknown is refused or shown as unknown, never signed as something else. Not supported: coins with their own chain, such as XRP, ADA, DOGE, TRX and XMR, and tokens on Solana.
+**Coins:** Bitcoin, Litecoin, Dogecoin, Bitcoin Cash, Solana, XRP, Stellar, Tron, Cardano, Polkadot, TON, Sui, Cosmos, NEAR, Aptos, Algorand, Hedera, Filecoin, Tezos, Kaspa, public Zcash, and Ethereum with BNB Smart Chain, Polygon, Arbitrum One, Avalanche C-Chain, Base, OP Mainnet, Linea, Gnosis, Sonic, Cronos and HyperEVM. 1,834 tokens on these Ethereum-type networks, Solana and Tron are built in, each confirmed by at least two public token lists. Anything unknown is refused or shown as unknown, never signed as something else.
+
+Limits worth knowing:
+
+- HYPE works on HyperEVM, not on the HyperCore exchange. Zcash is public (t1) only. DOT is on Asset Hub, where it lives now.
+- Cardano uses the same derivation as Ledger devices. Other Cardano wallets show another address for the same words unless they offer that choice.
+- A Kaspa payment spends one received amount at a time. ADA that arrived together with Cardano tokens cannot be sent.
+- Dogecoin, Bitcoin Cash and Zcash balances come from a free server with a daily limit, so they refresh every ten minutes.
+- Not supported: Monero, staking, NFTs, and tokens on Cardano, XRP Ledger, Stellar, TON, Sui, Cosmos, NEAR, Aptos, Algorand, Hedera, Polkadot, Filecoin, Tezos and Kaspa.
 
 **Bluetooth** is off until it is switched on at the device. The link is encrypted from the main chip to the app, and pairing compares a 6-digit code. Firmware updates need the cable.
 
 ## Try it without hardware
 
-Build both apps, keep them in the same folder, open **ColdVault** and choose **Open the simulator**. It uses test networks only.
+Build both apps, keep them in the same folder, open **ColdVault** and choose **Open the simulator**. It uses test networks only: Bitcoin, Ethereum, Solana, Stellar, Aptos and Algorand.
 
     cd app
     GOOS=windows GOARCH=amd64 go build -ldflags "-H windowsgui" -o ../build/win/ ./cmd/coldvault ./cmd/coldvault-simulator
@@ -41,7 +49,7 @@ Needs Windows 10 or 11 with the WebView2 runtime.
     sim/wasm/build.sh        # rebuild the simulated device after changing core/
     cd app && go test ./...  # app and simulator, end to end
 
-Board tests take several minutes each: `test_board`, `test_update`, `test_leaks`, `test_radio` and, on a customer build, `test_release`.
+Board tests take several minutes each: `test_board`, `test_update`, `test_leaks`, `test_radio`, `test_coins` and, on a customer build, `test_release`.
 
 Customer builds: `docs/MANUFACTURING.md`.
 
@@ -53,7 +61,14 @@ Customer builds: `docs/MANUFACTURING.md`.
 
 PINs have 4 to 50 digits. Passphrases are deliberately not supported.
 
-## What is new in 1.1.0
+## What is new in 1.3.0
+
+- 19 more coins with their own network, six more Ethereum-type networks, and tokens on Solana and Tron
+- Memo, comment and destination tag fields for the networks that use them
+- For these coins the device writes the payment itself from the facts it shows
+- `tests/vectors.txt` and `tests/envelopes.txt`: payments checked against each network's own software, see `tests/make-vectors`
+
+## What was new in 1.1.0
 
 - Bitcoin, six Ethereum-type networks and 1,120 tokens
 - Bluetooth, with its own encryption

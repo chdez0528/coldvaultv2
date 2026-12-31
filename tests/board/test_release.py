@@ -8,5 +8,5 @@ assert [i for i in range(256) if b.protected(i * 0x2000)] == list(range(8)) and 
 assert b.optr ^ 0x1FEFF8AA in ((0xAA ^ 0xCC) | 1 << 26, (0xAA ^ 0xCC) | 1 << 26 | 1 << 27), hex(b.optr)
 assert 'DEVELOPMENT' not in b.screen
 b.power_on(); b.want('New wallet', 5000); print('sealed once, starts normally after')
-dev = open(os.path.join(only[0], 'coldvault-1.1.0-factory.bin'), 'rb').read()
+dev = open(os.path.join(only[0], 'coldvault-1.3.0-factory.bin'), 'rb').read()
 b.flash[0x10000:len(dev)] = dev[0x10000:]; b.power_on(); b.want('No valid firmware', 3000); print('development firmware does not run on a customer unit')

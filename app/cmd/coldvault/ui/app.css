@@ -46,3 +46,7 @@ ol{padding-left:1.3em;max-width:60ch}li{margin:8px 0;padding-left:4px}
 
 .code { font-size: 44px; font-weight: 600; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
 .alarm { border: 2px solid currentColor; border-radius: 8px; padding: 12px 14px; }
+.more { margin-top: 26px; }
+.more summary { cursor: pointer; font: 600 19px/1.3 var(--din); padding: 8px 0; }
+.more .soft { margin-top: 8px; }
+.hint { font-size: 14px; margin: 6px 0 0; }

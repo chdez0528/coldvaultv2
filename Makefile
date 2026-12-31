@@ -17,6 +17,7 @@ board-test: all
 	python3 tests/board/test_update.py build/fw-dev
 	python3 tests/board/test_leaks.py build/fw-dev
 	python3 tests/board/test_radio.py build/fw-dev
+	python3 tests/board/test_coins.py build/fw-dev
 case:
 	python3 hardware/case/check_fit.py && python3 hardware/case/make_case.py hardware/case
 clean:

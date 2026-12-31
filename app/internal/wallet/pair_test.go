@@ -72,7 +72,7 @@ func TestBluetooth(t *testing.T) {
 		return x.Wireless && len(x.Assets) == 4 && x.Assets[0].Address == me && x.Assets[0].Balance != ""
 	})
 
-	q, err := s.Prepare(context.Background(), "eth", "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "0.25")
+	q, err := s.Prepare(context.Background(), "eth", "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "", "0.25")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,6 +20,26 @@ const (
 	SOL  = 3
 	BTC  = 1
 	TBTC = 4
+	XRP  = 5
+	LTC  = 6
+	XLM  = 7
+	TRX  = 8
+	SPL  = 9 // tokens on Solana
+	DOGE = 10
+	BCH  = 11
+	ATOM = 12
+	NEAR = 13
+	APT  = 14
+	ALGO = 15
+	SUI  = 16
+	FIL  = 17
+	XTZ  = 18
+	HBAR = 19
+	DOT  = 20
+	TON  = 21
+	ADA  = 22
+	ZEC  = 23
+	KAS  = 24
 	H    = 0x80000000
 )
 
