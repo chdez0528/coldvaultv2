@@ -115,6 +115,8 @@ Firmware updates carry a second, quantum-safe signature (SLH-DSA, FIPS 205) besi
 
 ## License
 
-You may read this code, and build the firmware privately to check that a released version matches it. You may not otherwise copy, change, build, share or sell it without written permission. It is not open source. See [LICENSE](LICENSE).
+Azael is open source under the [GNU General Public License, version 3](LICENSE). You may use, study, copy, change, share and sell it. If you pass on a program or device built from it, changed or not, you have to give its source code under the same license.
 
-Code from other projects keeps its own license: `core/trezor_crypto` is MIT (Trezor). `third_party/cmsis` is Apache-2.0 (Arm, ST), `third_party/tinyusb` is MIT, `third_party/se05x` is Apache-2.0 (NXP). The firmware also contains `slhdsa-c` (Apache-2.0, ISC or MIT; written by Markku-Juhani O. Saarinen in 2023-25 and donated to the slhdsa-c project) and `mlkem-native` (Apache-2.0, ISC or MIT). The Bluetooth image is built from NimBLE-Arduino (Apache-2.0), FreeRTOS (MIT) and Nordic files (BSD) taken from n-able-Arduino. None of its LGPL files are compiled in. `app/vendor` keeps each library's own license. The Inter font in the app is under the SIL Open Font License (`app/cmd/azael/ui/fonts`).
+Not included: the Azael name and logo, and the case in `hardware/case`. Code from other projects keeps its own license. [COPYRIGHT.md](COPYRIGHT.md) lists all of it.
+
+There is no warranty. Change this code and you are responsible for the coins on your device.
