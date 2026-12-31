@@ -194,6 +194,18 @@ def t_eight_wrong(b):
     assert len([o for o in b.se.obj.values() if o['kind'] == 'pin']) == 2, 'a new wallet must use a new PIN object'
     print('   eight wrong PINs erase flash and chip; a new wallet gets a fresh PIN object')
 
+def t_mistakes_then_right():
+    """Refused PINs, then the right one, without a restart in between."""
+    b = new(); factory(b); restore(b, ABANDON, '8642')
+    for _ in range(2):
+        b.press(R); b.press(OK); b.want('Enter PIN')
+        for i in range(5):
+            pin(b, '9191' if i % 2 else '2727'); b.want(f'{7 - i} tries left', 60000); b.run((1000 << i) + 300)
+        pin(b, '8642'); b.until(lambda: 'Ready' in b.screen or 'fault' in b.screen, 60000, 'answer')
+        assert 'Ready' in b.screen, b.screen
+        assert [o['bad'] for o in b.se.obj.values() if o['kind'] == 'pin'] == [0], 'the right PIN must give all tries back'
+    print('   five wrong PINs, then the right one, twice without a restart: opens, all tries back')
+
 def t_flash_rollback():
     """Someone copies the flash back after every guess. The chip must still count."""
     b = new(); factory(b); restore(b, ABANDON, '8642'); b.press(R); b.press(OK); b.want('Enter PIN')
@@ -213,3 +225,4 @@ if __name__ == '__main__':
     print('4 identity, tokens, power'); t_identity(b); t_tokens(b); t_off(b); t_dead_chip(b)
     print('5 wrong PINs'); t_eight_wrong(b)
     print('6 flash rollback'); t_flash_rollback()
+    print('7 mistakes, then the right PIN'); t_mistakes_then_right()

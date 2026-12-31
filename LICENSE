@@ -1,10 +1,10 @@
-ColdVault Source-Available License (read only)
+ColdVault Source-Available License (read and check)
 
 Copyright (c) 2026 the ColdVault owner (https://github.com/chdez0528).
 All rights reserved.
 
 This is not an open-source license. The source is published so that people can
-see how ColdVault works.
+see how ColdVault works and check that its firmware matches the source.
 
 1. What this covers. "ColdVault" means the source code, documents, hardware and
    case files, pictures and logo in this repository, and programs built from
@@ -15,10 +15,15 @@ see how ColdVault works.
    ColdVault programs that the owner has released, unmodified, to use a
    ColdVault wallet or try the simulator.
 
-3. What you may not do. Unless the owner agrees in writing first, you may not
-   copy, modify, build, publish, distribute, sublicense, rent or sell ColdVault
-   or any part of it, make or sell devices or cases from it, or use it in
-   another product or service.
+   You may also download the source and build the firmware from it, unmodified
+   and in private, only to check that firmware the owner has released matches
+   the source. You may publish what you found, but not the files you built, and
+   you may not use those files for anything else.
+
+3. What you may not do. Except as section 2 allows, and unless the owner agrees
+   in writing first, you may not copy, modify, build, publish, distribute,
+   sublicense, rent or sell ColdVault or any part of it, make or sell devices or
+   cases from it, or use it in another product or service.
 
 4. Rights that remain. Nothing here limits rights that the law gives you and
    that cannot be waived, or the rights that GitHub's Terms of Service give its

@@ -2,16 +2,32 @@
 # Builds the bootloader and the signed app for the board.
 #   firmware/build.sh                      development build, public key, never seals
 #   firmware/build.sh release <keyfile>    customer build, your key, seals the chip
+#   firmware/build.sh check <file>         does this released .cvf or factory file match the source?
 # SRC=<dir holding mbedtls, secp256k1, libsodium> (scripts/get-libs.sh fills build/src)
-set -e
+set -e; export LC_ALL=C   # the same file order on every computer, so the same bytes
+[ "$1" != check ] || { [ -f "$2" ] || { echo "Which file? firmware/build.sh check <.cvf or factory file>"; exit 1; }; FILE="$(realpath "$2")"; }
 cd "$(dirname "$0")/.."; S="${SRC:-$PWD/build/src}"; N=$S/libsodium/src/libsodium
 [ -d "$S/mbedtls" ] || { echo "Run scripts/get-libs.sh first"; exit 1; }
-MODE="${1:-dev}"; O="$PWD/build/fw-$MODE"; rm -rf "$O"; mkdir -p "$O/a" "$O/b"
+MODE="${1:-dev}"
+# Another compiler can make other bytes, and then nobody can compare them.
+LLVM=18.1.3
+for t in clang ld.lld llvm-objcopy; do
+  "$t" --version | grep -Eq "(clang|LLD|LLVM) (version )?$LLVM( |\$)" && continue
+  echo "$t is not version $LLVM, which released firmware is built with (Ubuntu 24.04: apt install clang lld llvm)."
+  [ "$MODE" = dev ] || exit 1
+done
+scripts/get-libs.sh verify "$S"
+O="$PWD/build/fw-$MODE"; rm -rf "$O"; mkdir -p "$O/a" "$O/b"
 V="$(sed -n 's/.*_\(MAJOR\|MINOR\|PATCH\) \([0-9]*\)U/\2/p' core/app/include/cv_version.h | paste -sd.)"
 # Firmware before 1.4 cannot read the wallet record of 1.4, so there is no way back below it.
 FLOOR="${FLOOR:-1.4.0}"
 (cd app && go build -o "$O/sign" ./cmd/coldvault-sign)
-if [ "$MODE" = release ]; then
+KIND="$MODE"
+if [ "$MODE" = check ]; then if "$O/sign" check dev "$FILE" >/dev/null 2>&1; then KIND=dev; else KIND=release; fi; fi
+if [ "$KIND" = release ]; then
+  if [ "$MODE" = check ]; then
+    [ -f "${PUB:=firmware/keys/release_key.c}" ] && [ -f "${GENUINE:=firmware/keys/genuine_key.c}" ] || { echo "Cannot check: the maker's public keys are not in firmware/keys."; exit 1; }
+  fi
   [ -n "$2" ] && [ -f "${PUB:=firmware/keys/release_key.c}" ] || { echo "Make your key first:  coldvault-sign keygen <private file> firmware/keys/release_key.c"; exit 1; }
   "$O/sign" devkey "$O/dev.c"; ! cmp -s "$O/dev.c" "$PUB" || { echo "That is the public development key"; exit 1; }
   [ -f "${GENUINE:=firmware/keys/genuine_key.c}" ] || { echo "Make the certificate key first:  coldvault-sign genuine-key <private file> firmware/keys/genuine_key.c app/internal/genuine/maker.pub"; exit 1; }
@@ -52,8 +68,11 @@ for f in secp256k1 precomputed_ecmult precomputed_ecmult_gen; do
 ld.lld -L firmware/ld --gc-sections -T boot.ld "$O"/b/*.o -Map "$O/boot.map" -o "$O/boot.elf"
 ld.lld -L firmware/ld --gc-sections -T app.ld "$O"/a/*.o -Map "$O/app.map" -o "$O/app.elf"
 for x in boot app; do llvm-objcopy -O binary "$O/$x.elf" "$O/$x.bin"; done
+if [ "$MODE" = check ]; then
+  exec "$O/sign" compare "$([ "$KIND" = release ] && echo "$KEY" || echo dev)" "$FILE" "$O/boot.bin" "$O/app.bin" "$V"
+fi
 "$O/sign" sign "$PRIV" "$O/app.bin" "$V" "$FLOOR" "$O/coldvault-$V.cvf"
-"$O/sign" check "$([ "$MODE" = release ] && echo "$KEY" || echo dev)" "$O/coldvault-$V.cvf"
+"$O/sign" check "$([ "$KIND" = release ] && echo "$KEY" || echo dev)" "$O/coldvault-$V.cvf"
 # First programming of a blank board: bootloader, padding, signed app.
 "$O/sign" pack "$O/boot.bin" "$O/coldvault-$V.cvf" "$O/coldvault-$V-factory.bin"
 llvm-size "$O/boot.elf" "$O/app.elf"; ls -l "$O"/coldvault-*

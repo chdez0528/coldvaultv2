@@ -135,6 +135,7 @@ class SE050:
         if (ins, p2) == (4, 0x1B):
             o = self.obj.get(oid)
             if not o or o['kind'] != 'pin' or o['bad'] >= o['max']: return b'\x69\x85'
+            if len(self.sess) >= 2: return b'\x69\x85'            # AN12413: MAX_NUMBER_OF_SESSIONS is 2
             sid = os.urandom(8); self.sess[sid] = [oid, False]; return b'\x41\x08' + sid + ok
         if ins == 5:
             sid, a = T[0x10], T[0x41]
@@ -143,7 +144,7 @@ class SE050:
             if (a[1], a[3]) == (4, 0x2C):
                 o = self.obj[s[0]]; v = dict(tlvs(inner))[0x41]
                 if o['bad'] >= o['max']: return b'\x69\x85'
-                if v != o['v']: o['bad'] += 1; del self.sess[sid]; return b'\x69\x85'
+                if v != o['v']: o['bad'] += 1; return b'\x69\x85'   # AN12413 3.6.5: stays, and cannot be closed, until a reset
                 o['bad'] = 0; s[1] = True; return ok
             if (a[1], a[3]) == (4, 0x1C): del self.sess[sid]; return ok
             return self.cmd(a[1], a[2], a[3], inner, s[0]) if s[1] else b'\x69\x85'

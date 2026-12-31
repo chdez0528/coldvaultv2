@@ -29,6 +29,7 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 | F12 | Medium | Found by fuzzing: an unknown command during an address check, then a bad request, crashed the device into a restart. No secret was exposed. | A refused message can no longer change the request on screen. |
 | F14 | High | New in 1.1: a security chip that stopped answering cost the owner PIN tries, and 8 of them erase the wallet. | The chip must answer before a try is counted. The screen says "Chip fault". Tested with a dead chip. |
 | F13 | Low | PINs such as 0000 or 1234 were accepted. | Refused when setting a PIN. |
+| F15 | High | The firmware did not follow the SE050's session rules after a refused PIN, and the chip model did not check them. | The channel to the chip is started afresh after a refusal. The model now follows AN12413, and a board test covers it. To confirm on a real chip. |
 
 ## How it protects
 

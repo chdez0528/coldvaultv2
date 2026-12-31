@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the Bluetooth chip's program and turns it into a table the main chip carries.
 # SRC=<dir holding NimBLE-Arduino and n-able-Arduino>. Usage: firmware/radio/build.sh <out dir>
-set -e
+set -e; export LC_ALL=C   # the same file order on every computer, so the same bytes
 cd "$(dirname "$0")/../.."; S="${SRC:-$PWD/build/src}"; O="$1"; rm -rf "$O"; mkdir -p "$O"
 B=$S/n-able-Arduino/cores/nRF5; X=$B/nordic/nrfx; N=$S/NimBLE-Arduino/src
 F="--target=thumbv7em-none-eabihf -mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16 -mthumb -Os -g -std=gnu17 -ffreestanding -nostdlibinc -fno-builtin-memcpy -ffunction-sections -fdata-sections -fno-common"
@@ -18,7 +18,7 @@ cc -w -c firmware/drv/aeabi.c
 cc -Wall -Werror -c firmware/radio/startup.c
 cc -w -c "$X/mdk/system_nrf52840.c"
 for f in heap_4 list queue tasks timers static_tasks port port_nrf52 port_nrf52_systick; do [ ! -f "$B/freertos/$f.c" ] || cc -w -c "$B/freertos/$f.c"; done
-for f in $(find "$N/nimble" -name '*.c' | grep -v "esp_port\|/nrf51/\|/mesh/\|tinycrypt\|/console/\|nrf_store\|_cs\|dtm"); do cc -w -Wno-error=implicit-function-declaration -c "$f"; done
+for f in $(find "$N/nimble" -name '*.c' | grep -v "esp_port\|/nrf51/\|/mesh/\|tinycrypt\|/console/\|nrf_store\|_cs\|dtm" | sort); do cc -w -Wno-error=implicit-function-declaration -c "$f"; done
 ld.lld --gc-sections -T firmware/radio/radio.ld "$O"/*.o -Map "$O/radio.map" -o "$O/radio.elf"
 llvm-objcopy -O binary "$O/radio.elf" "$O/radio.bin"
 python3 - "$O" <<'P'
