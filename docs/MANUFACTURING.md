@@ -35,7 +35,7 @@ Release builds need clang, lld and llvm 18.1.3, as in Ubuntu 24.04. To move to a
 
 The Bluetooth chip needs nothing: the main chip loads it the first time Bluetooth is switched on, and again after an update. The switch SW4 at the edge must be on for that.
 
-**Do steps 2 to 4 on a few boards first and test them fully.** Development builds (`make`) never seal, show DEVELOPMENT on screen, and run the same code otherwise.
+**Do steps 2 to 4 on a few boards first and test them fully.** To certify a test board that runs a development build, use `coldvault-sign certify dev`: the app then calls it a development device, never genuine. Development builds (`make`) never seal, show DEVELOPMENT on screen, and run the same code otherwise.
 
 ## Updating a customer's device
 

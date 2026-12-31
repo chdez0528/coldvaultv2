@@ -5,6 +5,9 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/hex"
+	"os"
+	"regexp"
 	"testing"
 )
 
@@ -58,8 +61,31 @@ func TestGenuine(t *testing.T) {
 		}
 	}
 	want("cut off", good[:Size], n1, "")
+	test, _ := Certify(DevKey(), bare, n1)
+	want("test board", answer(chip, id, n1, test), n1, "development")
+	want("test certificate, other chip", answer(other, id, n1, test), n1, "")
+	want("test certificate moved to another device", answer(chip, []byte("device02"), n1, test), n1, "")
 	if s, _ := Check(DevKey().Public().(ed25519.PublicKey), answer(chip, id, n1, must(Certify(DevKey(), bare, n1))), n1); s != "development" {
 		t.Fatal("the public key must never count as genuine")
+	}
+}
+
+// The app and the customer firmware must trust the same key, and never the public one.
+func TestMakerKey(t *testing.T) {
+	c, err := os.ReadFile("../../../firmware/keys/genuine_key.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var k []byte
+	for _, m := range regexp.MustCompile(`0x([0-9a-f]{2}),`).FindAllSubmatch(c, -1) {
+		b, _ := hex.DecodeString(string(m[1]))
+		k = append(k, b...)
+	}
+	if !Maker().Equal(ed25519.PublicKey(k)) {
+		t.Fatal("maker.pub and genuine_key.c hold different keys")
+	}
+	if Maker().Equal(DevKey().Public()) {
+		t.Fatal("maker.pub is the public development key")
 	}
 }
 func must(b []byte, err error) []byte {
