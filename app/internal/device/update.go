@@ -16,7 +16,7 @@ const imageHeader, chunk = 1024, 1024
 func ImageVersion(img []byte) (string, error) {
 	if len(img) <= imageHeader || len(img) > 0xE0000 || string(img[:4]) != "CVF1" ||
 		int(binary.LittleEndian.Uint32(img[20:])) != len(img)-imageHeader {
-		return "", errors.New("this is not a complete ColdVault firmware file (.cvf)")
+		return "", errors.New("this is not a complete Azael firmware file (.cvf)")
 	}
 	return fmt.Sprintf("%d.%d.%d", img[14], img[13], img[12]), nil
 }

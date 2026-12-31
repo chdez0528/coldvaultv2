@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Offline QR encoder (byte mode, error correction M) for ColdVault receive addresses.
+// Offline QR encoder (byte mode, error correction M) for Azael receive addresses.
 // No network access: matrices and SVG are generated locally.
 
 var ErrTooLong = errors.New("qr: payload too long for supported QR versions")

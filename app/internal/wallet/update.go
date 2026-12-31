@@ -22,7 +22,7 @@ func (s *Service) Update(img []byte) error {
 	case s.update != nil && s.update.running():
 		err = errors.New("an update is already running")
 	case d == nil || st == nil:
-		err = errors.New("connect your ColdVault first")
+		err = errors.New("connect your Azael first")
 	case d.Wireless():
 		err = errors.New("connect the USB cable to update the firmware")
 	case st.Simulated:

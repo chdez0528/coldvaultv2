@@ -174,13 +174,13 @@ func OpenPairedAt(p *Pairing, simAddr string, search time.Duration) (*Device, er
 	}
 	c, proof, err := derive(static, eph, p.Device, a[:32], digest("ColdVault resume keys", as, ae, p.Device, a[:32]))
 	if err != nil || !bytes.Equal(proof, a[32:]) {
-		return fail(errors.New("this is not the ColdVault you paired with"))
+		return fail(errors.New("this is not the Azael you paired with"))
 	}
 	return startWith(l, c), nil
 }
 
 // ErrCodes: the person did not confirm that both screens show the same code.
-var ErrCodes = errors.New("the codes were not confirmed as the same, so nothing was saved here. If your ColdVault says Paired, choose Bluetooth, then Forget all on it")
+var ErrCodes = errors.New("the codes were not confirmed as the same, so nothing was saved here. If your Azael says Paired, choose Bluetooth, then Forget all on it")
 
 const pairWait = 130 * time.Second // a little longer than the device waits
 

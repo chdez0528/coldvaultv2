@@ -1,4 +1,4 @@
-// ColdVault Simulator: the real device application, without the hardware.
+// Azael Simulator: the real device application, without the hardware.
 package main
 
 import (
@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"time"
 
@@ -22,13 +21,9 @@ var ui embed.FS
 func main() {
 	addr := flag.String("listen", "127.0.0.1:0", "loopback address for the window")
 	flag.Parse()
-	base, err := os.UserConfigDir()
-	if err != nil {
-		base = "."
-	}
-	port := simdev.NewPort(filepath.Join(base, "ColdVault Simulator"))
+	port := simdev.NewPort(shell.DataDir("Azael Simulator"))
 	if err := port.Plug(simdev.Addr); err != nil {
-		shell.Alert("ColdVault Simulator", err.Error())
+		shell.Alert("Azael Simulator", err.Error())
 		os.Exit(1)
 	}
 	ok := map[string]bool{"ok": true}
@@ -79,9 +74,9 @@ func main() {
 		},
 	})
 	if err != nil {
-		shell.Alert("ColdVault Simulator", err.Error())
+		shell.Alert("Azael Simulator", err.Error())
 		os.Exit(1)
 	}
-	shell.Window("ColdVault Simulator", url, 520, 760)
+	shell.Window("Azael Simulator", url, 520, 760)
 	port.Unplug()
 }

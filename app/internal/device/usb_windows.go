@@ -53,7 +53,7 @@ func openUSB() (link, error) {
 		var d ifaceData
 		d.size = uint32(unsafe.Sizeof(d))
 		if r, _, _ := enumIface.Call(set, 0, uintptr(unsafe.Pointer(&g)), i, uintptr(unsafe.Pointer(&d))); r == 0 {
-			return nil, errors.New("no ColdVault on USB")
+			return nil, errors.New("no Azael on USB")
 		}
 		var need uint32
 		detail.Call(set, uintptr(unsafe.Pointer(&d)), 0, 0, uintptr(unsafe.Pointer(&need)), 0)
