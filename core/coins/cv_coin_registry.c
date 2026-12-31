@@ -1003,7 +1003,7 @@ cv_coin_err_t cv_coin_registry_init(void)
     static const cv_coin_adapter_t *const all[] = {
         &cv_btc_adapter, &cv_btc_test_adapter, &g_eth_adapter, &g_sol_adapter, &cv_xrp_adapter, &cv_ltc_adapter,
         &cv_xlm_adapter, &cv_trx_adapter, &cv_spl_adapter, &cv_doge_adapter, &cv_bch_adapter,
-        &cv_atom_adapter, &cv_near_adapter, &cv_apt_adapter, &cv_algo_adapter, &cv_sui_adapter, &cv_fil_adapter, &cv_xtz_adapter, &cv_hbar_adapter, &cv_dot_adapter,
+        &cv_atom_adapter, &cv_near_adapter, &cv_apt_adapter, &cv_algo_adapter, &cv_sui_adapter, &cv_fil_adapter, &cv_xtz_adapter, &cv_hbar_adapter, &cv_dot_adapter, &cv_ton_adapter, &cv_ada_adapter, &cv_zec_adapter, &cv_kas_adapter,
     };
     for (size_t i = 0U; i < sizeof(all) / sizeof(all[0]); i++) {
         cv_coin_err_t rc = cv_coin_register(all[i]);

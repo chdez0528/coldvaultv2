@@ -10,3 +10,5 @@ int sodium_memcmp(const void *const a, const void *const b, size_t n)
 }
 int sodium_is_zero(const unsigned char *p, const size_t n)
 { volatile unsigned char d = 0U; for (size_t i = 0U; i < n; i++) { d |= p[i]; } return 1 & ((d - 1) >> 8); }
+void sodium_add(unsigned char *a, const unsigned char *b, const size_t n)
+{ unsigned c = 0U; for (size_t i = 0U; i < n; i++) { c += (unsigned)a[i] + b[i]; a[i] = (unsigned char)c; c >>= 8; } }

@@ -979,6 +979,65 @@ cleanup:
     return ret;
 }
 
+/* =========================================================================
+ * Cardano: BIP32-Ed25519 (Khovratovich and Law), master key as in CIP-3 annex
+ * "Ledger", because the vault keeps the BIP-39 seed and not the words' entropy.
+ * ========================================================================= */
+static void add_le(uint8_t out[32], const uint8_t *z, size_t n, unsigned shift)
+{
+    unsigned carry = 0U, low = 0U;
+    for (size_t i = 0U; i < 32U; i++) {
+        unsigned v = (i < n) ? z[i] : 0U;
+        unsigned t = out[i] + (((v << shift) | low) & 0xFFU) + carry;
+        low = (shift == 0U) ? 0U : (v >> (8U - shift));
+        out[i] = (uint8_t)t;
+        carry = t >> 8;
+    }
+}
+static cv_crypto_err_t cardano_children(cv_hd_key_t *k, const uint32_t *path, size_t n)
+{
+    const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA512);
+    uint8_t d[69], z[64], c[64];
+    cv_crypto_err_t ret = CV_CRYPTO_ERR_DERIVE_FAIL;
+    for (size_t i = 0U; i < n; i++) {
+        bool hard = (path[i] & CV_BIP32_HARDENED) != 0U;
+        size_t len = hard ? 69U : 37U;
+        if (hard) { memcpy(d + 1, k->privkey, 32U); memcpy(d + 33, k->right, 32U); }
+        else if (crypto_scalarmult_ed25519_base_noclamp(d + 1, k->privkey) != 0) { goto cleanup; }
+        for (unsigned b = 0U; b < 4U; b++) { d[len - 4U + b] = (uint8_t)(path[i] >> (8U * b)); }
+        d[0] = hard ? 0U : 2U;
+        if (mbedtls_md_hmac(md, k->chain_code, 32U, d, len, z) != 0) { goto cleanup; }
+        d[0]++;
+        if (mbedtls_md_hmac(md, k->chain_code, 32U, d, len, c) != 0) { goto cleanup; }
+        add_le(k->privkey, z, 28U, 3U);
+        add_le(k->right, z + 32, 32U, 0U);
+        memcpy(k->chain_code, c + 32, 32U);
+        k->depth++;
+    }
+    ret = CV_CRYPTO_OK;
+cleanup:
+    cv_secure_zeroize(d, sizeof(d)); cv_secure_zeroize(z, sizeof(z)); cv_secure_zeroize(c, sizeof(c));
+    return ret;
+}
+static cv_crypto_err_t cardano_derive(const uint8_t seed[CV_BIP39_SEED_LEN], const uint32_t *path, size_t n, cv_hd_key_t *k)
+{
+    static const uint8_t name[] = "ed25519 seed";
+    uint8_t d[65], I[64];
+    d[0] = 1U;
+    memcpy(d + 1, seed, 64U);
+    bool ok = mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), name, 12U, d, 65U, k->chain_code) == 0;
+    memcpy(I, seed, 64U);
+    do { memcpy(d, I, 64U); ok = ok && mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA512), name, 12U, d, 64U, I) == 0; } while (ok && (I[31] & 0x20U) != 0U);
+    I[0] &= 0xF8U; I[31] = (uint8_t)((I[31] & 0x7FU) | 0x40U);
+    memcpy(k->privkey, I, 32U);
+    memcpy(k->right, I + 32, 32U);
+    k->curve = CV_CURVE_CARDANO;
+    cv_crypto_err_t ret = ok ? cardano_children(k, path, n) : CV_CRYPTO_ERR_DERIVE_FAIL;
+    cv_secure_zeroize(d, sizeof(d)); cv_secure_zeroize(I, sizeof(I));
+    if (ret != CV_CRYPTO_OK) { cv_hd_key_zeroize(k); }
+    return ret;
+}
+
 #if defined(CV_USE_SECP256K1)
 /* A context blinded with fresh randomness, against power and timing leaks. */
 secp256k1_context *cv_secp256k1_context(void)
@@ -1049,9 +1108,14 @@ cleanup:
 }
 cv_crypto_err_t cv_hd_derive_child(const cv_hd_key_t *parent, const uint32_t *path, size_t n, cv_hd_key_t *out)
 {
-    if (parent == NULL || path == NULL || out == NULL || parent->curve != CV_CURVE_SECP256K1 ||
+    if (parent == NULL || path == NULL || out == NULL || (parent->curve != CV_CURVE_SECP256K1 && parent->curve != CV_CURVE_CARDANO) ||
         n == 0U || parent->depth + n > CV_MAX_DERIVATION_DEPTH) { return CV_CRYPTO_ERR_INVALID_ARG; }
     *out = *parent;
+    if (parent->curve == CV_CURVE_CARDANO) {
+        cv_crypto_err_t e = cardano_children(out, path, n);
+        if (e != CV_CRYPTO_OK) { cv_hd_key_zeroize(out); }
+        return e;
+    }
     secp256k1_context *ctx = cv_secp256k1_context();
     cv_crypto_err_t rc = (ctx != NULL) ? bip32_children(ctx, out, path, n) : CV_CRYPTO_ERR_DERIVE_FAIL;
     if (ctx != NULL) { secp256k1_context_destroy(ctx); }
@@ -1121,6 +1185,9 @@ cv_crypto_err_t cv_hd_derive_path(
 
     if (curve == CV_CURVE_ED25519) {
         return slip0010_ed25519_derive(seed, path, path_len, key_out);
+    }
+    if (curve == CV_CURVE_CARDANO) {
+        return cardano_derive(seed, path, path_len, key_out);
     }
 
     if (curve == CV_CURVE_SECP256K1) {

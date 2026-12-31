@@ -1,0 +1,12 @@
+[package]
+name="zv"
+version="0.1.0"
+edition="2021"
+[dependencies]
+zcash_primitives={version="=0.32.1",default-features=false,features=["std"]}
+zcash_transparent="=0.13.1"
+zcash_protocol="=0.12.1"
+zcash_script="0.7.1"
+hex="0.4"
+[profile.dev]
+debug=false

@@ -247,6 +247,7 @@ bool cv_amount_be(const uint8_t *be, size_t n, unsigned decimals, const char *un
     size_t len = 0U;
     if (n > sizeof(t) || decimals > 30U) { return false; }
     memcpy(t, be, n);
+    bool dot = decimals > 0U;
     for (bool more = true; more || len <= decimals; ) {
         uint32_t rem = 0U;
         more = false;
@@ -255,7 +256,7 @@ bool cv_amount_be(const uint8_t *be, size_t n, unsigned decimals, const char *un
         if (decimals > 0U && len == decimals) { rev[len++] = '.'; decimals = 0U; more = true; }     /* one more digit follows */
     }
     size_t from = 0U;
-    if (memchr(rev, '.', len) != NULL) { while (rev[from] == '0' && rev[from + 1U] != '.') { from++; } }     /* 1000.0, not 18 zeros */
+    if (dot) { while (rev[from] == '0' && rev[from + 1U] != '.') { from++; } }     /* 1000.0, not 18 zeros */
     size_t u = strlen(unit), k = len - from;
     if (k + 1U + u + 1U > max) { return false; }
     for (size_t i = 0U; i < k; i++) { out[i] = rev[len - 1U - i]; }
@@ -276,6 +277,12 @@ bool cv_line(cv_clear_sign_summary_t *s, const char *label, const void *text, si
     int w = snprintf(s->extra_lines[s->extra_line_count++], CV_CLEAR_MAX_TEXT, "%s%.*s", label, (int)n, (const char *)text);
     return w > 0 && (size_t)w < CV_CLEAR_MAX_TEXT;
 }
+
+void cv_say_net(cv_clear_sign_summary_t *s, const char *name, const char *unit)
+{ snprintf(s->network, sizeof(s->network), "%s", name); snprintf(s->token_symbol, sizeof(s->token_symbol), "%s", unit); }
+bool cv_say_fee(cv_clear_sign_summary_t *s, uint64_t v, unsigned dec, const char *unit, uint64_t high)
+{ if (v > high) { s->warning_flags |= CV_WARN_HIGH_FEE; } return cv_amount(v, dec, unit, s->fee, sizeof(s->fee)); }
+bool cv_say_amount(cv_clear_sign_summary_t *s, uint64_t v, unsigned dec, const char *unit) { return v != 0U && cv_amount(v, dec, unit, s->amount, sizeof(s->amount)); }
 
 /* -------------------------------------------------------------------- keys */
 bool cv_secp_pub(const cv_hd_key_t *k, uint8_t out[33], uint8_t full[65])
@@ -329,16 +336,39 @@ bool cv_schnorr_sign(const cv_hd_key_t *k, const uint8_t hash[32], uint8_t sig[6
 }
 bool cv_ed_pub(const cv_hd_key_t *k, uint8_t out[32])
 {
+    if (k->curve == CV_CURVE_CARDANO) { return crypto_scalarmult_ed25519_base_noclamp(out, k->privkey) == 0; }
     uint8_t sk[64];
     bool ok = crypto_sign_ed25519_seed_keypair(out, sk, k->privkey) == 0;
     cv_secure_zeroize(sk, sizeof(sk));
     return ok;
 }
+/* Ed25519 with an already expanded key: the scalar and the nonce half */
+static bool cardano_sign(const cv_hd_key_t *k, const uint8_t *m, size_t n, uint8_t sig[64])
+{
+    uint8_t pk[32], h[64], r[32], a[32];
+    static const uint8_t zero[32];
+    crypto_hash_sha512_state c;
+    bool ok = cv_ed_pub(k, pk);
+    crypto_hash_sha512_init(&c); crypto_hash_sha512_update(&c, k->right, 32U); crypto_hash_sha512_update(&c, m, n); crypto_hash_sha512_final(&c, h);
+    crypto_core_ed25519_scalar_reduce(r, h);
+    ok = ok && crypto_scalarmult_ed25519_base_noclamp(sig, r) == 0;
+    crypto_hash_sha512_init(&c); crypto_hash_sha512_update(&c, sig, 32U); crypto_hash_sha512_update(&c, pk, 32U); crypto_hash_sha512_update(&c, m, n); crypto_hash_sha512_final(&c, h);
+    uint8_t e[32], wide[64];
+    crypto_core_ed25519_scalar_reduce(e, h);
+    memcpy(wide, k->privkey, 32U); memcpy(wide + 32, zero, 32U);
+    crypto_core_ed25519_scalar_reduce(a, wide);
+    crypto_core_ed25519_scalar_mul(a, a, e);
+    crypto_core_ed25519_scalar_add(sig + 32, a, r);
+    ok = ok && crypto_sign_ed25519_verify_detached(sig, m, n, pk) == 0;
+    cv_secure_zeroize(r, sizeof(r)); cv_secure_zeroize(a, sizeof(a)); cv_secure_zeroize(wide, sizeof(wide)); cv_secure_zeroize(h, sizeof(h)); cv_secure_zeroize(&c, sizeof(c));
+    return ok;
+}
 bool cv_ed_sign(const cv_hd_key_t *k, const uint8_t *m, size_t n, uint8_t sig[64])
 {
     uint8_t pk[32], sk[64];
-    bool ok = crypto_sign_ed25519_seed_keypair(pk, sk, k->privkey) == 0 &&
-              crypto_sign_ed25519_detached(sig, NULL, m, n, sk) == 0 && crypto_sign_ed25519_verify_detached(sig, m, n, pk) == 0;
+    bool ok = (k->curve == CV_CURVE_CARDANO) ? cardano_sign(k, m, n, sig) :
+              (crypto_sign_ed25519_seed_keypair(pk, sk, k->privkey) == 0 &&
+               crypto_sign_ed25519_detached(sig, NULL, m, n, sk) == 0 && crypto_sign_ed25519_verify_detached(sig, m, n, pk) == 0);
     cv_secure_zeroize(sk, sizeof(sk));
     if (!ok) { cv_secure_zeroize(sig, 64U); }
     return ok;
@@ -370,17 +400,18 @@ cv_coin_err_t cv_build_sign(cv_build_t f, const cv_hd_key_t *k, const uint8_t *r
     cv_clear_sign_summary_t s;
     cv_msg_t m;
     if (k == NULL || raw == NULL || sig == NULL || len == NULL) { return CV_COIN_ERR_INVALID_ARG; }
-    bool ed = k->curve == CV_CURVE_ED25519;
+    bool ed = k->curve != CV_CURVE_SECP256K1;
     size_t head = ed ? 96U : 98U;
     if (*len < head) { return CV_COIN_ERR_INVALID_ARG; }
     memset(&s, 0, sizeof(s));
     memset(&m, 0, sizeof(m));
     cv_rd_t r = { raw, n, false };
+    if (!ed) { sig[97] = 0U; }
     size_t room = *len - head;
     cv_w_t w = { sig + head, 0U, (room < BUILT_MAX) ? room : BUILT_MAX, false };
     bool ok = (ed ? cv_ed_pub(k, sig) : cv_secp_pub(k, sig, NULL)) &&
               f(&r, sig, &w, &m, &s) && cv_rd_end(&r) && !w.bad && complete(&s) &&
-              (ed ? cv_ed_sign(k, m.d, m.n, sig + 32) : (m.n == 32U && cv_secp_sign(k, m.d, sig + 33)));
+              (ed ? cv_ed_sign(k, m.d, m.n, sig + 32) : (m.n == 32U && (m.schnorr ? cv_schnorr_sign(k, m.d, sig + 33) : cv_secp_sign(k, m.d, sig + 33))));
     if (!ok) { cv_secure_zeroize(sig, *len); return CV_COIN_ERR_SIGN_FAIL; }
     *len = head + w.n;
     return CV_COIN_OK;

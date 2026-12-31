@@ -9,11 +9,6 @@
 #include "sha2.h"
 #include "sha3.h"
 
-static void net(cv_clear_sign_summary_t *s, const char *name, const char *unit)
-{ snprintf(s->network, sizeof(s->network), "%s", name); snprintf(s->token_symbol, sizeof(s->token_symbol), "%s", unit); }
-static bool fee(cv_clear_sign_summary_t *s, uint64_t v, unsigned dec, const char *unit, uint64_t high)
-{ if (v > high) { s->warning_flags |= CV_WARN_HIGH_FEE; } return cv_amount(v, dec, unit, s->fee, sizeof(s->fee)); }
-static bool amount(cv_clear_sign_summary_t *s, uint64_t v, unsigned dec, const char *unit) { return v != 0U && cv_amount(v, dec, unit, s->amount, sizeof(s->amount)); }
 /* a price times a limit, refused instead of wrapping around */
 static bool times(uint64_t a, uint64_t b, uint64_t *out) { if (b != 0U && a > UINT64_MAX / b) { return false; } *out = a * b; return true; }
 static bool say(cv_msg_t *m, size_t n) { m->d = m->hash; m->n = n; return true; }
@@ -62,8 +57,8 @@ static bool atom_build(cv_rd_t *r, const uint8_t *pub, cv_w_t *w, cv_msg_t *m, c
     cv_w_pb(w, 2U, b, body.n);
     cv_w_pb(w, 3U, "cosmoshub-4", 11U); cv_w_pbv(w, 4U, acct);
     if (bad || x.bad || si.bad || body.bad || w->bad || !cv_sha256(w->p, w->n, m->hash)) { return false; }
-    net(s, "Cosmos Hub", "ATOM");
-    return say(m, 32U) && amount(s, v, 6U, "ATOM") && fee(s, f, 6U, "ATOM", 1000000U) &&
+    cv_say_net(s, "Cosmos Hub", "ATOM");
+    return say(m, 32U) && cv_say_amount(s, v, 6U, "ATOM") && cv_say_fee(s, f, 6U, "ATOM", 1000000U) &&
            ((len > 0U) ? cv_line(s, "Memo: ", memo, (size_t)len) : cv_line(s, "No memo. Exchanges need one.", "", 0U));
 }
 CV_BUILT_COIN(cv_atom_adapter, CV_COIN_ID_ATOM, 118U, CV_CURVE_SECP256K1, "ATOM", "Cosmos Hub", atom_build, atom_addr);
@@ -85,7 +80,7 @@ static bool near_build(cv_rd_t *r, const uint8_t *pub, cv_w_t *w, cv_msg_t *m, c
     cv_w_le(w, 64U, 4U); cv_w(w, me, 64U); cv_w8(w, 0U); cv_w(w, pub, 32U); cv_w_le(w, nonce, 8U);
     cv_w_le(w, len, 4U); cv_w(w, to, (size_t)len); cv_w(w, block, 32U); cv_w_le(w, 1U, 4U); cv_w8(w, 3U); cv_w(w, v, 16U);
     if (w->bad || !cv_sha256(w->p, w->n, m->hash)) { return false; }
-    net(s, "NEAR", "NEAR");
+    cv_say_net(s, "NEAR", "NEAR");
     memcpy(s->recipient, to, (size_t)len);
     snprintf(s->fee, sizeof(s->fee), "Set by the network, under 0.01 NEAR");
     return say(m, 32U) && cv_amount_be(be, 16U, 24U, "NEAR", s->amount, sizeof(s->amount));
@@ -116,9 +111,9 @@ static bool apt_build(cv_rd_t *r, const uint8_t *pub, cv_w_t *w, cv_msg_t *m, cv
     cv_w_le(w, gas, 8U); cv_w_le(w, price, 8U); cv_w_le(w, until, 8U); cv_w8(w, (uint8_t)chain);
     if (w->bad) { return false; }
     m->d = w->p; m->n = w->n;
-    net(s, (chain == 1U) ? "Aptos" : "Aptos (test)", "APT");
+    cv_say_net(s, (chain == 1U) ? "Aptos" : "Aptos (test)", "APT");
     hex32(to, s->recipient, sizeof(s->recipient));
-    return amount(s, v, 8U, "APT") && fee(s, f, 8U, "APT at most", 10000000U);
+    return cv_say_amount(s, v, 8U, "APT") && cv_say_fee(s, f, 8U, "APT at most", 10000000U);
 }
 CV_BUILT_COIN(cv_apt_adapter, CV_COIN_ID_APT, 637U, CV_CURVE_ED25519, "APT", "Aptos", apt_build, apt_addr);
 
@@ -156,8 +151,8 @@ static bool algo_build(cv_rd_t *r, const uint8_t *pub, cv_w_t *w, cv_msg_t *m, c
     mp_bin(w, "rcv", to, 32U); mp_bin(w, "snd", pub, 32U); mp_key(w, "type"); mp_key(w, "pay");
     if (w->bad) { return false; }
     m->d = w->p; m->n = w->n;
-    net(s, (test == 0U) ? "Algorand" : "Algorand (test)", "ALGO");
-    return algo_text(to, s->recipient, sizeof(s->recipient)) && amount(s, v, 6U, "ALGO") && fee(s, f, 6U, "ALGO", 1000000U) && (len == 0U || cv_line(s, "Note: ", note, (size_t)len));
+    cv_say_net(s, (test == 0U) ? "Algorand" : "Algorand (test)", "ALGO");
+    return algo_text(to, s->recipient, sizeof(s->recipient)) && cv_say_amount(s, v, 6U, "ALGO") && cv_say_fee(s, f, 6U, "ALGO", 1000000U) && (len == 0U || cv_line(s, "Note: ", note, (size_t)len));
 }
 CV_BUILT_COIN(cv_algo_adapter, CV_COIN_ID_ALGO, 283U, CV_CURVE_ED25519, "ALGO", "Algorand", algo_build, algo_addr);
 
@@ -184,9 +179,9 @@ static bool sui_build(cv_rd_t *r, const uint8_t *pub, cv_w_t *w, cv_msg_t *m, cv
     cv_w(w, own, 32U); cv_w_le(w, price, 8U); cv_w_le(w, budget, 8U); cv_w8(w, 0U);
     if (r->bad || w->bad) { return false; }
     cv_blake2b(w->p, w->n, m->hash, 32U);
-    net(s, "Sui", "SUI");
+    cv_say_net(s, "Sui", "SUI");
     hex32(to, s->recipient, sizeof(s->recipient));
-    return say(m, 32U) && amount(s, v, 9U, "SUI") && fee(s, budget, 9U, "SUI at most", 100000000U);
+    return say(m, 32U) && cv_say_amount(s, v, 9U, "SUI") && cv_say_fee(s, budget, 9U, "SUI at most", 100000000U);
 }
 CV_BUILT_COIN(cv_sui_adapter, CV_COIN_ID_SUI, 784U, CV_CURVE_ED25519, "SUI", "Sui", sui_build, sui_addr);
 
@@ -232,8 +227,8 @@ static bool fil_build(cv_rd_t *r, const uint8_t *pub, cv_w_t *w, cv_msg_t *m, cv
     if (w->bad) { return false; }
     cv_blake2b(w->p, w->n, cid + 6, 32U);
     cv_blake2b(cid, 38U, m->hash, 32U);
-    net(s, "Filecoin", "FIL");
-    return say(m, 32U) && cv_amount_be(be, 16U, 18U, "FIL", s->amount, sizeof(s->amount)) && fee(s, f, 18U, "FIL at most", 100000000000000000ULL);
+    cv_say_net(s, "Filecoin", "FIL");
+    return say(m, 32U) && cv_amount_be(be, 16U, 18U, "FIL", s->amount, sizeof(s->amount)) && cv_say_fee(s, f, 18U, "FIL at most", 100000000000000000ULL);
 }
 CV_BUILT_COIN(cv_fil_adapter, CV_COIN_ID_FIL, 461U, CV_CURVE_SECP256K1, "FIL", "Filecoin", fil_build, fil_addr);
 
@@ -263,9 +258,9 @@ static bool xtz_build(cv_rd_t *r, const uint8_t *pub, cv_w_t *w, cv_msg_t *m, cv
     cv_w8(w, 0x6CU); cv_w(w, own, 21U); cv_w_varint(w, f); cv_w_varint(w, n); cv_w_varint(w, gas); cv_w_varint(w, store); cv_w_varint(w, v); cv_w(w, to, 22U); cv_w8(w, 0U);
     if (w->bad) { return false; }
     cv_blake2b(w->p, w->n, m->hash, 32U);
-    net(s, "Tezos", "XTZ");
+    cv_say_net(s, "Tezos", "XTZ");
     if (store > 0U && !cv_line(s, "New account: about 0.065 XTZ more is burned", "", 0U)) { return false; }
-    return say(m, 32U) && xtz_text(to, s->recipient, sizeof(s->recipient)) && amount(s, v, 6U, "XTZ") && fee(s, f + rfee, 6U, "XTZ", 500000U);
+    return say(m, 32U) && xtz_text(to, s->recipient, sizeof(s->recipient)) && cv_say_amount(s, v, 6U, "XTZ") && cv_say_fee(s, f + rfee, 6U, "XTZ", 500000U);
 }
 CV_BUILT_COIN(cv_xtz_adapter, CV_COIN_ID_XTZ, 1729U, CV_CURVE_ED25519, "XTZ", "Tezos", xtz_build, xtz_addr);
 
@@ -295,9 +290,9 @@ static bool hbar_build(cv_rd_t *r, const uint8_t *pub, cv_w_t *w, cv_msg_t *m, c
     cv_w_pb(&z, 1U, a, x.n); cv_w_pb(w, 14U, c, z.n);
     if (x.bad || y.bad || z.bad || w->bad) { return false; }
     cv_keccak256(w->p, w->n, m->hash);
-    net(s, "Hedera", "HBAR");
+    cv_say_net(s, "Hedera", "HBAR");
     snprintf(s->recipient, sizeof(s->recipient), "0.0.%llu", (unsigned long long)to);
-    return say(m, 32U) && amount(s, v, 8U, "HBAR") && fee(s, f, 8U, "HBAR at most", 200000000U) &&
+    return say(m, 32U) && cv_say_amount(s, v, 8U, "HBAR") && cv_say_fee(s, f, 8U, "HBAR at most", 200000000U) &&
            ((len > 0U) ? cv_line(s, "Memo: ", memo, (size_t)len) : cv_line(s, "No memo. Exchanges need one.", "", 0U));
 }
 CV_BUILT_COIN(cv_hbar_adapter, CV_COIN_ID_HBAR, 3030U, CV_CURVE_SECP256K1, "HBAR", "Hedera", hbar_build, hbar_addr);
@@ -331,8 +326,8 @@ static bool dot_build(cv_rd_t *r, const uint8_t *pub, cv_w_t *w, cv_msg_t *m, cv
     cv_w_le(w, spec, 4U); cv_w_le(w, ver, 4U); cv_w(w, genesis, 32U); cv_w(w, block, 32U); cv_w8(w, 0U);
     if (w->bad) { return false; }
     m->d = w->p; m->n = w->n;
-    net(s, "Polkadot Asset Hub", "DOT");
+    cv_say_net(s, "Polkadot Asset Hub", "DOT");
     snprintf(s->fee, sizeof(s->fee), "Set by the network, under 0.1 DOT");
-    return dot_text(to, s->recipient, sizeof(s->recipient)) && amount(s, v, 10U, "DOT");
+    return dot_text(to, s->recipient, sizeof(s->recipient)) && cv_say_amount(s, v, 10U, "DOT");
 }
 CV_BUILT_COIN(cv_dot_adapter, CV_COIN_ID_DOT, 354U, CV_CURVE_ED25519, "DOT", "Polkadot", dot_build, dot_addr);

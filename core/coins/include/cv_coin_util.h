@@ -56,6 +56,11 @@ bool cv_ed_pub(const cv_hd_key_t *k, uint8_t out[32]);
 bool cv_ed_sign(const cv_hd_key_t *k, const uint8_t *m, size_t n, uint8_t sig[64]);
 bool cv_ed_on_curve(const uint8_t p[32]);
 
+/* What every payment screen needs */
+void cv_say_net(cv_clear_sign_summary_t *s, const char *name, const char *unit);
+bool cv_say_fee(cv_clear_sign_summary_t *s, uint64_t v, unsigned dec, const char *unit, uint64_t high);
+bool cv_say_amount(cv_clear_sign_summary_t *s, uint64_t v, unsigned dec, const char *unit);
+
 /*
  * A coin whose payment the device writes itself. build() reads the request,
  * fills in what the person sees, and writes the payment as the network wants it
@@ -63,7 +68,7 @@ bool cv_ed_on_curve(const uint8_t p[32]);
  * pub is our own public key. While only showing, pub is zeros.
  * The answer to the computer is: public key, signature, payment.
  */
-typedef struct { uint8_t hash[64]; const uint8_t *d; size_t n; } cv_msg_t;
+typedef struct { uint8_t hash[64]; const uint8_t *d; size_t n; bool schnorr; } cv_msg_t;
 typedef bool (*cv_build_t)(cv_rd_t *r, const uint8_t *pub, cv_w_t *w, cv_msg_t *m, cv_clear_sign_summary_t *s);
 cv_coin_err_t cv_build_parse(cv_build_t f, const uint8_t *raw, size_t n, cv_clear_sign_summary_t *s);
 cv_coin_err_t cv_build_sign(cv_build_t f, const cv_hd_key_t *k, const uint8_t *raw, size_t n, uint8_t *sig, size_t *len);

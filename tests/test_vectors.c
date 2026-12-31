@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <secp256k1.h>
+#include <secp256k1_schnorrsig.h>
 #include "cv_btc.h"
 #include "cv_coin_util.h"
 #define NEED(c) do { if (!(c)) { fprintf(stderr, "vector line %d, coin %u: %s\n", line, id, #c); exit(1); } } while (0)
@@ -67,6 +69,13 @@ unsigned vectors(const char *file)
         NEED(((c->parse_keyed != NULL) ? c->parse_keyed(&key, raw, n + 1U, &bad) : c->parse_tx(raw, n + 1U, &bad)) != CV_COIN_OK);
         NEED(c->sign_tx(&key, raw, n, sig, &sl) == CV_COIN_OK);
         wn = unhex(f[4], want, sizeof(want));
+        if (wn == 32U) {      /* Schnorr signatures differ every time: check ours against their hash */
+            secp256k1_context *sc = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+            secp256k1_xonly_pubkey x;
+            NEED(secp256k1_xonly_pubkey_parse(sc, &x, sig + 1) == 1 && secp256k1_schnorrsig_verify(sc, sig + 33, want, 32U, &x) == 1);
+            secp256k1_context_destroy(sc);
+            wn = 0U;
+        }
         size_t pub = (c->curve == CV_CURVE_SECP256K1) ? 33U : 32U, body = pub + ((c->curve == CV_CURVE_SECP256K1) ? 65U : 64U);
         if (wn > 64U) { NEED(sl == wn && memcmp(sig, want, wn) == 0); }       /* one signature per input */
         else {

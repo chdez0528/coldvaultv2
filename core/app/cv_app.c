@@ -59,7 +59,7 @@ static struct {
     uint64_t radio_since;
     char code[7];
     cv_tx_request_t req;
-    char address[96];
+    char address[CV_CLEAR_MAX_TEXT];
     const cv_coin_adapter_t *coin;
     char note1[32], note2[96];
     uint16_t note_color;
@@ -707,8 +707,9 @@ static void host_address(const uint8_t *d, size_t n)
     const cv_coin_adapter_t *coin = cv_coin_find_by_id((uint16_t)(((uint16_t)d[0] << 8) | d[1]));
     /* Only this coin's own BIP-44 branch may be exported. */
     bool btc = coin != NULL && coin->parse_keyed != NULL;
-    if (coin == NULL || A.req.path_len < 3U || A.req.path[0] != ((btc ? coin->purpose : 44U) | CV_BIP32_HARDENED) ||
+    if (coin == NULL || A.req.path_len < 3U || A.req.path[0] != ((coin->purpose != 0U ? coin->purpose : 44U) | CV_BIP32_HARDENED) ||
         A.req.path[1] != (coin->slip44_coin_type | CV_BIP32_HARDENED) ||
+        (coin->curve == CV_CURVE_CARDANO && A.req.path_len != 3U) ||
         (btc && (A.req.path_len != 5U || A.req.path[2] != CV_BIP32_HARDENED || A.req.path[3] > 1U || A.req.path[4] >= CV_BTC_MAX_INDEX))) {
         fail(-1, "Unsupported coin or path");
         return;

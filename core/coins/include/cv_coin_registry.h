@@ -23,7 +23,7 @@ extern "C" {
 #endif
 
 #define CV_COIN_MAX_ADAPTERS        (32U)
-#define CV_CLEAR_MAX_TEXT           (96U)
+#define CV_CLEAR_MAX_TEXT           (112U)
 #define CV_CLEAR_MAX_EXTRA_LINES    (4U)
 #define CV_MAX_SIG_LEN              (1940U) /* 20 Bitcoin inputs */
 

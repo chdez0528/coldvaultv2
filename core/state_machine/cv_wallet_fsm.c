@@ -77,6 +77,11 @@ static bool fsm_validate_derivation_path(
         return path_len == 3U && purpose == (adapter->purpose | CV_BIP32_HARDENED) && account == CV_BIP32_HARDENED;
     }
 
+    /* Cardano signs from its own account (CIP-1852) */
+    if (adapter->curve == CV_CURVE_CARDANO) {
+        return path_len == 3U && purpose == (adapter->purpose | CV_BIP32_HARDENED) && account == CV_BIP32_HARDENED;
+    }
+
     /* Allow only standard BIP-44/49/84/86 purposes */
     uint32_t raw_purpose = purpose & ~CV_BIP32_HARDENED;
     if (raw_purpose != 44U && raw_purpose != 49U &&
