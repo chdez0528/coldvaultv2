@@ -1,0 +1,43 @@
+// Reads envelopes the app made and has each network's own software take them apart.
+import {createRequire} from 'module';import fs from 'fs';const require=createRequire(import.meta.url);
+const hx=b=>Buffer.from(b).toString('hex'),un=h=>Buffer.from(h,'hex');
+const [vf,ef]=process.argv.slice(2);
+const V=fs.readFileSync(vf,'utf8').split('\n').map(l=>l.split(' '));
+const eq=(n,a,b)=>{if(String(a)!==String(b))throw Error(n+': '+a+' != '+b)};
+const utxo=(name,wit)=>async(e,id)=>{const U=require('@bitgo/utxo-lib'),net=U.networks[name];const t=U.bitgo.createTransactionFromBuffer(e,net);eq('id',t.getId(),id);eq('again',hx(t.toBuffer()),hx(e));
+ t.ins.forEach((x,i)=>{const [sg,pk]=wit?x.witness:U.script.decompile(x.script);const {signature,hashType}=U.ScriptSignature?U.ScriptSignature.decode(sg):U.script.signature.decode(sg);const v=[100000000,50000000][i],code=U.payments.p2pkh({pubkey:pk,network:net}).output;
+  const h=wit?t.hashForWitnessV0(i,code,v,hashType):t.hashForSignatureByNetwork(i,code,v,hashType);const {secp256k1}=require('@noble/curves/secp256k1.js');if(!secp256k1.verify(signature,h,pk,{prehash:false}))throw Error('signature')})};
+const C={
+ 6:utxo('litecoin',true),10:utxo('dogecoin'),11:utxo('bitcoincash'),
+ async 5(e,id,v,pub){const c=require('ripple-binary-codec');const t=c.decode(hx(e));eq('again',c.encode(t).toLowerCase(),hx(e));eq('key',t.SigningPubKey.toLowerCase(),pub);
+  const {verify}=require('ripple-keypairs');if(!verify(c.encodeForSigning(t),t.TxnSignature,t.SigningPubKey))throw Error('signature');},
+ async 7(e,id,v){const S=require('@stellar/stellar-base');const pass=v[3].startsWith('01')?S.Networks.TESTNET:S.Networks.PUBLIC;const t=new S.Transaction(e.toString('base64'),pass);
+  if(!S.Keypair.fromPublicKey(v[2]).verify(t.hash(),t.signatures[0].signature()))throw Error('signature');eq('hint',hx(t.signatures[0].hint()),hx(S.Keypair.fromPublicKey(v[2]).signatureHint()))},
+ async 8(e,id,v){const {TronWeb,Trx,utils}=require('tronweb');const T=(globalThis.TronWebProto||{}).Transaction;const P=require('protobufjs').parse('syntax="proto3";message T{bytes raw=1;repeated bytes sig=2;}').root.lookupType('T');
+  const t=P.decode(e);const h=require('crypto').createHash('sha256').update(t.raw).digest('hex');eq('id',id,h);eq('signer',TronWeb.address.fromHex(utils.crypto.ecRecover(h,hx(t.sig[0]))),v[2])},
+ async 12(e,id,v,pub){const {TxRaw}=require('cosmjs-types/cosmos/tx/v1beta1/tx');const {decodeTxRaw}=require('@cosmjs/proto-signing');const t=TxRaw.decode(e);eq('again',hx(TxRaw.encode(t).finish()),hx(e));decodeTxRaw(e);eq('sig',hx(t.signatures[0]),v[4]);},
+ async 13(e,id,v){const N=await import('@near-js/transactions').catch(()=>import('near-api-js'));const S=N.SignedTransaction||N.transactions?.SignedTransaction;if(S?.decode){const t=S.decode(e);eq('sig',hx(t.signature.data||t.signature.ed25519Signature?.data),v[4]);eq('again',hx(t.encode()),hx(e));return}
+  const ks=Object.keys(N).filter(k=>/sign|trans|schema/i.test(k));const d=N.decodeSignedTransaction?.(e)??N.deserialize?.(N.SCHEMA.SignedTransaction,e);if(!d)throw Error('no decoder '+ks);eq('sig',hx((d.signature.ed25519Signature||d.signature).data),v[4]);eq('again',hx(N.encodeSignedTransaction?.(d)??N.serialize(N.SCHEMA.SignedTransaction,d)),hx(e))},
+ async 14(e,id,v){const A=require('@aptos-labs/ts-sdk');const t=A.SignedTransaction.deserialize(new A.Deserializer(e));eq('again',hx(t.bcsToBytes()),hx(e));eq('sig',hx(t.authenticator.signature.toUint8Array()),v[4]);
+  const m=A.generateSigningMessage(t.raw_txn.bcsToBytes(),'APTOS::RawTransaction');if(!t.authenticator.public_key.verifySignature({message:m,signature:t.authenticator.signature}))throw Error('signature')},
+ async 15(e,id,v){const A=require('algosdk');const t=A.decodeSignedTransaction(e);eq('id',t.txn.txID(),id);eq('sig',hx(t.sig),v[4]);eq('again',hx(A.encodeMsgpack?A.encodeMsgpack(t):A.encodeObj(t.get_obj_for_encoding())),hx(e))},
+ async 16(e,id,v){const {Transaction}=await import('@mysten/sui/transactions');const {verifyTransactionSignature}=await import('@mysten/sui/verify');const [tx,sig]=e.toString().split('.');const b=Buffer.from(tx,'base64');const p=await verifyTransactionSignature(b,sig);eq('signer',p.toSuiAddress(),v[2]);eq('digest',await Transaction.from(b).getDigest(),id)},
+ async 17(e,id,v){const {Message,Signature:S}=await import('iso-filecoin/message').then(async m=>({...m,...await import('iso-filecoin/signature')}));const m=JSON.parse(e.toString());const x=Message.fromLotus(m.Message);const {blake2b}=await import('@noble/hashes/blake2.js');
+  const cid=Buffer.from('0171a0e40220','hex');const pay=x.serialize();if(pay.length&&!hx(un(v[5])).startsWith(hx(pay))&&hx(pay)!==v[5])throw Error('message '+hx(pay)+' '+v[5]);
+  const C=require('@ipld/dag-cbor');const {CID}=await import('multiformats/cid');const sg=Buffer.concat([Buffer.from([1]),Buffer.from(m.Signature.Data,'base64')]);const raw=Buffer.concat([Buffer.from([0x82]),pay,Buffer.from(C.encode(new Uint8Array(sg)))]);
+  const dg=blake2b(raw,{dkLen:32});eq('cid',CID.decode(Buffer.concat([cid,dg])).toString(),id)},
+ async 18(e,id,v){const {localForger}=require('@taquito/local-forging');const u=require('@taquito/utils');const body=hx(e).slice(0,-128);const p=await localForger.parse(body);eq('again',await localForger.forge(p),body);eq('id',u.encodeOpHash(hx(e)),id);if(p.contents[0].source!==v[2])throw Error('source');},
+ async 19(e,id,v,pub){const H=require('@hashgraph/sdk');const t=H.Transaction.fromBytes(e);const pk=H.PublicKey.fromBytesECDSA(un(pub));if(!pk.verifyTransaction(t))throw Error('signature')},
+ async 20(e,id,v){const {decodeAddress,signatureVerify,blake2AsHex}=require('@polkadot/util-crypto');const {compactFromU8a}=require('@polkadot/util');const [o,n]=compactFromU8a(e);eq('length',Number(n),e.length-o);const b=e.subarray(o);eq('head',hx(b.subarray(0,2)),'8400');eq('signer',hx(b.subarray(2,34)),hx(decodeAddress(v[2])));eq('kind',b[34],0);eq('sig',hx(b.subarray(35,99)),v[4]);
+  // era 2 (mortal), compact nonce, tip 0, paid in DOT, no metadata check, then the call
+  let p=99+2;const [c]=compactFromU8a(b.subarray(p));p+=c+3;eq('extra+call',v[5].includes(hx(b.subarray(p))),true);eq('call',hx(b.subarray(p,p+3)),'0a0300');eq('order',v[5].startsWith(hx(b.subarray(p))+hx(b.subarray(99,p))),true)},
+ async 21(e,id,v,pub){const T=await import('@ton/core');const W=await import('@ton/ton');const c=T.Cell.fromBoc(e)[0];eq('hash',hx(c.hash()),id);const m=T.loadMessage(c.beginParse());const w=W.WalletContractV4.create({workchain:0,publicKey:un(pub)});eq('to',m.info.dest.toString({bounceable:false}),v[2]);
+  const seq=m.body.beginParse().skip(512+64).loadUint(32);if(seq===0){eq('state',T.contractAddress(0,m.init).toString({bounceable:false}),v[2])}else if(m.init)throw Error('state');
+  const own=T.beginCell().store(T.storeMessage(T.external({to:w.address,init:seq?null:w.init,body:m.body}),{forceRef:true})).endCell();eq('own',hx(own.hash()),id);const s=m.body.beginParse();const sg=s.loadBuffer(64);const {ed25519}=await import('@noble/curves/ed25519.js');if(!ed25519.verify(sg,s.asCell().hash(),un(pub)))throw Error('signature');},
+ async 22(e,id,v){const L=require('@emurgo/cardano-serialization-lib-nodejs');const t=L.FixedTransaction.from_bytes(e);eq('id',t.transaction_hash().to_hex(),id);eq('again',hx(t.to_bytes()),hx(e));const w=t.witness_set().vkeys().get(0);if(!w.vkey().public_key().verify(t.transaction_hash().to_bytes(),w.signature()))throw Error('signature');const f=L.min_fee(L.Transaction.from_bytes(e),L.LinearFee.new(L.BigNum.from_str('44'),L.BigNum.from_str('155381')));console.log('   least fee',f.to_str(),'size',e.length)},
+ async 23(e,id,v){const U=require('@bitgo/utxo-lib');const {ZcashTransaction}=U.bitgo;const t=ZcashTransaction.fromBuffer(e,false,'bigint',U.networks.zcash);eq('again',hx(t.toBuffer()),hx(e));for(const i of t.ins){const k=U.script.decompile(i.script);eq('parts',k.length,2);U.script.signature.decode(k[0])}},
+ async 24(e,id,v){const K=require('@kaspa/core-lib');await K.initRuntime();const t=JSON.parse(e.toString());eq('in',t.inputs[0].previousOutpoint.index,3);const s=t.outputs.map(o=>Buffer.concat([(()=>{const b=Buffer.alloc(8);b.writeBigUInt64LE(BigInt(o.amount));return b})(),Buffer.from([o.scriptPublicKey.scriptPublicKey.length/2]),un(o.scriptPublicKey.scriptPublicKey)]));eq('outs',hx(Buffer.concat(s)),v[5])},
+};
+let bad=0;for(const l of fs.readFileSync(ef,'utf8').trim().split('\n')){const [n,pub,env,id]=l.split(' ');const v=V[n-1];if(env==='00')continue;
+ try{await C[v[0]](un(env),id,v,pub);console.log(n,'coin',v[0],'ok')}catch(e){bad++;console.log(n,'coin',v[0],'BAD',String(e.stack).split('\n').slice(0,3).join(' | ').slice(0,400))}}
+process.exit(bad?1:0);

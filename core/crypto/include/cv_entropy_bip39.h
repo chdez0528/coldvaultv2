@@ -67,7 +67,8 @@ typedef enum {
 
 typedef enum {
     CV_CURVE_SECP256K1 = 0,  /**< Bitcoin, Ethereum, EVM chains */
-    CV_CURVE_ED25519   = 1   /**< Solana (SLIP-0010 hardened-only) */
+    CV_CURVE_ED25519   = 1,  /**< Solana (SLIP-0010 hardened-only) */
+    CV_CURVE_CARDANO   = 2   /**< BIP32-Ed25519 with the CIP-3 hardware wallet master key */
 } cv_curve_t;
 
 /**
@@ -85,6 +86,7 @@ typedef struct {
     cv_curve_t curve;
     uint8_t privkey[CV_PRIVKEY_LEN];
     uint8_t chain_code[CV_CHAINCODE_LEN];
+    uint8_t right[32];              /**< second half of a Cardano key, unused elsewhere */
     uint32_t depth;
 } cv_hd_key_t;
 
@@ -95,7 +97,7 @@ typedef struct {
  */
 int cv_platform_random(uint8_t *out, size_t len);
 
-/** secp256k1 children of an already derived key (BIP-32). Wipe the result. */
+/** Children of an already derived secp256k1 or Cardano key. Wipe the result. */
 cv_crypto_err_t cv_hd_derive_child(const cv_hd_key_t *parent, const uint32_t *path, size_t n, cv_hd_key_t *out);
 
 /** Constant-time / compiler-barrier memory wipe (wraps mbedtls_platform_zeroize). */

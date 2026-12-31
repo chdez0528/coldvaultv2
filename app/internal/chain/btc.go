@@ -21,24 +21,67 @@ import (
 const (
 	btcGap    = 20 // unused addresses in a row before a scan stops
 	btcMaxIn  = 20 // what the device accepts in one payment
-	btcDust   = 330
 	btcFormat = 1
 )
 
-// Btc talks to an Esplora server (blockstream.info).
-type Btc struct {
-	URL  string
-	Test bool
-	c    http.Client
+// btcKind is what sets the coins of this family apart.
+type btcKind struct {
+	name, sym  string
+	hrp        string // of its segwit addresses; "": it has none
+	cash       string // prefix of its new-style addresses
+	pkh, sh    byte
+	old        bool // our own addresses are old-style ones
+	hash       byte // signature kind
+	low, high  float64
+	dust, tiny uint64 // smallest change and smallest payment
 }
 
-func NewBtc(url string, test bool) *Btc { return &Btc{URL: url, Test: test} }
-func (b *Btc) hrp() string {
-	if b.Test {
-		return "tb"
-	}
-	return "bc"
+var (
+	kindBtc  = btcKind{name: "Bitcoin", sym: "BTC", hrp: "bc", sh: 5, hash: 1, low: 1, high: 2000, dust: 330, tiny: 546}
+	kindTest = btcKind{name: "Bitcoin test", sym: "BTC", hrp: "tb", pkh: 0x6f, sh: 0xc4, hash: 1, low: 1, high: 2000, dust: 330, tiny: 546}
+	kindLtc  = btcKind{name: "Litecoin", sym: "LTC", hrp: "ltc", pkh: 0x30, sh: 0x32, hash: 1, low: 1, high: 2000, dust: 330, tiny: 5460}
+	kindDoge = btcKind{name: "Dogecoin", sym: "DOGE", pkh: 0x1e, sh: 0x16, old: true, hash: 1, low: 1000, high: 1e6, dust: 1e6, tiny: 1e6}
+	kindBch  = btcKind{name: "Bitcoin Cash", sym: "BCH", cash: "bitcoincash", pkh: 0, sh: 5, old: true, hash: 0x41, low: 1, high: 200, dust: 546, tiny: 546}
+)
+
+// Btc talks to an Esplora server (blockstream.info), or to Blockchair for
+// Dogecoin and Bitcoin Cash.
+type Btc struct {
+	URL   string
+	Test  bool
+	k     btcKind
+	chair *chair
+	c     http.Client
 }
+
+func NewBtc(url string, test bool) *Btc {
+	if test {
+		return &Btc{URL: url, Test: test, k: kindTest}
+	}
+	return &Btc{URL: url, k: kindBtc}
+}
+func NewLtc(url string) *Btc { return &Btc{URL: url, k: kindLtc} }
+func NewDoge(url string) *Btc {
+	return &Btc{k: kindDoge, chair: &chair{web{URL: url, Name: "Dogecoin"}}}
+}
+func NewBch(url string) *Btc {
+	return &Btc{k: kindBch, chair: &chair{web{URL: url, Name: "Bitcoin Cash"}}}
+}
+func (b *Btc) Symbol() string { return b.k.sym }
+
+// address of one of our own keys.
+func (b *Btc) address(pub []byte) string {
+	switch h := hash160(pub); {
+	case b.k.cash != "":
+		return cashaddr(b.k.cash, append([]byte{0}, h...))
+	case b.k.old:
+		return base58check(append([]byte{b.k.pkh}, h...))
+	default:
+		return segwitAddress(b.k.hrp, 0, h)
+	}
+}
+func payHash(h []byte) []byte   { return slices.Concat([]byte{0x76, 0xa9, 20}, h, []byte{0x88, 0xac}) }
+func payScript(h []byte) []byte { return slices.Concat([]byte{0xa9, 20}, h, []byte{0x87}) }
 
 func (b *Btc) get(ctx context.Context, path string, max int64) ([]byte, error) {
 	return b.do(ctx, "GET", path, nil, max)
@@ -52,26 +95,26 @@ func (b *Btc) do(ctx context.Context, method, path string, body io.Reader, max i
 	}
 	res, err := b.c.Do(r)
 	if err != nil {
-		return nil, errors.New("cannot reach the Bitcoin network. Check your internet connection")
+		return nil, errors.New("cannot reach the " + b.k.name + " network. Check your internet connection")
 	}
 	defer res.Body.Close()
 	d, err := io.ReadAll(io.LimitReader(res.Body, max+1))
 	switch {
 	case err != nil:
-		return nil, errors.New("the Bitcoin server broke off its answer")
+		return nil, errors.New("the " + b.k.name + " server broke off its answer")
 	case res.StatusCode == 429:
-		return nil, errors.New("the Bitcoin server is limiting requests. Wait a minute and try again")
+		return nil, errors.New("the " + b.k.name + " server is limiting requests. Wait a minute and try again")
 	case res.StatusCode != 200:
-		return nil, fmt.Errorf("the Bitcoin server refused: %.120s", strings.TrimSpace(string(d)))
+		return nil, fmt.Errorf("the %s server refused: %.120s", b.k.name, strings.TrimSpace(string(d)))
 	case int64(len(d)) > max:
-		return nil, errors.New("the Bitcoin server sent too much data")
+		return nil, errors.New("the " + b.k.name + " server sent too much data")
 	}
 	return d, nil
 }
 func (b *Btc) json(ctx context.Context, path string, v any) error {
 	d, err := b.get(ctx, path, 4<<20)
 	if err == nil && json.Unmarshal(d, v) != nil {
-		err = errors.New("the Bitcoin server sent an unreadable answer")
+		err = errors.New("the " + b.k.name + " server sent an unreadable answer")
 	}
 	return err
 }
@@ -144,13 +187,19 @@ func segwitAddress(hrp string, version byte, prog []byte) string {
 
 // Script turns an address into the output script that pays it.
 func (b *Btc) Script(addr string) ([]byte, error) {
-	bad := errors.New("this is not a valid Bitcoin address")
-	if b.Test {
-		bad = errors.New("this is not a valid Bitcoin test address")
+	bad := badAddr(b.k.name)
+	if b.k.cash != "" {
+		low := strings.TrimPrefix(strings.ToLower(addr), b.k.cash+":")
+		if p, ok := uncash(b.k.cash, b.k.cash+":"+low); ok && len(p) == 21 && (p[0] == 0 || p[0] == 8) {
+			if p[0] == 8 {
+				return payScript(p[1:]), nil
+			}
+			return payHash(p[1:]), nil
+		}
 	}
 	low := strings.ToLower(addr)
-	if low == addr || strings.ToUpper(addr) == addr {
-		if rest, ok := strings.CutPrefix(low, b.hrp()+"1"); ok {
+	if b.k.hrp != "" && (low == addr || strings.ToUpper(addr) == addr) {
+		if rest, ok := strings.CutPrefix(low, b.k.hrp+"1"); ok {
 			var d []byte
 			for _, c := range []byte(rest) {
 				i := strings.IndexByte(bech, c)
@@ -159,7 +208,7 @@ func (b *Btc) Script(addr string) ([]byte, error) {
 				}
 				d = append(d, byte(i))
 			}
-			if len(low) > 90 || len(d) < 8 || polymod(append(expand(b.hrp()), d...)) != bechConst(d[0]) {
+			if len(low) > 90 || len(d) < 8 || polymod(append(expand(b.k.hrp), d...)) != bechConst(d[0]) {
 				return nil, bad
 			}
 			p, ok := regroup(d[1:len(d)-6], 5, 8, false)
@@ -171,33 +220,15 @@ func (b *Btc) Script(addr string) ([]byte, error) {
 			case d[0] == 1 && len(p) == 32:
 				return append([]byte{0x51, 32}, p...), nil
 			}
-			return nil, errors.New("this kind of Bitcoin address is not supported")
+			return nil, errors.New("this kind of " + b.k.name + " address is not supported")
 		}
 	}
-	n := new(big.Int)
-	for _, c := range addr {
-		i := strings.IndexRune(b58, c)
-		if i < 0 || len(addr) > 35 {
-			return nil, bad
-		}
-		n.Add(n.Mul(n, big.NewInt(58)), big.NewInt(int64(i)))
+	r, ok := unbase58check(b58, addr, 21)
+	if ok && r[0] == b.k.pkh {
+		return payHash(r[1:]), nil
 	}
-	if n.BitLen() > 200 {
-		return nil, bad
-	}
-	r := n.FillBytes(make([]byte, 25))
-	if Base58(r) != addr || !bytes.Equal(sha256d(r[:21])[:4], r[21:]) {
-		return nil, bad
-	}
-	pkh, sh := byte(0), byte(5)
-	if b.Test {
-		pkh, sh = 0x6f, 0xc4
-	}
-	switch r[0] {
-	case pkh:
-		return append(append([]byte{0x76, 0xa9, 20}, r[1:21]...), 0x88, 0xac), nil
-	case sh:
-		return append(append([]byte{0xa9, 20}, r[1:21]...), 0x87), nil
+	if ok && r[0] == b.k.sh {
+		return payScript(r[1:]), nil
 	}
 	return nil, bad
 }
@@ -235,7 +266,7 @@ type Coin struct {
 // Account takes what the device exports: public key 33, chain code 32.
 func (b *Btc) Account(d []byte) (*BtcAccount, error) {
 	if len(d) != 65 {
-		return nil, errors.New("the device sent an unreadable Bitcoin account")
+		return nil, errors.New("the device sent an unreadable " + b.k.name + " account")
 	}
 	a := &BtcAccount{b: b}
 	for i := range a.branch {
@@ -253,7 +284,7 @@ func (a *BtcAccount) key(chain, i int) (key, error) {
 		if err != nil {
 			return key{}, err
 		}
-		a.keys[chain] = append(a.keys[chain], key{segwitAddress(a.b.hrp(), 0, hash160(p)), p})
+		a.keys[chain] = append(a.keys[chain], key{a.b.address(p), p})
 	}
 	return a.keys[chain][i], nil
 }
@@ -297,6 +328,9 @@ func (a *BtcAccount) Refresh(ctx context.Context) (*big.Int, error) {
 	if time.Since(a.full) > 10*time.Minute {
 		gap = btcGap
 	}
+	if a.b.chair != nil {
+		return a.refreshChair(ctx, gap)
+	}
 	type stats struct {
 		Funded uint64 `json:"funded_txo_count"`
 		Spent  uint64 `json:"spent_txo_count"`
@@ -333,7 +367,7 @@ func (a *BtcAccount) Refresh(ctx context.Context) (*big.Int, error) {
 			}
 			for _, x := range u {
 				if len(x.Txid) != 64 || x.Value > 21e14 {
-					return nil, errors.New("the Bitcoin server sent an unreadable answer")
+					return nil, errors.New("the " + a.b.k.name + " server sent an unreadable answer")
 				}
 				coins = append(coins, Coin{x.Txid, x.Vout, x.Value, uint32(c), uint32(i), x.Status.Confirmed})
 				total.Add(total, new(big.Int).SetUint64(x.Value))
@@ -345,6 +379,90 @@ func (a *BtcAccount) Refresh(ctx context.Context) (*big.Int, error) {
 	}
 	a.used, a.coins, a.total = used, coins, total
 	return new(big.Int).Set(total), nil
+}
+
+// refreshChair does the same with few questions, because Blockchair allows few.
+func (a *BtcAccount) refreshChair(ctx context.Context, gap int) (*big.Int, error) {
+	used, done := a.used, [2]int{}
+	coins, total := []Coin{}, new(big.Int)
+	for {
+		where := map[string][2]int{}
+		var list []string
+		for c := range used {
+			for ; done[c] < used[c]+gap && len(list) < 100; done[c]++ {
+				k, err := a.key(c, done[c])
+				if err != nil {
+					return nil, err
+				}
+				s := strings.TrimPrefix(k.addr, a.b.k.cash+":")
+				where[s] = [2]int{c, done[c]}
+				list = append(list, s)
+			}
+		}
+		if len(list) == 0 {
+			break
+		}
+		var d struct {
+			Addresses map[string]struct {
+				Outputs uint64 `json:"output_count"`
+			}
+			Utxo []chairCoin
+		}
+		if _, err := a.b.chair.data(ctx, "/dashboards/addresses/"+strings.Join(list, ",")+"?limit=0,100", &d); err != nil {
+			return nil, err
+		}
+		for s, v := range d.Addresses {
+			if at, ok := where[s]; ok && v.Outputs > 0 {
+				used[at[0]] = max(used[at[0]], at[1]+1)
+			}
+		}
+		for _, x := range d.Utxo {
+			at, ok := where[x.Address]
+			if !ok || len(x.Hash) != 64 {
+				return nil, a.b.chair.unread()
+			}
+			used[at[0]] = max(used[at[0]], at[1]+1)
+			coins = append(coins, Coin{x.Hash, x.Index, uint64(x.Value), uint32(at[0]), uint32(at[1]), x.Block > 0})
+			total.Add(total, x.Value.big())
+		}
+	}
+	if gap == btcGap {
+		a.full = time.Now()
+	}
+	a.used, a.coins, a.total = used, coins, total
+	return new(big.Int).Set(total), nil
+}
+
+// rate is the fee per byte for confirmation within about three blocks.
+func (b *Btc) rate(ctx context.Context) (float64, error) {
+	var rate float64
+	if b.chair != nil {
+		var d struct {
+			Fee float64 `json:"suggested_transaction_fee_per_byte_sat"`
+		}
+		if _, err := b.chair.data(ctx, "/stats", &d); err != nil {
+			return 0, err
+		}
+		rate = min(d.Fee, b.k.high) // these networks are never full; the suggestion only follows habits
+	} else if b.k.sym == "LTC" { // litecoinspace.org has its own list
+		var d struct {
+			Fee float64 `json:"halfHourFee"`
+		}
+		if err := b.json(ctx, "/v1/fees/recommended", &d); err != nil {
+			return 0, err
+		}
+		rate = d.Fee
+	} else {
+		var est map[string]float64
+		if err := b.json(ctx, "/fee-estimates", &est); err != nil {
+			return 0, err
+		}
+		rate = est["3"]
+	}
+	if rate > b.k.high {
+		return 0, errors.New("the " + b.k.name + " server asks for an absurd fee. Try again later")
+	}
+	return max(rate, b.k.low), nil
 }
 
 /* ---- payments ---- */
@@ -373,16 +491,14 @@ func (a *BtcAccount) Prepare(ctx context.Context, to, amount string) (*BtcTx, er
 	if err != nil {
 		return nil, err
 	}
-	var est map[string]float64
-	if err := a.b.json(ctx, "/fee-estimates", &est); err != nil {
+	rate, err := a.b.rate(ctx)
+	if err != nil {
 		return nil, err
 	}
-	rate := est["3"]
-	if rate < 1 {
-		rate = 1
-	}
-	if rate > 2000 {
-		return nil, errors.New("the Bitcoin server asks for an absurd fee. Try again later")
+	kind := a.b.k
+	base, each, back := uint64(11), uint64(68), uint64(31)
+	if kind.old {
+		base, each, back = 10, 148, 34
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -400,9 +516,9 @@ func (a *BtcAccount) Prepare(ctx context.Context, to, amount string) (*BtcTx, er
 	}
 	sort.SliceStable(c, func(i, j int) bool { return c[i].Value > c[j].Value })
 	fee := func(in int, change bool) uint64 {
-		size := 11 + 68*uint64(in) + outSize(script)
+		size := base + each*uint64(in) + outSize(script)
 		if change {
-			size += 31
+			size += back
 		}
 		return uint64(float64(size)*rate) + 1
 	}
@@ -416,8 +532,8 @@ func (a *BtcAccount) Prepare(ctx context.Context, to, amount string) (*BtcTx, er
 			sum += x.Value
 		}
 		t.In, t.Fee = c, fee(len(c), false)
-		if len(c) == 0 || sum < t.Fee+btcDust {
-			return nil, fmt.Errorf("you have %s BTC ready to spend, which does not cover the fee", FormatUnits(new(big.Int).SetUint64(sum), 8))
+		if len(c) == 0 || sum < t.Fee+kind.dust {
+			return nil, fmt.Errorf("you have %s %s ready to spend, which does not cover the fee", FormatUnits(ubig(sum), 8), kind.sym)
 		}
 		t.Amount = sum - t.Fee
 	} else {
@@ -426,10 +542,10 @@ func (a *BtcAccount) Prepare(ctx context.Context, to, amount string) (*BtcTx, er
 			return nil, err
 		}
 		if n.Cmp(bal) > 0 {
-			return nil, fmt.Errorf("you have %s BTC, which is less than this amount", FormatUnits(bal, 8))
+			return nil, fmt.Errorf("you have %s %s, which is less than this amount", FormatUnits(bal, 8), kind.sym)
 		}
-		if t.Amount = n.Uint64(); t.Amount < btcDust+216 {
-			return nil, errors.New("Bitcoin does not carry amounts this small. Send at least 0.00000546 BTC")
+		if t.Amount = n.Uint64(); t.Amount < kind.tiny {
+			return nil, fmt.Errorf("%s does not carry amounts this small. Send at least %s %s", kind.name, FormatUnits(ubig(kind.tiny), 8), kind.sym)
 		}
 		for _, x := range c {
 			if len(t.In) == btcMaxIn {
@@ -438,14 +554,14 @@ func (a *BtcAccount) Prepare(ctx context.Context, to, amount string) (*BtcTx, er
 			t.In, sum = append(t.In, x), sum+x.Value
 			if f := fee(len(t.In), false); sum >= t.Amount+f {
 				t.Fee = sum - t.Amount
-				if g := fee(len(t.In), true); sum >= t.Amount+g+btcDust {
+				if g := fee(len(t.In), true); sum >= t.Amount+g+kind.dust {
 					t.Fee, t.Change = g, sum-t.Amount-g
 				}
 				break
 			}
 		}
 		if t.Fee == 0 {
-			return nil, errors.New("not enough Bitcoin ready to spend for this amount and its fee. New payments must confirm first")
+			return nil, errors.New("not enough " + kind.name + " ready to spend for this amount and its fee. New payments must confirm first")
 		}
 	}
 	for _, x := range t.In {
@@ -488,15 +604,27 @@ func (t *BtcTx) Request() []byte {
 // Previous fetches the transaction that created coin i, without witness data,
 // and checks that it is the right one.
 func (t *BtcTx) Previous(ctx context.Context, i int) ([]byte, error) {
-	d, err := t.a.b.get(ctx, "/tx/"+t.In[i].Txid+"/raw", 4<<20)
+	d, err := t.a.b.raw(ctx, t.In[i].Txid)
 	if err != nil {
 		return nil, err
 	}
 	s, err := strip(d)
 	if err != nil || !bytes.Equal(sha256d(s), outpoint(t.In[i])[:32]) {
-		return nil, errors.New("the Bitcoin server sent the wrong transaction")
+		return nil, errors.New("the " + t.a.b.k.name + " server sent the wrong transaction")
 	}
 	return s, nil
+}
+func (b *Btc) raw(ctx context.Context, id string) ([]byte, error) {
+	if b.chair == nil {
+		return b.get(ctx, "/tx/"+id+"/raw", 4<<20)
+	}
+	var d map[string]struct {
+		Raw string `json:"raw_transaction"`
+	}
+	if _, err := b.chair.data(ctx, "/raw/transaction/"+id, &d); err != nil {
+		return nil, err
+	}
+	return hex.DecodeString(d[id].Raw)
 }
 func strip(d []byte) (out []byte, err error) {
 	defer func() {
@@ -545,7 +673,8 @@ func (t *BtcTx) outputs() []byte {
 		return pay
 	}
 	k, _ := t.a.key(1, int(t.index))
-	ch := put(t.Change, append([]byte{0, 20}, hash160(k.pub)...))
+	script, _ := t.a.b.Script(k.addr)
+	ch := put(t.Change, script)
 	if t.swap {
 		return append(ch, pay...)
 	}
@@ -571,32 +700,64 @@ func (t *BtcTx) Broadcast(ctx context.Context, sig []byte) (string, error) {
 	}
 	core := []byte{2, 0, 0, 0}
 	ins, wit := []byte{byte(len(t.In))}, []byte{}
+	k := t.a.b.k
 	for i, c := range t.In {
 		pub, rs := sig[97*i:97*i+33], sig[97*i+33:97*i+97]
-		h := slices.Concat(core, sha256d(points), sha256d(seqs), outpoint(c), []byte{25, 0x76, 0xa9, 20}, hash160(t.pubs[i]), []byte{0x88, 0xac})
-		h = append(append(binary.LittleEndian.AppendUint64(h, c.Value), seq...), sha256d(outs)...)
-		h = append(h, 0, 0, 0, 0, 1, 0, 0, 0)
+		own := append([]byte{25}, payHash(hash160(t.pubs[i]))...)
+		var h []byte
+		if k.old && k.hash == 1 { // Dogecoin: the whole payment, with only this input filled in
+			h = append(h, core...)
+			h = append(h, byte(len(t.In)))
+			for j, x := range t.In {
+				h = append(h, outpoint(x)...)
+				if j == i {
+					h = append(h, own...)
+				} else {
+					h = append(h, 0)
+				}
+				h = append(h, seq...)
+			}
+			h = append(append(h, n), outs...)
+		} else {
+			h = slices.Concat(core, sha256d(points), sha256d(seqs), outpoint(c), own)
+			h = append(append(binary.LittleEndian.AppendUint64(h, c.Value), seq...), sha256d(outs)...)
+		}
+		h = append(h, 0, 0, 0, 0, k.hash, 0, 0, 0)
 		if !bytes.Equal(pub, t.pubs[i]) || !verify(pub, sha256d(h), rs) {
 			return "", bad
 		}
+		unlock := pushSig(rs, k.hash, pub)
+		if k.old {
+			ins = append(append(append(ins, outpoint(c)...), unlock...), seq...)
+			continue
+		}
 		ins = append(append(append(ins, outpoint(c)...), 0), seq...)
-		d := append(der(rs[:32]), der(rs[32:])...)
-		d = append(append([]byte{0x30, byte(len(d))}, d...), 1)
-		wit = append(append(append(wit, 2, byte(len(d))), d...), 33)
-		wit = append(wit, pub...)
+		wit = append(append(wit, 2), unlock[1:]...)
 	}
 	body := slices.Concat(ins, []byte{n}, outs)
-	id := sha256d(slices.Concat(core, body, []byte{0, 0, 0, 0}))
+	whole := slices.Concat(core, body, []byte{0, 0, 0, 0})
+	id := sha256d(whole)
 	slices.Reverse(id)
-	raw := slices.Concat(core, []byte{0, 1}, body, wit, []byte{0, 0, 0, 0})
-	r, err := t.a.b.do(ctx, "POST", "/tx", strings.NewReader(hex.EncodeToString(raw)), 1<<16)
+	want := hex.EncodeToString(id)
+	raw := whole
+	if !k.old {
+		raw = slices.Concat(core, []byte{0, 1}, body, wit, []byte{0, 0, 0, 0})
+	}
+	got, err := "", error(nil)
+	if t.a.b.chair != nil {
+		got, err = t.a.b.chair.push(ctx, raw)
+	} else {
+		var r []byte
+		r, err = t.a.b.do(ctx, "POST", "/tx", strings.NewReader(hex.EncodeToString(raw)), 1<<16)
+		got = strings.TrimSpace(string(r))
+	}
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(string(r)) != hex.EncodeToString(id) {
-		return "", errors.New("the Bitcoin server gave an unexpected answer. Check your activity before you try again")
+	if got != want {
+		return "", errors.New("the " + k.name + " server gave an unexpected answer. Check your activity before you try again")
 	}
-	return hex.EncodeToString(id), nil
+	return want, nil
 }
 func der(n []byte) []byte {
 	b := new(big.Int).SetBytes(n).Bytes()
@@ -607,6 +768,9 @@ func der(n []byte) []byte {
 }
 
 func (b *Btc) Confirmed(ctx context.Context, id string) (bool, error) {
+	if b.chair != nil {
+		return b.chair.done(ctx, id)
+	}
 	var s struct{ Confirmed bool }
 	err := b.json(ctx, "/tx/"+id+"/status", &s)
 	return s.Confirmed, err

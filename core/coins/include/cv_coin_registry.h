@@ -22,8 +22,8 @@
 extern "C" {
 #endif
 
-#define CV_COIN_MAX_ADAPTERS        (16U)
-#define CV_CLEAR_MAX_TEXT           (96U)
+#define CV_COIN_MAX_ADAPTERS        (32U)
+#define CV_CLEAR_MAX_TEXT           (112U)
 #define CV_CLEAR_MAX_EXTRA_LINES    (4U)
 #define CV_MAX_SIG_LEN              (1940U) /* 20 Bitcoin inputs */
 
@@ -104,13 +104,14 @@ typedef struct {
 
     /**
      * Set only by coins that need their account key to tell change from payments.
-     * Used instead of parse_tx; the path is then exactly m/84'/coin'/0'.
+     * Used instead of parse_tx; the path is then exactly m/purpose'/coin'/0'.
      */
     cv_coin_err_t (*parse_keyed)(
         const cv_hd_key_t *account,
         const uint8_t *raw_tx,
         size_t raw_tx_len,
         cv_clear_sign_summary_t *summary_out);
+    uint16_t purpose;             /**< with parse_keyed only: 84 or 44 */
 } cv_coin_adapter_t;
 
 /* Built-in wire protocol coin IDs */
@@ -118,6 +119,26 @@ typedef struct {
 #define CV_COIN_ID_ETH              (0x0002U)
 #define CV_COIN_ID_SOL              (0x0003U)
 #define CV_COIN_ID_BTC_TEST         (0x0004U)
+#define CV_COIN_ID_XRP              (0x0005U)
+#define CV_COIN_ID_LTC              (0x0006U)
+#define CV_COIN_ID_XLM              (0x0007U)
+#define CV_COIN_ID_TRX              (0x0008U)
+#define CV_COIN_ID_SPL              (0x0009U) /* tokens on Solana */
+#define CV_COIN_ID_DOGE             (0x000AU)
+#define CV_COIN_ID_BCH              (0x000BU)
+#define CV_COIN_ID_ATOM             (0x000CU)
+#define CV_COIN_ID_NEAR             (0x000DU)
+#define CV_COIN_ID_APT              (0x000EU)
+#define CV_COIN_ID_ALGO             (0x000FU)
+#define CV_COIN_ID_SUI              (0x0010U)
+#define CV_COIN_ID_FIL              (0x0011U)
+#define CV_COIN_ID_XTZ              (0x0012U)
+#define CV_COIN_ID_HBAR             (0x0013U)
+#define CV_COIN_ID_DOT              (0x0014U)
+#define CV_COIN_ID_TON              (0x0015U)
+#define CV_COIN_ID_ADA              (0x0016U)
+#define CV_COIN_ID_ZEC              (0x0017U)
+#define CV_COIN_ID_KAS              (0x0018U)
 
 /**
  * @brief Initialize the coin registry and register built-in BTC, ETH, and SOL adapters.

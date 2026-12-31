@@ -46,19 +46,19 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
     if (n < 2U) { return 0; }
     uint8_t mode = d[0]; d++; n--;
     cv_clear_sign_summary_t s;
-    const cv_coin_adapter_t *c = cv_coin_find_by_id((uint16_t)(1U + (mode % 4U)));
+    const cv_coin_adapter_t *c = cv_coin_find_by_id((uint16_t)(1U + (mode % 24U)));
     if (mode < 192U && c != NULL && c->parse_keyed != NULL) {
         /* first bytes: a previous transaction; the rest: a payment that spends it */
-        static cv_hd_key_t acct; static bool have;
-        static const uint32_t path[3] = { 84U | CV_BIP32_HARDENED, CV_BIP32_HARDENED, CV_BIP32_HARDENED };
-        if (!have) { uint8_t sd[64]; memset(sd, 7, 64); have = cv_hd_derive_path(sd, CV_CURVE_SECP256K1, path, 3U, &acct) == CV_CRYPTO_OK; }
+        static cv_hd_key_t acct; static const cv_coin_adapter_t *have;
+        const uint32_t path[3] = { (uint32_t)c->purpose | CV_BIP32_HARDENED, CV_BIP32_HARDENED, CV_BIP32_HARDENED };
+        if (have != c) { uint8_t sd[64]; memset(sd, 7, 64); have = (cv_hd_derive_path(sd, CV_CURVE_SECP256K1, path, 3U, &acct) == CV_CRYPTO_OK) ? c : NULL; }
         size_t k = (n > 2U) ? (size_t)d[0] * 4U : 0U;
         if (k + 1U > n) { return 0; }
         bool ok = cv_btc_prev(7U, 0U, d + 1, k);
         uint8_t t[2300];
         size_t m = n - 1U - k;
         memcpy(t, d + 1U + k, m);
-        if (ok && (mode & 4U) && m > 34U) { uint8_t h[32]; crypto_hash_sha256(h, d + 1, k); crypto_hash_sha256(h, h, 32U); memcpy(t + 2, h, 32U); }
+        if (ok && (mode & 64U) != 0U && m > 34U) { uint8_t h[32]; crypto_hash_sha256(h, d + 1, k); crypto_hash_sha256(h, h, 32U); memcpy(t + 2, h, 32U); }
         if (c->parse_keyed(&acct, t, m, &s) == CV_COIN_OK && (s.recipient[0] == '\0' || s.amount[0] == '\0' || s.fee[0] == '\0' || (s.warning_flags & CV_WARN_BLIND_SIGN_BLOCKED) != 0U)) { abort(); }
         return 0;
     }

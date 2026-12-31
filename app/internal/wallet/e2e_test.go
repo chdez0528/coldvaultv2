@@ -393,6 +393,7 @@ func service(t *testing.T, addr string, n *node) *Service {
 	t.Cleanup(srv.Close)
 	s := New(t.TempDir())
 	s.Testing.Evm[0].URL, s.Testing.Sol.URL, s.Testing.Btc.URL = srv.URL, srv.URL, srv.URL
+	s.Testing.Alts = nil // coins_test.go has these
 	s.Main.Sol.URL, s.Main.Btc.URL = "http://127.0.0.1:1", "http://127.0.0.1:1"
 	for _, e := range s.Main.Evm {
 		e.URL = "http://127.0.0.1:1"
@@ -428,7 +429,7 @@ func TestWholeWallet(t *testing.T) {
 	const to = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
 
 	// ETH: device shows the same facts, signature belongs to this wallet
-	q, err := s.Prepare(ctx, "eth", to, "0.25")
+	q, err := s.Prepare(ctx, "eth", to, "", "0.25")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +461,7 @@ func TestWholeWallet(t *testing.T) {
 	until(t, "confirmation", func() bool { a := s.State().Activity; return len(a) == 1 && a[0].Status == "confirmed" })
 
 	// Token
-	if q, err = s.Prepare(ctx, st.Assets[3].ID, to, "max"); err != nil || q.Amount != "5" {
+	if q, err = s.Prepare(ctx, st.Assets[3].ID, to, "", "max"); err != nil || q.Amount != "5" {
 		t.Fatal(q, err)
 	}
 	tx = q.eth
@@ -480,7 +481,7 @@ func TestWholeWallet(t *testing.T) {
 	p.press(ok)
 
 	// Reject
-	if q, err = s.Prepare(ctx, "sol", "11111111111111111111111111111112", "0.5"); err != nil {
+	if q, err = s.Prepare(ctx, "sol", "11111111111111111111111111111112", "", "0.5"); err != nil {
 		t.Fatal(err)
 	}
 	go func() { _, err := s.Send(ctx, q.ID); res <- err }()
@@ -495,7 +496,7 @@ func TestWholeWallet(t *testing.T) {
 	p.press(ok)
 
 	// SOL (Broadcast verifies the signature against our own key)
-	q, _ = s.Prepare(ctx, "sol", "11111111111111111111111111111112", "max")
+	q, _ = s.Prepare(ctx, "sol", "11111111111111111111111111111112", "", "max")
 	go func() { _, err := s.Send(ctx, q.ID); res <- err }()
 	p.want("Review")
 	for i := 0; i < 3; i++ {
@@ -523,14 +524,14 @@ func TestWholeWallet(t *testing.T) {
 
 	// Refused before the device is even asked
 	for _, bad := range [][2]string{{"0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD", "0.1"}, {to, "2"}, {to, "-1"}, {to, "1e3"}, {me, "0.1"}, {to, "max2"}} {
-		if _, err := s.Prepare(ctx, "eth", bad[0], bad[1]); err == nil {
+		if _, err := s.Prepare(ctx, "eth", bad[0], "", bad[1]); err == nil {
 			t.Fatal("accepted ", bad)
 		}
 	}
 	n.mu.Lock()
 	n.chainID = "0x1"
 	n.mu.Unlock()
-	if _, err := s.Prepare(ctx, "eth", to, "0.1"); err == nil {
+	if _, err := s.Prepare(ctx, "eth", to, "", "0.1"); err == nil {
 		t.Fatal("accepted a node on the wrong chain")
 	}
 
@@ -565,7 +566,7 @@ func TestWholeWallet(t *testing.T) {
 // Pays 0.6 of our 0.75 test coins, so both inputs and a change output are needed.
 func payBitcoin(t *testing.T, p *person, s *Service, n *node, first string) {
 	ctx, res := context.Background(), make(chan error, 1)
-	acct := s.account()
+	acct := s.acct("btc")
 	a, _ := s.Testing.Btc.Script(first)
 	change := acct.Change(1)
 	b, _ := s.Testing.Btc.Script(change)
@@ -574,7 +575,7 @@ func payBitcoin(t *testing.T, p *person, s *Service, n *node, first string) {
 	n.mu.Unlock()
 	const to = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
 	send := func(sure bool) error {
-		q, err := s.Prepare(ctx, "btc", to, "0.6")
+		q, err := s.Prepare(ctx, "btc", to, "", "0.6")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -614,7 +615,7 @@ func payBitcoin(t *testing.T, p *person, s *Service, n *node, first string) {
 	}
 	n.lie = 0
 	for _, bad := range [][2]string{{"bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", "0.1"}, {to, "1"}, {to, "0.000001"}, {to, "0.123456789"}, {first, "0.1"}} {
-		if _, err := s.Prepare(ctx, "btc", bad[0], bad[1]); err == nil {
+		if _, err := s.Prepare(ctx, "btc", bad[0], "", bad[1]); err == nil {
 			t.Fatal("accepted ", bad)
 		}
 	}

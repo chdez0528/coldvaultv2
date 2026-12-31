@@ -35,6 +35,7 @@ func main() {
 	s := wallet.New(filepath.Join(base, "ColdVault"))
 	if *rpc != "" {
 		s.Testing.Evm[0].URL, s.Testing.Sol.URL, s.Testing.Btc.URL = *rpc, *rpc, *rpc
+		s.Testing.Alts = nil // one node cannot stand in for these
 	}
 	go s.Run(context.Background())
 
@@ -73,11 +74,11 @@ func main() {
 			return done(s.Verify(b.Asset))
 		},
 		"POST /api/prepare": func(r *http.Request) (any, error) {
-			b, err := shell.Body[struct{ Asset, To, Amount string }](r)
+			b, err := shell.Body[struct{ Asset, To, Memo, Amount string }](r)
 			if err != nil {
 				return nil, err
 			}
-			return s.Prepare(r.Context(), b.Asset, strings.TrimSpace(b.To), strings.TrimSpace(b.Amount))
+			return s.Prepare(r.Context(), b.Asset, strings.TrimSpace(b.To), strings.TrimSpace(b.Memo), strings.TrimSpace(b.Amount))
 		},
 		// Not tied to the request: closing the window must not lose a signed payment.
 		"POST /api/send": func(r *http.Request) (any, error) {
@@ -118,7 +119,7 @@ func main() {
 	}, map[string]http.HandlerFunc{
 		"POST /api/qr": func(w http.ResponseWriter, r *http.Request) {
 			b, err := shell.Body[struct{ Text string }](r)
-			if err == nil && len(b.Text) <= 100 {
+			if err == nil && len(b.Text) <= 110 {
 				if m, e := qr.Encode(b.Text); e == nil {
 					w.Header().Set("Content-Type", "image/svg+xml")
 					fmt.Fprint(w, qr.SVG(m, 6))

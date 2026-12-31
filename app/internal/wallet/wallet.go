@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,8 @@ type Net struct {
 	Evm                    []*Evm // Ethereum first
 	Sol                    *chain.Sol
 	Btc                    *chain.Btc
+	More                   []*Utxo // like Bitcoin
+	Alts                   []*Alt
 	Test                   bool
 }
 
@@ -40,6 +43,7 @@ func evm(id string, chainID int64, name, coin, url, tx string) *Evm {
 }
 
 func Mainnet() *Net {
+	sol := chain.NewSol("https://api.mainnet-beta.solana.com")
 	return &Net{Name: "mainnet", SolName: "Solana", BtcName: "Bitcoin",
 		SolTx: "https://explorer.solana.com/tx/%s", BtcTx: "https://blockstream.info/tx/%s",
 		Evm: []*Evm{
@@ -49,17 +53,24 @@ func Mainnet() *Net {
 			evm("bnb", 56, "BNB Smart Chain", "BNB", "https://bsc-rpc.publicnode.com", "https://bscscan.com"),
 			evm("pol", 137, "Polygon", "POL", "https://polygon-bor-rpc.publicnode.com", "https://polygonscan.com"),
 			evm("avax", 43114, "Avalanche C-Chain", "AVAX", "https://avalanche-c-chain-rpc.publicnode.com", "https://snowtrace.io"),
+			evm("op", 10, "OP Mainnet", "ETH", "https://optimism-rpc.publicnode.com", "https://optimistic.etherscan.io"),
+			evm("linea", 59144, "Linea", "ETH", "https://linea-rpc.publicnode.com", "https://lineascan.build"),
+			evm("gno", 100, "Gnosis", "xDAI", "https://gnosis-rpc.publicnode.com", "https://gnosisscan.io"),
+			evm("sonic", 146, "Sonic", "S", "https://sonic-rpc.publicnode.com", "https://sonicscan.org"),
+			evm("cro", 25, "Cronos", "CRO", "https://cronos-evm-rpc.publicnode.com", "https://explorer.cronos.org"),
+			evm("hype", 999, "HyperEVM", "HYPE", "https://rpc.hyperliquid.xyz/evm", "https://hyperevmscan.io"),
 		},
-		Sol: chain.NewSol("https://api.mainnet-beta.solana.com"),
+		Sol: sol, More: moreUtxos(), Alts: mainAlts(sol),
 		Btc: chain.NewBtc("https://blockstream.info/api", false)}
 }
 
 func Testnet() *Net {
 	return &Net{Name: "testnet", SolName: "Solana Devnet", BtcName: "Bitcoin Testnet", Test: true,
 		SolTx: "https://explorer.solana.com/tx/%s?cluster=devnet", BtcTx: "https://blockstream.info/testnet/tx/%s",
-		Evm: []*Evm{evm("eth", 11155111, "Ethereum Sepolia", "ETH", "https://ethereum-sepolia-rpc.publicnode.com", "https://sepolia.etherscan.io")},
-		Sol: chain.NewSol("https://api.devnet.solana.com"),
-		Btc: chain.NewBtc("https://blockstream.info/testnet/api", true)}
+		Evm:  []*Evm{evm("eth", 11155111, "Ethereum Sepolia", "ETH", "https://ethereum-sepolia-rpc.publicnode.com", "https://sepolia.etherscan.io")},
+		Sol:  chain.NewSol("https://api.devnet.solana.com"),
+		Alts: testAlts(),
+		Btc:  chain.NewBtc("https://blockstream.info/testnet/api", true)}
 }
 
 func (n *Net) btcCoin() (uint16, string) {
@@ -99,13 +110,15 @@ func (n *Net) find(id string) (*Evm, *chain.Token) {
 // Asset is one row the person can hold, receive and send.
 type Asset struct {
 	ID      string `json:"id"`   // eth, sol, or a token contract
-	Coin    string `json:"coin"` // eth, sol or btc: how it is signed
+	Coin    string `json:"coin"` // eth, sol, btc or alt: how it is signed
 	Name    string `json:"name"`
 	Symbol  string `json:"symbol"`
 	Address string `json:"address"`
 	Network string `json:"network"`
 	Balance string `json:"balance"` // empty until known
 	Error   string `json:"error,omitempty"`
+	Memo    string `json:"memo,omitempty"` // what this network calls a memo, if payments can have one
+	Note    string `json:"note,omitempty"` // what to know before receiving
 }
 
 type Entry struct {
@@ -117,8 +130,10 @@ type Entry struct {
 	From    string    `json:"from"`
 	To      string    `json:"to"`
 	Hash    string    `json:"hash"`
-	Chain   string    `json:"chain,omitempty"` // which Ethereum-like network; empty is Ethereum
-	Status  string    `json:"status"`          // pending, confirmed, failed
+	Chain   string    `json:"chain,omitempty"` // which network of this kind; empty is Ethereum or Bitcoin
+	Memo    string    `json:"memo,omitempty"`
+	Ref     string    `json:"ref,omitempty"` // what the network needs to find it again
+	Status  string    `json:"status"`        // pending, confirmed, failed
 	Explore string    `json:"-"`
 }
 
@@ -131,12 +146,19 @@ type Quote struct {
 	Fee     string `json:"fee"`
 	FeeSym  string `json:"feeSymbol"`
 	Network string `json:"network"`
-	made    time.Time
-	from    string
-	evm     *Evm
-	eth     *chain.EthTx
-	sol     *chain.SolTx
-	btc     *chain.BtcTx
+
+	Memo     string `json:"memo,omitempty"`
+	MemoName string `json:"memoName,omitempty"`
+
+	made  time.Time
+	from  string
+	evm   *Evm
+	eth   *chain.EthTx
+	sol   *chain.SolTx
+	btc   *chain.BtcTx
+	utxo  *Utxo
+	alt   *Alt
+	draft *chain.Draft
 }
 
 // Progress of a firmware update: ask, confirm, sending, installing, done or failed.
@@ -185,16 +207,20 @@ type Service struct {
 	refresh chan struct{}
 	ethPath []uint32
 	solPath []uint32
-	btc     *chain.BtcAccount
+	accts   map[string]*chain.BtcAccount // by asset ID: btc, ltc...
 	genuine string
 	paired  *device.Pairing
 	pairing *PairState
 	held    map[string]*big.Int // token balances found, by asset ID
+	addrs   map[string]string   // addresses of the coins beyond the first three
+	next    map[string]time.Time
+	asked   map[string]time.Time // when a payment was last looked for
+	force   bool                 // the person asked: look at everything now
 }
 
 func New(dir string) *Service {
 	s := &Service{Main: Mainnet(), Testing: Testnet(), Dial: device.OpenDefault, DialAir: device.OpenPaired, PairAir: device.Pair, paired: device.LoadPairing(dir), dir: dir, live: true,
-		refresh: make(chan struct{}, 1),
+		refresh: make(chan struct{}, 1), next: map[string]time.Time{}, asked: map[string]time.Time{},
 		ethPath: []uint32{44 | device.H, 60 | device.H, device.H, 0, 0},
 		solPath: []uint32{44 | device.H, 501 | device.H, device.H, device.H}}
 	os.MkdirAll(dir, 0o700)
@@ -236,8 +262,10 @@ func (s *Service) mine(from string) bool {
 			return true
 		}
 	}
-	if s.btc != nil && s.btc.Owns(from) {
-		return true
+	for _, a := range s.accts {
+		if a.Owns(from) {
+			return true
+		}
 	}
 	return false
 }
@@ -322,10 +350,13 @@ func (s *Service) poll() {
 	}
 }
 
-func (s *Service) forget() { s.assets, s.btc, s.held = nil, nil, nil }
+func (s *Service) forget() {
+	s.assets, s.accts, s.held, s.addrs = nil, nil, nil, nil
+	clear(s.next)
+}
 
 // always shown, even when empty, because people look for them to receive.
-var always = map[string]bool{"eth:USDC": true, "eth:USDT": true}
+var always = map[string]bool{"eth:USDC": true, "eth:USDT": true, "trx:USDT": true, "sol:USDC": true, "sol:USDT": true}
 
 func (s *Service) load(d *device.Device) {
 	eth, err := d.Address(device.ETH, s.ethPath, false)
@@ -352,12 +383,17 @@ func (s *Service) load(d *device.Device) {
 	if err != nil {
 		return
 	}
+	accts := map[string]*chain.BtcAccount{"btc": acct}
+	addrs, err := loadMore(d, n, accts)
+	if err != nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.net() != n {
 		return // changed meanwhile; the next poll loads again
 	}
-	s.btc, s.held = acct, map[string]*big.Int{}
+	s.accts, s.held, s.addrs = accts, map[string]*big.Int{}, addrs
 	s.assets = s.rows(n, eth, sol, btc)
 	s.poke()
 }
@@ -376,6 +412,29 @@ func (s *Service) rows(n *Net, eth, sol, btc string) []Asset {
 			id := e.ID + ":" + t.Address
 			if v := s.held[id]; v != nil || always[e.ID+":"+t.Symbol] {
 				l = append(l, Asset{ID: id, Coin: "eth", Name: t.Symbol + " on " + e.Name, Symbol: t.Symbol, Address: eth, Network: e.Name})
+			}
+		}
+	}
+	for _, u := range n.More {
+		if a := s.addrs[u.ID]; a != "" {
+			l = append(l, Asset{ID: u.ID, Coin: "btc", Name: u.Name, Symbol: u.Symbol, Address: a, Network: u.Name})
+		}
+	}
+	for _, a := range n.Alts {
+		addr := s.addrs[a.ID]
+		if a.TokensOnly {
+			addr = sol
+		} else if addr != "" {
+			l = append(l, Asset{ID: a.ID, Coin: "alt", Name: a.Name, Symbol: a.Symbol, Address: addr, Network: a.Net, Memo: a.Memo, Note: a.Note})
+		}
+		h, ok := a.Client.(chain.Holder)
+		if !ok || addr == "" {
+			continue
+		}
+		for _, t := range h.Tokens() {
+			id := a.ID + ":" + t.Address
+			if s.held[id] != nil || always[a.ID+":"+t.Symbol] {
+				l = append(l, Asset{ID: id, Coin: "alt", Name: t.Symbol + " on " + a.Net, Symbol: t.Symbol, Address: addr, Network: a.Net})
 			}
 		}
 	}
@@ -410,7 +469,12 @@ func (s *Service) poke() {
 	default:
 	}
 }
-func (s *Service) Refresh() { s.poke() }
+func (s *Service) Refresh() {
+	s.mu.Lock()
+	s.force = true
+	s.mu.Unlock()
+	s.poke()
+}
 
 func (s *Service) chainLoop(ctx context.Context) {
 	for {
@@ -435,7 +499,12 @@ func (s *Service) chainLoop(ctx context.Context) {
 
 func (s *Service) balances(ctx context.Context) {
 	s.mu.Lock()
-	n, list, acct := s.net(), append([]Asset{}, s.assets...), s.btc
+	n, list, acct := s.net(), append([]Asset{}, s.assets...), s.accts["btc"]
+	accts, addrs, force := s.accts, map[string]string{}, s.force
+	s.force = false
+	for k, v := range s.addrs {
+		addrs[k] = v
+	}
 	held := map[string]*big.Int{}
 	for k, v := range s.held {
 		held[k] = v
@@ -470,6 +539,58 @@ func (s *Service) balances(ctx context.Context) {
 		}
 		return v, err
 	})
+	now := time.Now()
+	for _, u := range n.More {
+		a := accts[u.ID]
+		if a == nil || !s.dueNow(u.ID, u.Every, now, force) {
+			continue
+		}
+		run(u.ID, 8, func() (*big.Int, error) {
+			v, err := a.Refresh(ctx)
+			if err == nil {
+				next, _, _ := a.Receive()
+				mu.Lock()
+				addrs[u.ID] = next
+				mu.Unlock()
+			}
+			return v, err
+		})
+	}
+	tokens := func(id string, list []chain.Token, found map[string]*big.Int, err error) { // with mu held
+		for _, t := range list {
+			key := id + ":" + t.Address
+			if err != nil {
+				if held[key] != nil || always[id+":"+t.Symbol] {
+					bad[key] = err.Error()
+				}
+				continue
+			}
+			delete(held, key)
+			v := new(big.Int)
+			if found[t.Address] != nil {
+				v = found[t.Address]
+				held[key] = v
+			}
+			bal[key] = chain.FormatUnits(v, t.Decimals)
+		}
+	}
+	for _, a := range n.Alts {
+		addr := s.addrOf(a, sol, addrs)
+		if addr == "" || !s.dueNow(a.ID, a.Every, now, force) {
+			continue
+		}
+		if !a.TokensOnly {
+			run(a.ID, a.Dec, func() (*big.Int, error) { return a.Balance(ctx, addr) })
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			found, list, err := holdings(ctx, a, addr)
+			mu.Lock()
+			defer mu.Unlock()
+			tokens(a.ID, list, found, err)
+		}()
+	}
 	for _, e := range n.Evm {
 		run(e.ID, 18, func() (*big.Int, error) { return e.Balance(ctx, eth) })
 		wg.Add(1)
@@ -478,42 +599,30 @@ func (s *Service) balances(ctx context.Context) {
 			found, err := e.TokenBalances(ctx, eth)
 			mu.Lock()
 			defer mu.Unlock()
-			for _, t := range e.Tokens {
-				id := e.ID + ":" + t.Address
-				if err != nil {
-					if held[id] != nil || always[e.ID+":"+t.Symbol] {
-						bad[id] = err.Error()
-					}
-					continue
-				}
-				delete(held, id)
-				v := new(big.Int)
-				if found[t.Address] != nil {
-					v = found[t.Address]
-					held[id] = v
-				}
-				bal[id] = chain.FormatUnits(v, t.Decimals)
-			}
+			tokens(e.ID, e.Tokens, found, err)
 		}()
 	}
 	wg.Wait()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.net() != n || s.btc != acct || len(s.assets) == 0 || s.assets[0].Address != eth {
+	if s.net() != n || s.accts["btc"] != acct || len(s.assets) == 0 || s.assets[0].Address != eth {
 		return // the device or network changed while we were asking
 	}
-	old := map[string]string{}
+	old := map[string]Asset{}
 	for _, a := range s.assets {
-		old[a.ID] = a.Balance
+		old[a.ID] = a
 	}
-	s.held = held
+	s.held, s.addrs = held, addrs
 	s.assets = s.rows(n, eth, sol, btc)
 	for i := range s.assets {
 		a := &s.assets[i]
+		was := old[a.ID]
 		if a.Error = bad[a.ID]; a.Error != "" {
-			a.Balance = old[a.ID]
-		} else {
-			a.Balance = bal[a.ID]
+			a.Balance = was.Balance
+		} else if v, ok := bal[a.ID]; ok {
+			a.Balance = v
+		} else { // not asked this time
+			a.Balance, a.Error = was.Balance, was.Error
 		}
 	}
 	s.updated = time.Now()
@@ -536,8 +645,17 @@ func (s *Service) track(ctx context.Context) {
 				done, ok = true, false // its blockhash has expired: it can no longer land
 			}
 		case "btc":
-			done, err = n.Btc.Confirmed(ctx, e.Hash)
-			ok = done
+			if u := n.utxo(e.Chain); u != nil && s.look(e, u.Every) {
+				done, err = u.Confirmed(ctx, e.Hash)
+				ok = done
+			}
+		case "alt":
+			if a := n.byAlt(e.Chain); a != nil && s.look(e, a.Every) {
+				done, ok, err = a.Confirmed(ctx, e.Hash, e.Ref)
+				if err == nil && !done && a.Dies > 0 && time.Since(e.Time) > a.Dies {
+					done, ok = true, false // it carried a time limit, which has passed
+				}
+			}
 		default:
 			if net := n.byID(e.Chain); net != nil {
 				done, ok, err = net.Confirmed(ctx, e.Hash)
@@ -550,6 +668,7 @@ func (s *Service) track(ctx context.Context) {
 		for i := range s.entries {
 			if s.entries[i].Hash == e.Hash {
 				s.entries[i].Status = map[bool]string{true: "confirmed", false: "failed"}[ok]
+				delete(s.next, e.Chain) // see the new balance soon
 			}
 		}
 		s.save()
@@ -591,7 +710,7 @@ func (s *Service) asset(id string) (*Net, Asset, *device.Device, error) {
 	return nil, Asset{}, nil, errors.New("unlock your ColdVault first")
 }
 
-func (s *Service) Prepare(ctx context.Context, id, to, amount string) (*Quote, error) {
+func (s *Service) Prepare(ctx context.Context, id, to, memo, amount string) (*Quote, error) {
 	s.mu.Lock()
 	n, a, _, err := s.asset(id)
 	s.mu.Unlock()
@@ -601,11 +720,28 @@ func (s *Service) Prepare(ctx context.Context, id, to, amount string) (*Quote, e
 	var rnd [12]byte
 	rand.Read(rnd[:])
 	q := &Quote{ID: hex.EncodeToString(rnd[:]), Asset: id, Symbol: a.Symbol, from: a.Address, made: time.Now()}
-	if a.Coin == "btc" {
-		if q.btc, err = s.account().Prepare(ctx, to, amount); err != nil {
+	if memo != "" && a.Memo == "" {
+		return nil, errors.New("payments on this network cannot carry a memo")
+	}
+	if a.Coin == "alt" {
+		net, t := n.alt(id)
+		if net == nil {
+			return nil, errors.New("this coin is not on the selected network")
+		}
+		d, err := net.Prepare(ctx, a.Address, to, memo, amount, t)
+		if err != nil {
 			return nil, err
 		}
-		q.To, q.Network, q.FeeSym = to, n.BtcName, a.Symbol
+		q.take(net, d)
+	} else if a.Coin == "btc" {
+		acct := s.acct(id)
+		if q.utxo = n.utxo(id); q.utxo == nil || acct == nil {
+			return nil, errors.New("this coin is not on the selected network")
+		}
+		if q.btc, err = acct.Prepare(ctx, to, amount); err != nil {
+			return nil, err
+		}
+		q.To, q.Network, q.FeeSym = to, a.Network, a.Symbol
 		q.Fee = chain.FormatUnits(new(big.Int).SetUint64(q.btc.Fee), 8)
 		q.Amount = chain.FormatUnits(new(big.Int).SetUint64(q.btc.Amount), 8)
 	} else if a.Coin == "sol" {
@@ -642,7 +778,11 @@ func (s *Service) Prepare(ctx context.Context, id, to, amount string) (*Quote, e
 	return q, nil
 }
 
-func (s *Service) account() *chain.BtcAccount { s.mu.Lock(); defer s.mu.Unlock(); return s.btc }
+func (s *Service) acct(id string) *chain.BtcAccount {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.accts[id]
+}
 
 func (s *Service) wait(what string) {
 	s.mu.Lock()
@@ -669,9 +809,14 @@ func (s *Service) Send(ctx context.Context, id string) (*Entry, error) {
 	}
 	s.wait("sign")
 	defer s.wait("")
-	var hash, on string
-	if q.btc != nil {
-		coin, _ := n.btcCoin()
+	var hash, on, ref string
+	if q.alt != nil {
+		if hash, err = q.sendAlt(ctx, d, func() { s.wait("") }); err != nil {
+			return nil, err
+		}
+		on, ref = q.alt.ID, q.draft.Ref
+	} else if q.btc != nil {
+		on = q.utxo.ID
 		for i, c := range q.btc.In { // the device believes no amount it has not checked
 			prev, err := q.btc.Previous(ctx, i)
 			if err != nil {
@@ -681,7 +826,7 @@ func (s *Service) Send(ctx context.Context, id string) (*Entry, error) {
 				return nil, friendly(d, err)
 			}
 		}
-		sig, err := d.Sign(coin, []uint32{84 | device.H, uint32(coin/device.TBTC) | device.H, device.H}, q.btc.Request())
+		sig, err := d.Sign(q.utxo.Coin, q.utxo.Path, q.btc.Request())
 		if err != nil {
 			return nil, friendly(d, err)
 		}
@@ -713,9 +858,10 @@ func (s *Service) Send(ctx context.Context, id string) (*Entry, error) {
 		}
 		on = q.evm.ID
 	}
-	e := Entry{Time: time.Now(), Net: n.Name, Coin: a.Coin, Symbol: q.Symbol, Amount: q.Amount, From: a.Address, To: q.To, Hash: hash, Status: "pending", Chain: on}
+	e := Entry{Time: time.Now(), Net: n.Name, Coin: a.Coin, Symbol: q.Symbol, Amount: q.Amount, From: a.Address, To: q.To, Hash: hash, Status: "pending", Chain: on, Memo: q.Memo, Ref: ref}
 	s.mu.Lock()
 	s.entries = append(s.entries, e)
+	delete(s.next, on)
 	s.save()
 	s.mu.Unlock()
 	s.poke()
@@ -740,7 +886,7 @@ func friendly(d *device.Device, err error) error {
 func (s *Service) Verify(id string) error {
 	s.mu.Lock()
 	n, a, d, err := s.asset(id)
-	acct := s.btc
+	acct := s.accts[id]
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -749,14 +895,26 @@ func (s *Service) Verify(id string) error {
 	if a.Coin == "sol" {
 		coin, p = device.SOL, s.solPath
 	}
+	if a.Coin == "alt" {
+		net, _ := n.alt(id)
+		if net == nil {
+			return errors.New("this coin is not on the selected network")
+		}
+		if coin, p = net.Coin, net.Path; net.TokensOnly {
+			coin = device.SOL // tokens arrive at the wallet's own address
+		}
+	}
 	if a.Coin == "btc" {
+		u := n.utxo(id)
+		if u == nil || acct == nil {
+			return errors.New("this coin is not on the selected network")
+		}
 		addr, i, err := acct.Receive()
 		if err != nil {
 			return err
 		}
 		a.Address = addr
-		coin, _ = n.btcCoin()
-		p = []uint32{84 | device.H, uint32(coin/device.TBTC) | device.H, device.H, 0, i}
+		coin, p = u.Coin, append(slices.Clone(u.Path), 0, i)
 	}
 	s.wait("address")
 	defer s.wait("")
@@ -824,7 +982,15 @@ func (s *Service) Link(hash string) (string, bool) {
 			case "sol":
 				return n.SolTx, true
 			case "btc":
-				return n.BtcTx, true
+				if u := n.utxo(e.Chain); u != nil {
+					return u.Tx, true
+				}
+				return "", false
+			case "alt":
+				if a := n.byAlt(e.Chain); a != nil {
+					return a.Tx, true
+				}
+				return "", false
 			}
 			if net := n.byID(e.Chain); net != nil {
 				return net.Tx, true

@@ -34,19 +34,19 @@ def t_updates():
     c, r = b.ask(1); assert r[1] == 0x80 and r[3:6] == b'\\1\\0\\0'.replace(b'\\1', b'\\1') or r[3] == 1
     ram = bytes(b.uc.mem_read(0x20000000, 0xC0000))
     assert not any(w.encode() + b' ' + v.encode() in ram for w, v in zip(words, words[1:])), 'words left in RAM'
-    begin(b, sign(other_key(), '1.1.1', '1.1.0')); refused(b, 'not signed')
-    bad = bytearray(sign('dev', '1.1.1', '1.1.0')); bad[2000] ^= 1
+    begin(b, sign(other_key(), '1.3.1', '1.3.0')); refused(b, 'not signed')
+    bad = bytearray(sign('dev', '1.3.1', '1.3.0')); bad[2000] ^= 1
     c, r = push(b, bytes(bad)); assert c == 0xFFFF and b'damaged' in r; print('   wrong key refused, damaged file refused')
-    begin(b, sign('dev', '1.1.1', '1.1.0')); b.want('Install version 1.1.1'); b.press(L, 1100); refused(b, 'Cancelled'); b.run(200)
+    begin(b, sign('dev', '1.3.1', '1.3.0')); b.want('Install version 1.3.1'); b.press(L, 1100); refused(b, 'Cancelled'); b.run(200)
     c, r = b.ask(0x41, bytes(20)); assert c == 0xFFFF; print('   cancel works, data without consent refused')
-    c, r = push(b, sign('dev', '1.2.0', '1.1.0')); assert c == 0x8042, r
-    b.want('Enter PIN', 60000); assert app_version(b) == (1, 1, 0)         # same code, new header
+    c, r = push(b, sign('dev', '1.4.0', '1.3.0')); assert c == 0x8042, r
+    b.want('Enter PIN', 60000); assert app_version(b) == (1, 3, 0)         # same code, new header
     assert bytes(b.flash[0xF0000:0xF8000])[:0x4000] == vault[:0x4000]; unlock(b); b.want('Ready', 60000)
-    assert b.flash[0x1000C:0x10010] == struct.pack('<I', 0x010200); print('   update installed, wallet still there')
+    assert b.flash[0x1000C:0x10010] == struct.pack('<I', 0x010400); print('   update installed, wallet still there')
     bootmode(b); begin(b, sign('dev', '1.0.9', '1.0.0')); refused(b, 'too old'); print('   downgrade below the floor refused')
 
 def t_cuts():
-    img = sign('dev', '1.1.1', '1.1.0'); base = new(); factory(base)
+    img = sign('dev', '1.3.1', '1.3.0'); base = new(); factory(base)
     snap = bytes(base.flash); random.seed(7); n = 0
     total = len(img) // 16
     for at in [1, 50, total // 2, total - 3, total, total + 1, total + 2, total + 600, total + total // 2, 2 * total - 1, 2 * total + 1]:
@@ -54,8 +54,8 @@ def t_cuts():
         try: push(b, img); b.want('ColdVault', 60000); cut = False
         except PowerCut: cut = True
         b.cut_at_write = None; b.keys = set(); b.power_on(); b.want('New wallet', 60000)
-        v = struct.unpack('<I', b.flash[0x1000C:0x10010])[0]; assert v in (0x010100, 0x010101) and (cut or v == 0x010101); n += 1
-        if at > total + 1: assert v == 0x010101, 'a confirmed update must finish'
+        v = struct.unpack('<I', b.flash[0x1000C:0x10010])[0]; assert v in (0x010300, 0x010301) and (cut or v == 0x010301); n += 1
+        if at > total + 1: assert v == 0x010301, 'a confirmed update must finish'
     print(f'   power cut at {n} points of an update: always starts a complete, signed version')
 
 def t_vault_cuts():

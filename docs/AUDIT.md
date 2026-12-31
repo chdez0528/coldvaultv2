@@ -1,4 +1,6 @@
-# Security audit, firmware 1.1.0, 2026-12-30
+# Security audit, firmware 1.3.0, 2026-12-31
+
+The line-by-line review below is from 1.1.0. Version 1.3.0 adds the coins listed under "New in 1.3.0", and those were tested as described there.
 
 Scope: everything in this repository that runs on the device (`core/`, `firmware/`), the update path in `app/`, and how the libraries are used. Method: line-by-line review, static analysis, tests under sanitizers, coverage-guided fuzzing, and the real ARM images running on an emulated board with models of both security chips.
 
@@ -47,12 +49,22 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 | A hacked Bluetooth chip | It only passes on encrypted packets. It can block the link, but it cannot read or change it, or approve anything. |
 | Two devices get the same seed | Seeds mix three independent hardware generators and stop if one fails. |
 
+## New in 1.3.0
+
+19 coins with their own network, six more Ethereum-type networks, and tokens on Solana and Tron.
+
+- The computer sends facts such as receiver, amount and fee. The device writes the payment from them, shows them and signs only what it wrote. Litecoin, Dogecoin and Bitcoin Cash follow the Bitcoin path, with previous transactions checked on the device.
+- For 40 payments the device's address, payment bytes, signature and screen text match those of each network's own software. The hashes that Zcash and Kaspa sign match too. All 37 finished transactions the app would broadcast were read back by that software, which confirmed their IDs and, where it can, their signatures.
+- The ARM image itself signed one payment for each of the 20 new coin types on the emulated board (`tests/board/test_coins.py`), with the same results.
+- Some networks charge a fee that no signature covers. The device then says that the network sets the fee (Tron, Polkadot, TON).
+- A Zcash or Kaspa signature covers the amounts it spends, so a false fee makes the payment invalid. Kaspa payments use one input for this reason. Cardano's network refuses a payment whose amounts do not add up.
+
 ## Checked
 
 | Check | Result |
 |---|---|
-| Core tests under ASan and UBSan (`make test`) | 439 checks pass |
-| Fuzzing hostile USB input (`make fuzz`) | 3.2 million inputs, no failure. 12,459 signatures made, each only after every page was shown and OK was held |
+| Core tests under ASan and UBSan (`make test`) | 440 checks pass, 40 payments match |
+| Fuzzing hostile USB input (`make fuzz`) | 1.1.0: 3.2 million inputs, no failure. 1.3.0, with all 24 coin types: about 165,000 inputs, no failure. Signatures are made only after every page was shown and OK was held |
 | Published test phrase on the ARM image | Bitcoin, Ethereum and Solana addresses match. An independent program recovers the right signer. |
 | Changed code, header or signature; wrong key; damaged file; downgrade | All refused |
 | Power cut at 11 points of an update and 11 of a PIN entry | Always starts, wallet always opens |
@@ -78,7 +90,7 @@ Reference points: [Trezor boot stages](https://docs.trezor.io/trezor-firmware/co
 | O8 | Low | Bitcoin, Bluetooth and genuineness are new in 1.1 and need the same outside review as the rest. |
 | O9 | Low | Each paired app sends the same identity when it reconnects, so someone nearby could recognise it. The content stays private. |
 | O10 | Low | On Base, an extra network fee cannot be known by the device. The app mentions it. |
-| O11 | Low | Real servers were not used in tests. Balances and sending on every network must be tried with small amounts. |
+| O11 | Low | Real servers were not used in payment tests. The answers of about ten were compared with what the app expects. Balances and sending on every network must be tried with small amounts. |
 | O12 | By choice | No passphrases and no Shamir shares. |
 
 ## The older ESP32 code (`chdez0528/coldvault`)
