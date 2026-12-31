@@ -6,13 +6,13 @@ All rights reserved.
 This is not an open-source license. The source is published so that people can
 see how Azael works and check that its firmware matches the source.
 
-1. What this covers. "Azael" (called ColdVault before) means the source code, documents, hardware and
-   case files, pictures and logo in this repository, and programs built from
-   them, except the third-party material described in section 5.
+1. What this covers. "Azael" (called ColdVault before) means the source code,
+   documents, hardware and case files, pictures and logo in this repository, and
+   programs built from them, except the third-party material described in section 5.
 
 2. What you may do. You may read Azael's source, and quote short parts of it
    to discuss it or to report a problem. You may install and run copies of the
-   Azael programs that the owner has released, unmodified, to use a
+   Azael programs that the owner has released, unmodified, to use an
    Azael wallet or try the simulator.
 
    You may also download the source and build the firmware from it, unmodified
