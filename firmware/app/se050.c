@@ -187,18 +187,29 @@ out:
 int se050_derive(uint32_t obj, const uint8_t *pin_key, size_t n, uint8_t out[32])
 {
     uint8_t q[6] = { 0x41U, 4U }, sid[8], v[5U + 18U], rd[5U + 10U], r[64];
-    size_t sn = sizeof(r), rn;
+    size_t sn, rn;
     int rc = -1;
-    if (!ready()) { return -1; }
+    bool got = false;
     put32(q + 2, ID_U(obj));
-    if (send(0x80U, 0x04U, 0x00U, 0x1BU, q, 6U, r, &sn) != SM_OK || sn != 10U || r[0] != 0x41U || r[1] != 8U) { return -1; }
+    /* No PIN has been sent yet, so a second try on a freshly reset chip costs nothing. */
+    for (unsigned t = 0U; t < 2U && !got; t++) {
+        sn = sizeof(r);
+        got = ready() && send(0x80U, 0x04U, 0x00U, 0x1BU, q, 6U, r, &sn) == SM_OK && sn == 10U && r[0] == 0x41U && r[1] == 8U;
+        if (!got) { g_open = false; }
+    }
+    if (!got) { return -1; }
     memcpy(sid, r + 2, 8U);
 
     v[0] = 0x80U; v[1] = 0x04U; v[2] = 0x00U; v[3] = 0x2CU; v[4] = 18U; v[5] = 0x41U; v[6] = 16U;
     user_id(pin_key, n, v + 7);
     smStatus_t s = in_session(sid, v, sizeof(v), NULL, NULL);
     cv_secure_zeroize(v, sizeof(v));
-    if (s != SM_OK) { return (s == SM_NOT_OK) ? -1 : 1; }  /* the chip answered: wrong PIN */
+    if (s != SM_OK) {
+        /* The chip has room for two sessions, and one that was refused cannot be closed.
+         * Only a reset frees it: the next command resets the chip and opens a new channel. */
+        g_open = false;
+        return (s == SM_NOT_OK) ? -1 : 1;              /* the chip answered: wrong PIN */
+    }
 
     rd[0] = 0x80U; rd[1] = 0x02U; rd[2] = 0x00U; rd[3] = 0x00U; rd[4] = 10U;
     rd[5] = 0x41U; rd[6] = 4U; put32(rd + 7, ID_S(obj)); rd[11] = 0x43U; rd[12] = 2U; rd[13] = 0U; rd[14] = 32U;
@@ -210,7 +221,7 @@ int se050_derive(uint32_t obj, const uint8_t *pin_key, size_t n, uint8_t out[32]
     }
     cv_secure_zeroize(r, sizeof(r));
     const uint8_t cl[4] = { 0x80U, 0x04U, 0x00U, 0x1CU };
-    (void)in_session(sid, cl, 4U, NULL, NULL);
+    if (in_session(sid, cl, 4U, NULL, NULL) != SM_OK) { g_open = false; }
     return (rc == 0) ? 0 : -1;
 }
 int se050_forget(uint32_t obj)
