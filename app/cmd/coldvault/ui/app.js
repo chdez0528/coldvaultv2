@@ -25,7 +25,7 @@ function device() {
   if (u && u.stage === 'ask') return ['Update\nfirmware?', 'Hold OK on the device to restart it for the update.', true];
   if (u && u.stage === 'confirm') return ['Install\n' + u.version + '?', 'Hold OK on the device to install.', true];
   if (u && ['sending', 'installing'].includes(u.stage)) return ['Updating', 'Keep the cable in.', false];
-  if (S.pairing && S.pairing.stage === 'code') return ['Same code\nas here?', 'Hold OK on the device if both codes match.', true];
+  if (S.pairing && S.pairing.stage === 'code') return ['Same code\nas here?', 'Compare it with the code on your device.', true];
   if (S.waiting === 'sign') return ['Check and\nhold OK', 'Compare every line on the device with this screen. Hold OK to approve.', true];
   if (S.waiting === 'address') return ['Compare the\naddress', 'Press OK on the device if both addresses match.', true];
   if (!S.connected) return ['Not\nconnected', S.problem ? cap(S.problem) : 'Plug in your ColdVault.', false];
@@ -47,7 +47,7 @@ const screens = {
     h('ol', {}, ...['Choose New wallet, or Restore wallet if you already have your words.', 'Write the 24 words on paper, in order. Do not photograph them.', 'Pick the right word three times to prove your copy is good.', 'Choose a PIN of 4 to 50 digits. Longer is safer, 6 or more is a good start. Eight wrong tries erase the device.'].map(t => h('li', {}, t)))],
   unlock: () => [h('h1', {}, 'Unlock your ColdVault'), h('p', {}, 'Enter your PIN on the device. Left and right change the digit, OK adds it, and holding OK finishes.')],
 
-  wallet: () => [h('h1', {}, 'Wallet'), ['fake', 'uncertified'].includes(S.genuine) && h('p.err.alarm', { role: 'alert' }, GENUINE[S.genuine][1]), net(), ...lists(),
+  wallet: () => [h('h1', {}, 'Wallet'), ['fake', 'uncertified', 'development'].includes(S.genuine) && h('p.err.alarm', { role: 'alert' }, GENUINE[S.genuine][1]), net(), ...lists(),
     !S.assets.length && h('p.soft', {}, 'Reading your addresses…')],
 
   receive: () => {
@@ -114,18 +114,22 @@ const SLOW = { BTC: 'Bitcoin usually confirms within an hour.', tBTC: 'Bitcoin u
   BCH: 'Bitcoin Cash usually confirms within half an hour.', ZEC: 'Zcash usually confirms within a few minutes. This app looks again every few minutes.', ADA: 'Cardano usually confirms within a few minutes.', FIL: 'Filecoin usually confirms within a few minutes.' };
 const pair = async () => { await api('pair'); await tick(); };
 screens.pairing = () => {
-  const p = S.pairing, close = () => act({ target: {} }, async () => { await api('pairclosed'); await tick(); });
+  const p = S.pairing, say = same => async () => { await api('pairanswer', { Code: p.code, Same: same }); await tick(); }, close = () => act({ target: {} }, async () => { await api('pairclosed'); await tick(); });
   return [h('h1', {}, { search: 'Looking for your ColdVault', code: 'Compare the code', done: 'Paired', failed: 'Not paired' }[p.stage]),
     p.stage === 'search' && h('p', { role: 'status' }, 'Keep the device close, with Pair an app open on it.'),
-    p.stage === 'code' && h('p', {}, 'Your ColdVault must show exactly this number. If it does, hold OK on it. If not, hold its left button: someone nearby is interfering.'),
+    p.stage === 'code' && h('p', {}, 'Look at the screen of your ColdVault. It must show exactly this number.'),
     p.stage === 'code' && h('p.code', { role: 'status' }, p.code.slice(0, 3) + ' ' + p.code.slice(3)),
+    p.stage === 'code' && (p.same ? h('p', { role: 'status' }, 'Now hold OK on your ColdVault to finish.')
+      : h('p', {}, 'If it shows another number, or no number, choose No: someone nearby may be interfering.')),
+    p.stage === 'code' && h('div.foot', {}, !p.same && h('button.btn.main', { onclick: e => act(e, say(true)) }, 'Yes, my device shows this number'),
+      h('button.btn', { onclick: e => act(e, say(false)) }, p.same ? 'Stop pairing' : 'No, stop pairing')),
     p.stage === 'done' && h('p', {}, 'This computer can now connect without a cable. You still approve every payment on the device.'),
     p.stage === 'failed' && h('p.err', {}, cap(p.error)),
     ['done', 'failed'].includes(p.stage) && h('div.foot', {}, h('button.btn.main', { onclick: close }, 'Close'))];
 };
 const GENUINE = {
   genuine: ['ok', 'This is a genuine ColdVault. Its security chip proved it.'],
-  development: ['soft', 'Development device. Its certificate was made with the public test key, so it proves nothing.'],
+  development: ['err', 'Development device, for testing only. Anyone can make one, so this does not prove that it is a real ColdVault. Do not put real money on it.'],
   uncertified: ['err', 'This device was never certified by the maker. Do not put money on it.'],
   fake: ['err', 'This device could not prove that it is a real ColdVault. Do not type your words into it and do not send money to it.'],
 };

@@ -6,13 +6,15 @@ import "errors"
 type PairState struct {
 	Stage string `json:"stage"`
 	Code  string `json:"code,omitempty"`
+	Same  bool   `json:"same,omitempty"` // the person said here that the codes match
 	Error string `json:"error,omitempty"`
+	said  chan bool
 }
 
 func (p *PairState) running() bool { return p.Stage == "search" || p.Stage == "code" }
 
 // Pair looks for a device by Bluetooth. The person compares the code on both
-// screens and answers on the device.
+// screens and answers on both: see PairAnswer.
 func (s *Service) Pair() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -22,7 +24,11 @@ func (s *Service) Pair() error {
 	s.pairing = &PairState{Stage: "search"}
 	set := func(p *PairState) { s.mu.Lock(); s.pairing = p; s.mu.Unlock() }
 	go func() {
-		d, p, err := s.PairAir(s.dir, func(c string) { set(&PairState{Stage: "code", Code: c}) })
+		d, p, err := s.PairAir(s.dir, func(c string) <-chan bool {
+			said := make(chan bool, 2) // same, then perhaps stop
+			set(&PairState{Stage: "code", Code: c, said: said})
+			return said
+		})
 		if err != nil {
 			set(&PairState{Stage: "failed", Error: err.Error()})
 			return
@@ -32,6 +38,26 @@ func (s *Service) Pair() error {
 		s.dev, s.paired, s.pairing = d, p, &PairState{Stage: "done"}
 		s.mu.Unlock()
 	}()
+	return nil
+}
+
+// PairAnswer passes on what the person said about the code on this screen. Until
+// they say that it matches, a device is not trusted, whatever it answers itself.
+func (s *Service) PairAnswer(code string, same bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.pairing
+	if p == nil || p.Stage != "code" || p.Code != code {
+		return errors.New("this code is out of date. Start pairing again")
+	}
+	if p.Same && same {
+		return nil
+	}
+	select {
+	case p.said <- same:
+	default: // already stopping
+	}
+	s.pairing = &PairState{Stage: "code", Code: code, Same: same, said: p.said}
 	return nil
 }
 

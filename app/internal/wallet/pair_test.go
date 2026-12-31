@@ -26,7 +26,7 @@ func TestBluetooth(t *testing.T) {
 		return dial()
 	}
 	s.DialAir = func(p *device.Pairing) (*device.Device, error) { return device.OpenPairedAt(p, air, time.Second) }
-	s.PairAir = func(d string, f func(string)) (*device.Device, *device.Pairing, error) {
+	s.PairAir = func(d string, f func(string) <-chan bool) (*device.Device, *device.Pairing, error) {
 		return device.PairAt(d, air, time.Second, f)
 	}
 	until(t, "wallet", func() bool { return len(s.State().Assets) == 4 })
@@ -63,6 +63,18 @@ func TestBluetooth(t *testing.T) {
 		t.Fatalf("device shows %q, app shows %q", got, want)
 	}
 	p.hold(ok, 1700)
+	p.want("Paired")
+	time.Sleep(500 * time.Millisecond)
+	if x := s.State(); x.Pairing.Stage != "code" || x.Paired {
+		t.Fatalf("paired on the word of the device alone: %+v", x.Pairing)
+	}
+	code := s.State().Pairing.Code
+	if s.PairAnswer("000000x", true) == nil {
+		t.Fatal("an answer about another code was taken")
+	}
+	if err := s.PairAnswer(code, true); err != nil {
+		t.Fatal(err)
+	}
 	until(t, "pairing", stage("done"))
 	p.want("Paired")
 	p.press(ok)

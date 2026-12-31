@@ -37,7 +37,7 @@ The Bluetooth chip needs nothing: the main chip loads it the first time Bluetoot
 
 Do not seal a board with firmware older than 1.4: its bootloader stays for good, and only the one from 1.4 supports the alarm.
 
-**Do steps 2 to 4 on a few boards first and test them fully.** Development builds (`make`) never seal, show DEVELOPMENT on screen, and run the same code otherwise.
+**Do steps 2 to 4 on a few boards first and test them fully.** To certify a test board that runs a development build, use `coldvault-sign certify dev`: the app then calls it a development device, never genuine. Development builds (`make`) never seal, show DEVELOPMENT on screen, and run the same code otherwise.
 
 ## Updating a customer's device
 
