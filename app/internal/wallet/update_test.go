@@ -20,7 +20,7 @@ func TestUpdateRealFirmware(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(t.TempDir())
-	s.Dial = func() (*device.Device, error) { return device.Open(addr) }
+	s.Dial = func() (*device.Device, error) { return device.OpenBoard(addr) }
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	go s.Run(ctx)

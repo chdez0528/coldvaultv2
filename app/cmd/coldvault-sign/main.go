@@ -99,7 +99,7 @@ func certify(f string) error {
 			return err
 		}
 	}
-	d, err := device.OpenDefault()
+	d, err := device.OpenUSB()
 	if err != nil {
 		return errors.New("plug in one ColdVault by USB")
 	}

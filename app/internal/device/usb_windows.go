@@ -8,14 +8,17 @@ import (
 	"unsafe"
 
 	"coldvault/app/internal/wire"
+
+	"golang.org/x/sys/windows"
 )
 
 // USB HID through the Windows system DLLs. Not yet tested against a real board.
 const vid, pid = 0x1209, 0xC01D
 
 var (
-	setupapi  = syscall.NewLazyDLL("setupapi.dll")
-	hid       = syscall.NewLazyDLL("hid.dll")
+	// From the Windows system folder only, never from the app's own folder.
+	setupapi  = windows.NewLazySystemDLL("setupapi.dll")
+	hid       = windows.NewLazySystemDLL("hid.dll")
 	getGUID   = hid.NewProc("HidD_GetHidGuid")
 	getAttrs  = hid.NewProc("HidD_GetAttributes")
 	classDevs = setupapi.NewProc("SetupDiGetClassDevsW")
