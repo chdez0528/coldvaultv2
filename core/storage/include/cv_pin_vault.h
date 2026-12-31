@@ -26,7 +26,7 @@
 extern "C" {
 #endif
 
-#define CV_PIN_MIN_LEN              (4U)
+#define CV_PIN_MIN_LEN              (8U)
 #define CV_PIN_MAX_LEN              (50U)
 #define CV_BLIND_PIN_MIN_LEN        (4U)
 #define CV_BLIND_PIN_MAX_LEN        (8U)

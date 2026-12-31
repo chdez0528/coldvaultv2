@@ -675,7 +675,7 @@ bool cv_fsm_setup_submit_verify(
         fsm->setup_verified  = true;
         fsm->setup_flow.step = CV_SETUP_STEP_SET_PIN;
         (void)cv_pin_matrix_generate(&fsm->pin_matrix, CV_PIN_PURPOSE_SETUP_NEW, trng);
-        fsm_notify_ui(fsm, "Seed Verified - Set 4-50 Digit PIN");
+        fsm_notify_ui(fsm, "Seed Verified - Set 8-50 Digit PIN");
         if (all_passed_out != NULL) {
             *all_passed_out = true;
         }

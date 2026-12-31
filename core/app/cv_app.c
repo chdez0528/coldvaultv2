@@ -330,7 +330,7 @@ static void draw(void)
             const char *title = (A.purpose == CV_PIN_PURPOSE_UNLOCK) ? "Enter PIN"
                               : (A.purpose == CV_PIN_PURPOSE_CHANGE_VERIFY) ? "Current PIN"
                               : (A.purpose == CV_PIN_PURPOSE_SETUP_NEW) ? (A.fsm.changing_pin ? "New PIN" : "Choose a PIN") : "Repeat PIN";
-            frame(title, AMBER, (changing() && A.pin_len == 0U) ? "hold < back" : "hold < undo", (A.pin_len >= 4U) ? "hold OK done" : NULL, "< >");
+            frame(title, AMBER, (changing() && A.pin_len == 0U) ? "hold < back" : "hold < undo", (A.pin_len >= CV_PIN_MIN_LEN) ? "hold OK done" : NULL, "< >");
             if (A.deferred == D_PIN) { cv_gfx_center(110, 3, "Checking", WHITE); break; }
             uint64_t n = now();
             if (A.wait_until > n) {
@@ -353,7 +353,7 @@ static void draw(void)
                 }
             }
             if (A.pin_msg[0] != '\0') { cv_gfx_center(190, 1, A.pin_msg, RED); }
-            else if (A.purpose == CV_PIN_PURPOSE_SETUP_NEW || A.purpose == CV_PIN_PURPOSE_SETUP_CONFIRM) { cv_gfx_center(190, 1, "4 to 50 digits. OK adds a digit.", GREY); }
+            else if (A.purpose == CV_PIN_PURPOSE_SETUP_NEW || A.purpose == CV_PIN_PURPOSE_SETUP_CONFIRM) { cv_gfx_center(190, 1, "8 to 50 digits. OK adds a digit.", GREY); }
             break;
         }
         case S_HOME: {
@@ -811,7 +811,7 @@ static void hold(cv_key_t k, uint32_t ms)
     } else if (k == CV_KEY_OK) {
         switch (A.scr) {
             case S_PIN:
-                if (A.pin_len >= 4U && A.wait_until <= now()) { A.deferred = D_PIN; A.defer_ticks = 0U; }
+                if (A.pin_len >= CV_PIN_MIN_LEN && A.wait_until <= now()) { A.deferred = D_PIN; A.defer_ticks = 0U; }
                 break;
             case S_PASS: if (A.pass[0] != '\0') { A.fsm.last_activity_ms = now(); to(S_PASS_CHECK); } break;
             case S_PASS_CHECK: if (A.deferred == D_NONE) { A.deferred = D_PASS; A.defer_ticks = 0U; } break;

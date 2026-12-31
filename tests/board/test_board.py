@@ -23,7 +23,7 @@ def pin(b, code):
     assert b.screen.count('hold OK done'), 'PIN digits lost'; b.press(OK, 1700)
 def factory(b):
     b.want('Factory setup', 3000); b.press(OK, 3300); b.want('ColdVault', 60000)
-def create(b, code='1357'):
+def create(b, code='13571357'):
     b.want('New wallet'); b.press(OK); b.want('Your 24 words'); b.press(OK)
     words = []
     for i in range(24):
@@ -35,7 +35,7 @@ def create(b, code='1357'):
         q = b.texts[0]; b.press(OK); b.until(lambda: b.texts and b.texts[0] != q, 5000, 'next question')
     b.want('Choose a PIN'); pin(b, code); b.want('Repeat PIN'); pin(b, code); b.want('Wallet created', 120000); b.press(OK); b.want('Ready')
     return words
-def unlock(b, code='1357'): b.want('Enter PIN'); pin(b, code)
+def unlock(b, code='13571357'): b.want('Enter PIN'); pin(b, code)
 
 def t_first_day():
     b = new(fast_lcd=False)
@@ -79,13 +79,13 @@ def t_restart_and_lock(b):
     b.power_on(); b.usb.out.clear()
     unlock(b); b.want('Ready', 60000)
     b.press(R); b.press(OK); b.want('Enter PIN')
-    pin(b, '9753'); b.want('Wrong PIN. 7 tries left.', 60000)
+    pin(b, '97539753'); b.want('Wrong PIN. 7 tries left.', 60000)
     b.run(1500); unlock(b); b.want('Ready', 60000)
     assert vault != bytes(b.flash[0xF0000:0xF4000])
     print('   power cycle, unlock, lock, wrong PIN, unlock')
 
 def t_known_wallet_and_signing():
-    b = new(); factory(b); restore(b, ABANDON, '8642')
+    b = new(); factory(b); restore(b, ABANDON, '86428642')
     b.until(lambda: b.usb.mounted, 5000, 'USB to enumerate')
     assert b.usb.desc['8006000100001200'][8:12] == struct.pack('<HH', 0x1209, 0xC01D)
     c, r = b.ask(1); assert c == 0x8001 and r[0] == 2 and r[1] & 0x87 == 6 and r[3:6] == bytes(VER), (c, r)
@@ -168,7 +168,7 @@ def t_identity(b):
     bad = list(parts); bad[4] = bytes(1024); assert store(bad) and b.ask(0x13, cert)[0] == 0xFFFF, 'certified with a damaged SLH-DSA certificate'
     assert b.ask(0x14, b'\3' + parts[3])[0] == 0xFFFF, 'written over'
     for x in (b'', b'\10', b'\0' + parts[0][:-1], b'\7' + parts[0]): assert b.ask(0x14, x)[0] == 0xFFFF, x[:1]
-    assert store(parts[:3]); b.power_on(); unlock(b, '8642'); b.want('Ready', 60000); assert store(parts)       # interrupted, then from the start
+    assert store(parts[:3]); b.power_on(); unlock(b, '86428642'); b.want('Ready', 60000); assert store(parts)       # interrupted, then from the start
     c, m = b.ask(0x13, cert); assert c == 0x8013, (c, m)
     assert b''.join(b.ask(0x14, bytes([i]))[1] for i in range(8)) == slh; assert b.ask(0x14, b'\0' + parts[0])[0] == 0xFFFF, 'replaced after certification'
     assert b.ask(0x13, cert)[0] == 0xFFFF, 'certified twice'
@@ -181,50 +181,50 @@ def t_off(b):
     b.press(R, 2200); b.run(400); assert not b.lcd_on() and not b.usb_joined(), 'still on'
     b.press(OK, 1700); b.press(L, 1100); b.press(R, 600); b.run(200); assert not b.lcd_on(), 'a short press must not switch it on'
     b.press(R, 2300); b.want('Enter PIN', 5000); assert b.lcd_on() and b.usb_joined()
-    unlock(b, '8642'); b.want('Ready', 60000); print('   holding the right button switches off and on, and locks')
+    unlock(b, '86428642'); b.want('Ready', 60000); print('   holding the right button switches off and on, and locks')
 
 def t_dead_chip(b):
     b.press(R); b.press(OK); b.want('Enter PIN'); n = b.at.count; b.se.dead = True
-    pin(b, '8642'); b.want('Error', 60000); b.run(300)
+    pin(b, '86428642'); b.want('Error', 60000); b.run(300)
     assert b.at.count == n, 'a chip fault used up PIN tries'; b.power_on(); b.want('failed its check', 60000); b.se.dead = False
-    b.power_on(); pin(b, '8642'); b.want('Ready', 60000); print('   a dead SE050 is reported and costs no PIN try; the wallet opens once it answers')
+    b.power_on(); pin(b, '86428642'); b.want('Ready', 60000); print('   a dead SE050 is reported and costs no PIN try; the wallet opens once it answers')
 
 def t_eight_wrong(b):
     b.press(R); b.press(OK); u, s = [k for k, o in b.se.obj.items() if o['kind'] == 'pin'][0], [k for k, o in b.se.obj.items() if o['kind'] == 'file']; assert len(s) == 2
     b.want('Enter PIN')
     for i in range(8):
-        pin(b, '9191' if i % 2 else '2727')
+        pin(b, '91919191' if i % 2 else '27272727')
         if i < 7: b.want(f'{7 - i} tries left', 60000); b.run((1000 << i) + 300)
     b.want('Device erased', 60000)
     assert not any(k in b.se.obj for k in s), 'the secret or the encrypted seed is still in the SE050'
     assert u in b.se.obj and b.se.obj[u]['bad'] == 8, 'the PIN object must stay dead'
     assert bytes(b.flash[0xF0000:0xF4000]) == b'\xff' * 0x4000
-    b.press(OK, 1700); b.want('New wallet'); w = create(b, '7410')
+    b.press(OK, 1700); b.want('New wallet'); w = create(b, '74107410')
     assert len([o for o in b.se.obj.values() if o['kind'] == 'pin']) == 2, 'a new wallet must use a new PIN object'
     assert len([o for o in b.se.obj.values() if o['kind'] == 'file']) == 2, 'files left behind'
     print('   eight wrong PINs erase flash and chip; a new wallet gets a fresh PIN object')
 
 def t_mistakes_then_right():
     """Refused PINs, then the right one, without a restart in between."""
-    b = new(); factory(b); restore(b, ABANDON, '8642')
+    b = new(); factory(b); restore(b, ABANDON, '86428642')
     for _ in range(2):
         b.press(R); b.press(OK); b.want('Enter PIN')
         for i in range(5):
-            pin(b, '9191' if i % 2 else '2727'); b.want(f'{7 - i} tries left', 60000); b.run((1000 << i) + 300)
-        pin(b, '8642'); b.until(lambda: 'Ready' in b.screen or 'fault' in b.screen, 60000, 'answer')
+            pin(b, '91919191' if i % 2 else '27272727'); b.want(f'{7 - i} tries left', 60000); b.run((1000 << i) + 300)
+        pin(b, '86428642'); b.until(lambda: 'Ready' in b.screen or 'fault' in b.screen, 60000, 'answer')
         assert 'Ready' in b.screen, b.screen
         assert [o['bad'] for o in b.se.obj.values() if o['kind'] == 'pin'] == [0], 'the right PIN must give all tries back'
     print('   five wrong PINs, then the right one, twice without a restart: opens, all tries back')
 
 def t_flash_rollback():
     """Someone copies the flash back after every guess. The chip must still count."""
-    b = new(); factory(b); restore(b, ABANDON, '8642'); b.press(R); b.press(OK); b.want('Enter PIN')
+    b = new(); factory(b); restore(b, ABANDON, '86428642'); b.press(R); b.press(OK); b.want('Enter PIN')
     for i in range(8):
         saved = bytes(b.flash)
-        pin(b, '9191'); b.until(lambda: 'Wrong PIN' in b.screen or 'erased' in b.screen, 60000, 'answer')
+        pin(b, '91919191'); b.until(lambda: 'Wrong PIN' in b.screen or 'erased' in b.screen, 60000, 'answer')
         b.flash[:] = saved; b.at.count = 1; b.power_on(); b.want('Enter PIN'); b.run(300)
     b.run(130000 if 'Wait' in b.screen else 0)
-    pin(b, '8642'); b.until(lambda: 'tries left' in b.screen or 'erased' in b.screen or 'fault' in b.screen, 200000, 'answer')
+    pin(b, '86428642'); b.until(lambda: 'tries left' in b.screen or 'erased' in b.screen or 'fault' in b.screen, 200000, 'answer')
     assert 'Ready' not in b.screen
     print('   restoring flash and faking the counter does not buy extra tries:', b.screen.split(' | ')[-1])
 

@@ -191,7 +191,7 @@ func TestEverythingByBluetooth(t *testing.T) {
 	const addr, air = "127.0.0.1:47981", "127.0.0.1:47980"
 	p := newPerson(t, t.TempDir(), addr)
 	defer p.port.Unplug()
-	p.create("1357")
+	p.create("13571357")
 	n := &node{chainID: "0xaa36a7"}
 	r := newRelay(t, air)
 	s := service(t, "127.0.0.1:1", n) // no cable, ever
@@ -351,7 +351,7 @@ func TestEverythingByBluetooth(t *testing.T) {
 	}
 	p.want("Enter PIN")
 	until(t, "lock", func() bool { return len(s.State().Assets) == 0 })
-	p.pin("1357")
+	p.pin("13571357")
 	until(t, "unlock", func() bool { return online() && s.State().Assets[0].Address == me })
 
 	// Five drops in a row

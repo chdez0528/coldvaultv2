@@ -23,7 +23,7 @@ func TestMoreCoins(t *testing.T) {
 	const addr = "127.0.0.1:47993"
 	p := newPerson(t, t.TempDir(), addr)
 	defer p.port.Unplug()
-	p.restore(strings.Fields(strings.Repeat("abandon ", 11)+"about"), "1357")
+	p.restore(strings.Fields(strings.Repeat("abandon ", 11)+"about"), "13571357")
 	d, err := device.Open(addr)
 	if err != nil {
 		t.Fatal(err)

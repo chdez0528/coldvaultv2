@@ -466,33 +466,33 @@ static void test_pin_vault(void)
     cv_secret_t master, opened;
     randombytes_buf(&master, sizeof(master));
 
-    CHECK(cv_vault_provision("123456", 6U, &master) == CV_VAULT_OK);
+    CHECK(cv_vault_provision("12345678", 8U, &master) == CV_VAULT_OK);
     CHECK(cv_vault_is_provisioned());
 
     /* Valid unlock */
     uint32_t rem = 0U, backoff = 0U;
-    CHECK(cv_vault_unlock("123456", 6U, &opened, &rem, &backoff) == CV_VAULT_OK);
+    CHECK(cv_vault_unlock("12345678", 8U, &opened, &rem, &backoff) == CV_VAULT_OK);
     CHECK(memcmp(&master, &opened, sizeof(master)) == 0);
     CHECK(rem == CV_PIN_MAX_ATTEMPTS && backoff == 0U);
     CHECK(g_mock_counter == 101U); /* Counter incremented even on valid unlock */
 
     /* Wrong PIN #1 -> 1000 ms backoff */
-    CHECK(cv_vault_unlock("000000", 6U, &opened, &rem, &backoff) == CV_VAULT_ERR_WRONG_PIN);
+    CHECK(cv_vault_unlock("00000000", 8U, &opened, &rem, &backoff) == CV_VAULT_ERR_WRONG_PIN);
     CHECK(rem == 7U && backoff == 1000U);
 
     /* Immediate retry blocked by backoff */
-    CHECK(cv_vault_unlock("123456", 6U, &opened, &rem, &backoff) == CV_VAULT_ERR_BACKOFF_ACTIVE);
+    CHECK(cv_vault_unlock("12345678", 8U, &opened, &rem, &backoff) == CV_VAULT_ERR_BACKOFF_ACTIVE);
 
     /* Simulate reboot (cv_vault_init resets RAM backoff, uptime resets to 100 ms):
      * Reboot backoff MUST still block until >= 1000 ms! */
     g_mock_time_ms = 100U;
     CHECK(cv_vault_init(&hal) == CV_VAULT_OK);
-    CHECK(cv_vault_unlock("123456", 6U, &opened, &rem, &backoff) == CV_VAULT_ERR_BACKOFF_ACTIVE);
+    CHECK(cv_vault_unlock("12345678", 8U, &opened, &rem, &backoff) == CV_VAULT_ERR_BACKOFF_ACTIVE);
 
     /* Fail 7 more times (total 8) -> automatic cryptographic wipe */
     for (uint32_t attempt = 2U; attempt <= 8U; attempt++) {
         g_mock_time_ms += 120000U;
-        cv_vault_err_t rc = cv_vault_unlock("999999", 6U, &opened, &rem, &backoff);
+        cv_vault_err_t rc = cv_vault_unlock("99999999", 8U, &opened, &rem, &backoff);
         if (attempt < 8U) {
             CHECK(rc == CV_VAULT_ERR_WRONG_PIN);
             CHECK(rem == CV_PIN_MAX_ATTEMPTS - attempt);
@@ -507,10 +507,10 @@ static void test_pin_vault(void)
     /* Power-cut-after-8th-increment attack: hardware counter jumps +8 externally */
     g_mock_se_wiped = false;
     g_mock_time_ms = 500000U;
-    CHECK(cv_vault_provision("654321", 6U, &master) == CV_VAULT_OK);
+    CHECK(cv_vault_provision("65432110", 8U, &master) == CV_VAULT_OK);
     g_mock_counter += 8U;
     /* Even with the CORRECT PIN, pre-check MUST wipe immediately! */
-    CHECK(cv_vault_unlock("654321", 6U, &opened, &rem, &backoff) == CV_VAULT_ERR_WIPED);
+    CHECK(cv_vault_unlock("65432110", 8U, &opened, &rem, &backoff) == CV_VAULT_ERR_WIPED);
     CHECK(!cv_vault_is_provisioned() && g_mock_se_wiped);
 
     cv_secure_zeroize(&master, sizeof(master));
@@ -836,18 +836,18 @@ static void test_interactive_setup_and_blind_pin(void)
     CHECK(strstr(pin_scr.title, "Set New PIN") != NULL);
 
     uint8_t tap_pos[8];
-    find_pin_positions(&m, "4920", tap_pos);
+    find_pin_positions(&m, "49204920", tap_pos);
     char decoded[16];
-    CHECK(cv_pin_matrix_decode(&m, tap_pos, 4U, decoded, sizeof(decoded)));
-    CHECK(strcmp(decoded, "4920") == 0);
+    CHECK(cv_pin_matrix_decode(&m, tap_pos, 8U, decoded, sizeof(decoded)));
+    CHECK(strcmp(decoded, "49204920") == 0);
     /* Matrix MUST be zeroized immediately after decode */
     CHECK(!m.active && is_all_zero(&m, sizeof(m)));
     cv_memzero(decoded, sizeof(decoded));
 
-    /* Reject <4 or >50 digits and still wipe matrix */
+    /* Reject <8 or >50 digits and still wipe matrix */
     CHECK(cv_pin_matrix_generate(&m, CV_PIN_PURPOSE_UNLOCK, &trng));
-    uint8_t too_short[3] = { 0U, 1U, 2U };
-    CHECK(!cv_pin_matrix_decode(&m, too_short, 3U, decoded, sizeof(decoded)));
+    uint8_t too_short[7] = { 0U, 1U, 2U, 3U, 4U, 5U, 6U };
+    CHECK(!cv_pin_matrix_decode(&m, too_short, 7U, decoded, sizeof(decoded)));
     CHECK(!m.active && is_all_zero(&m, sizeof(m)));
 
     CHECK(cv_pin_matrix_generate(&m, CV_PIN_PURPOSE_UNLOCK, &trng));
@@ -941,26 +941,26 @@ static void test_interactive_setup_and_blind_pin(void)
     /* Step 4: Blind PIN setup — test mismatch first, then valid 6-digit PIN */
     uint8_t first_digits[10];
     memcpy(first_digits, fsm.pin_matrix.digits, 10U);
-    find_pin_positions(&fsm.pin_matrix, "246810", tap_pos);
-    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_SETUP_NEW, tap_pos, 6U,
+    find_pin_positions(&fsm.pin_matrix, "24681024", tap_pos);
+    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_SETUP_NEW, tap_pos, 8U,
                                    &trng, g_mock_time_ms, NULL, NULL) == CV_VAULT_OK);
     CHECK(fsm.pin_matrix.active && fsm.pin_matrix.purpose == CV_PIN_PURPOSE_SETUP_CONFIRM);
 
     /* Submit mismatching confirmation PIN -> rejected, resets to SETUP_NEW */
-    find_pin_positions(&fsm.pin_matrix, "111111", tap_pos);
-    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_SETUP_CONFIRM, tap_pos, 6U,
+    find_pin_positions(&fsm.pin_matrix, "11111111", tap_pos);
+    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_SETUP_CONFIRM, tap_pos, 8U,
                                    &trng, g_mock_time_ms, NULL, NULL) == CV_VAULT_ERR_WRONG_PIN);
     CHECK(is_all_zero(fsm.pending_pin, sizeof(fsm.pending_pin)));
     CHECK(fsm.pin_matrix.active && fsm.pin_matrix.purpose == CV_PIN_PURPOSE_SETUP_NEW);
 
-    /* Now submit matching 4-digit PIN "7391" twice */
-    find_pin_positions(&fsm.pin_matrix, "7391", tap_pos);
-    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_SETUP_NEW, tap_pos, 4U,
+    /* Now submit matching PIN "73917391" twice */
+    find_pin_positions(&fsm.pin_matrix, "73917391", tap_pos);
+    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_SETUP_NEW, tap_pos, 8U,
                                    &trng, g_mock_time_ms, NULL, NULL) == CV_VAULT_OK);
     CHECK(fsm.pin_matrix.active && fsm.pin_matrix.purpose == CV_PIN_PURPOSE_SETUP_CONFIRM);
 
-    find_pin_positions(&fsm.pin_matrix, "7391", tap_pos);
-    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_SETUP_CONFIRM, tap_pos, 4U,
+    find_pin_positions(&fsm.pin_matrix, "73917391", tap_pos);
+    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_SETUP_CONFIRM, tap_pos, 8U,
                                    &trng, g_mock_time_ms, NULL, NULL) == CV_VAULT_OK);
 
     /* Wallet is now provisioned, unlocked, ready, and ALL onboarding secrets are wiped! */
@@ -976,18 +976,18 @@ static void test_interactive_setup_and_blind_pin(void)
 
     /* Wrong blind PIN increments counter and triggers backoff */
     CHECK(cv_fsm_pin_matrix_start(&fsm, CV_PIN_PURPOSE_UNLOCK, &trng));
-    find_pin_positions(&fsm.pin_matrix, "0000", tap_pos);
+    find_pin_positions(&fsm.pin_matrix, "00000000", tap_pos);
     uint32_t rem = 0U, backoff = 0U;
-    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_UNLOCK, tap_pos, 4U,
+    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_UNLOCK, tap_pos, 8U,
                                    &trng, g_mock_time_ms, &rem, &backoff) == CV_VAULT_ERR_WRONG_PIN);
     CHECK(rem == CV_PIN_MAX_ATTEMPTS - 1U && backoff > 0U);
     CHECK(fsm.state == CV_STATE_LOCKED && is_all_zero(&fsm.pin_matrix, sizeof(fsm.pin_matrix)));
 
-    /* Advance past backoff, generate fresh blind matrix, unlock with "7391" */
+    /* Advance past backoff, generate fresh blind matrix, unlock with "73917391" */
     g_mock_time_ms += backoff + 1000U;
     CHECK(cv_fsm_pin_matrix_start(&fsm, CV_PIN_PURPOSE_UNLOCK, &trng));
-    find_pin_positions(&fsm.pin_matrix, "7391", tap_pos);
-    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_UNLOCK, tap_pos, 4U,
+    find_pin_positions(&fsm.pin_matrix, "73917391", tap_pos);
+    CHECK(cv_fsm_pin_matrix_submit(&fsm, CV_PIN_PURPOSE_UNLOCK, tap_pos, 8U,
                                    &trng, g_mock_time_ms, &rem, &backoff) == CV_VAULT_OK);
     CHECK(cv_fsm_is_wallet_ready(&fsm) && fsm.state == CV_STATE_IDLE);
     CHECK(is_all_zero(&fsm.pin_matrix, sizeof(fsm.pin_matrix)));
@@ -1215,35 +1215,35 @@ static void test_audit_v1(void)
     g_mock_time_ms = 1000000U;
     CHECK(cv_vault_init(&h) == CV_VAULT_OK);
     CHECK(cv_vault_status() == CV_VAULT_ERR_NOT_PROVISIONED);
-    CHECK(cv_vault_provision("8302", 4U, &seed) == CV_VAULT_OK);
-    CHECK(cv_vault_unlock("8302", 4U, &out, &rem, &wait) == CV_VAULT_OK && memcmp(&seed, &out, sizeof(seed)) == 0);
+    CHECK(cv_vault_provision("83028302", 8U, &seed) == CV_VAULT_OK);
+    CHECK(cv_vault_unlock("83028302", 8U, &out, &rem, &wait) == CV_VAULT_OK && memcmp(&seed, &out, sizeof(seed)) == 0);
 
     /* A dead chip is reported and costs nothing, however often the right PIN is entered */
     uint32_t c0 = 0U, c1 = 0U;
     (void)mock_counter_read(&c0);
     g_chip_dead = -1;
-    for (int i = 0; i < 20; i++) { CHECK(cv_vault_unlock("8302", 4U, &out, &rem, &wait) == CV_VAULT_ERR_SE_FAIL); }
+    for (int i = 0; i < 20; i++) { CHECK(cv_vault_unlock("83028302", 8U, &out, &rem, &wait) == CV_VAULT_ERR_SE_FAIL); }
     g_chip_dead = 0;
     (void)mock_counter_read(&c1);
     CHECK(c0 == c1);
-    CHECK(cv_vault_unlock("8302", 4U, &out, &rem, &wait) == CV_VAULT_OK);
+    CHECK(cv_vault_unlock("83028302", 8U, &out, &rem, &wait) == CV_VAULT_OK);
 
     /* The chip refusing a PIN is a wrong PIN, not a chip fault */
-    CHECK(cv_vault_unlock("8303", 4U, &out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN && rem == 7U && wait == 1000U);
+    CHECK(cv_vault_unlock("83038303", 8U, &out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN && rem == 7U && wait == 1000U);
 
     /* Someone who can rewrite flash resets our count; the chip must still stop them */
     cv_vault_record_t good;
     CHECK(cv_vault_wipe() == CV_VAULT_OK);
-    CHECK(cv_vault_provision("8302", 4U, &seed) == CV_VAULT_OK);
+    CHECK(cv_vault_provision("83028302", 8U, &seed) == CV_VAULT_OK);
     memcpy(&good, g_mock_nvs_blob, sizeof(good));
     for (unsigned i = 0U; i < 8U; i++) {
         g_mock_time_ms += 200000U;
-        CHECK(cv_vault_unlock("8303", 4U, &out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN);
+        CHECK(cv_vault_unlock("83038303", 8U, &out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN);
         good.counter_baseline = g_mock_counter;
         memcpy(g_mock_nvs_blob, &good, sizeof(good));
     }
     g_mock_time_ms += 200000U;
-    CHECK(cv_vault_unlock("8302", 4U, &out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN);
+    CHECK(cv_vault_unlock("83028302", 8U, &out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN);
 
     /* A damaged record is not an empty device */
     g_mock_nvs_blob[0] ^= 0xFFU;
@@ -1252,9 +1252,9 @@ static void test_audit_v1(void)
     /* An erase that did not finish must not be reported as done */
     h.se_wipe_slots = wipe_fails;
     CHECK(cv_vault_init(&h) == CV_VAULT_OK);
-    CHECK(cv_vault_provision("8302", 4U, &seed) == CV_VAULT_OK);
+    CHECK(cv_vault_provision("83028302", 8U, &seed) == CV_VAULT_OK);
     g_mock_counter += 8U;
-    CHECK(cv_vault_unlock("8302", 4U, &out, &rem, &wait) == CV_VAULT_ERR_WIPE_FAIL);
+    CHECK(cv_vault_unlock("83028302", 8U, &out, &rem, &wait) == CV_VAULT_ERR_WIPE_FAIL);
 
     /* Approvals one unit short of "everything" need the same warning */
     const cv_coin_adapter_t *eth = cv_coin_find_by_id(CV_COIN_ID_ETH);
@@ -1357,10 +1357,10 @@ static void test_v14(void)
 
     /* A new wallet, then the published "TREZOR" test seed behind a passphrase */
     sec.entropy_len = (uint8_t)cv_bip39_entropy(ABANDON, sec.entropy);
-    CHECK(cv_vault_provision("8302", 4U, &sec) == CV_VAULT_OK && g_mock_nvs_len == sizeof(cv_vault_record_t));
+    CHECK(cv_vault_provision("83028302", 8U, &sec) == CV_VAULT_OK && g_mock_nvs_len == sizeof(cv_vault_record_t));
     g_mock_time_ms += 200000U;
     CHECK(memcmp(g_seen_se, g_seen_at, 32U) != 0 && !is_all_zero(g_seen_at, 32U));       /* the ATECC608B never gets the PIN key */
-    CHECK(enter_pin(&fsm, &trng, "8302") == CV_VAULT_OK && cv_fsm_can_use_passphrase(&fsm));
+    CHECK(enter_pin(&fsm, &trng, "83028302") == CV_VAULT_OK && cv_fsm_can_use_passphrase(&fsm));
     CHECK(memcmp(g_seen_se, g_seen_at, 32U) != 0 && !is_all_zero(g_seen_at, 32U));
     snprintf(pass, sizeof(pass), "TREZOR");
     CHECK(cv_fsm_open_passphrase(&fsm, pass, sizeof(pass), code, g_mock_time_ms) && fsm.hidden && is_all_zero(pass, sizeof(pass)));
@@ -1371,35 +1371,35 @@ static void test_v14(void)
     CHECK(!cv_fsm_open_passphrase(&fsm, pass, sizeof(pass), code2, g_mock_time_ms));       /* not from inside another */
     /* Locking goes back to the normal wallet; the same text gives the same code, another text another */
     cv_fsm_lock_and_wipe_ram(&fsm);
-    CHECK(!fsm.hidden && enter_pin(&fsm, &trng, "8302") == CV_VAULT_OK);
+    CHECK(!fsm.hidden && enter_pin(&fsm, &trng, "83028302") == CV_VAULT_OK);
     CHECK(cv_session_open(&fsm.session, &back) && memcmp(back.seed, sec.seed, 64U) == 0);
     snprintf(pass, sizeof(pass), "TREZOR");
     CHECK(cv_fsm_open_passphrase(&fsm, pass, sizeof(pass), code2, g_mock_time_ms) && memcmp(code, code2, 4U) == 0);
     cv_fsm_lock_and_wipe_ram(&fsm);
-    CHECK(enter_pin(&fsm, &trng, "8302") == CV_VAULT_OK);
+    CHECK(enter_pin(&fsm, &trng, "83028302") == CV_VAULT_OK);
     snprintf(pass, sizeof(pass), "Trezor");
     CHECK(cv_fsm_open_passphrase(&fsm, pass, sizeof(pass), code2, g_mock_time_ms) && memcmp(code, code2, 4U) != 0);
 
     /* Changing the PIN: not from a passphrase wallet, not without the current one; a wrong one locks */
     CHECK(!cv_fsm_pin_matrix_start(&fsm, CV_PIN_PURPOSE_CHANGE_VERIFY, &trng) && !cv_fsm_pin_matrix_start(&fsm, CV_PIN_PURPOSE_SETUP_NEW, &trng));
     cv_fsm_lock_and_wipe_ram(&fsm);
-    CHECK(enter_pin(&fsm, &trng, "8302") == CV_VAULT_OK);
+    CHECK(enter_pin(&fsm, &trng, "83028302") == CV_VAULT_OK);
     CHECK(!cv_fsm_pin_matrix_start(&fsm, CV_PIN_PURPOSE_SETUP_NEW, &trng));
     g_mock_time_ms += 200000U;
-    CHECK(give_pin(&fsm, &trng, CV_PIN_PURPOSE_CHANGE_VERIFY, "8303") == CV_VAULT_ERR_WRONG_PIN && fsm.state == CV_STATE_LOCKED && !fsm.seed_loaded);
+    CHECK(give_pin(&fsm, &trng, CV_PIN_PURPOSE_CHANGE_VERIFY, "83038303") == CV_VAULT_ERR_WRONG_PIN && fsm.state == CV_STATE_LOCKED && !fsm.seed_loaded);
     g_mock_time_ms += 200000U;
-    CHECK(enter_pin(&fsm, &trng, "8302") == CV_VAULT_OK);
-    CHECK(give_pin(&fsm, &trng, CV_PIN_PURPOSE_CHANGE_VERIFY, "8302") == CV_VAULT_OK && fsm.changing_pin);
+    CHECK(enter_pin(&fsm, &trng, "83028302") == CV_VAULT_OK);
+    CHECK(give_pin(&fsm, &trng, CV_PIN_PURPOSE_CHANGE_VERIFY, "83028302") == CV_VAULT_OK && fsm.changing_pin);
     cv_fsm_change_pin_cancel(&fsm);
     CHECK(!cv_fsm_pin_matrix_start(&fsm, CV_PIN_PURPOSE_SETUP_NEW, &trng));
-    CHECK(give_pin(&fsm, &trng, CV_PIN_PURPOSE_CHANGE_VERIFY, "8302") == CV_VAULT_OK);
+    CHECK(give_pin(&fsm, &trng, CV_PIN_PURPOSE_CHANGE_VERIFY, "83028302") == CV_VAULT_OK);
     CHECK(give_pin(&fsm, &trng, CV_PIN_PURPOSE_SETUP_NEW, "50917326") == CV_VAULT_OK);
     CHECK(give_pin(&fsm, NULL, CV_PIN_PURPOSE_SETUP_CONFIRM, "50917327") == CV_VAULT_ERR_WRONG_PIN && fsm.changing_pin);
     CHECK(give_pin(&fsm, &trng, CV_PIN_PURPOSE_SETUP_NEW, "50917326") == CV_VAULT_OK);
     CHECK(give_pin(&fsm, NULL, CV_PIN_PURPOSE_SETUP_CONFIRM, "50917326") == CV_VAULT_OK && !fsm.changing_pin && fsm.pending_pin_len == 0U);
     CHECK(fsm.state == CV_STATE_IDLE && cv_session_open(&fsm.session, &back) && memcmp(back.seed, sec.seed, 64U) == 0);
     cv_fsm_lock_and_wipe_ram(&fsm);
-    CHECK(enter_pin(&fsm, &trng, "8302") == CV_VAULT_ERR_WRONG_PIN);
+    CHECK(enter_pin(&fsm, &trng, "83028302") == CV_VAULT_ERR_WRONG_PIN);
     g_mock_time_ms += 200000U;
     CHECK(enter_pin(&fsm, &trng, "50917326") == CV_VAULT_OK && cv_session_open(&fsm.session, &back) && memcmp(&back, &sec, sizeof(sec)) == 0);
 

@@ -14,7 +14,7 @@ func TestBluetooth(t *testing.T) {
 	const addr, air = "127.0.0.1:47985", "127.0.0.1:47984"
 	p := newPerson(t, t.TempDir(), addr)
 	defer p.port.Unplug()
-	p.create("1357")
+	p.create("13571357")
 	n := &node{chainID: "0xaa36a7"}
 	s := service(t, addr, n)
 	cable := true
@@ -109,7 +109,7 @@ func TestBluetooth(t *testing.T) {
 	until(t, "switching off", func() bool { return !s.State().Connected })
 	p.hold(right, 2200)
 	p.want("Enter PIN")
-	p.pin("1357")
+	p.pin("13571357")
 	menu(0)
 	until(t, "reconnection", func() bool { x := s.State(); return x.Wireless && len(x.Assets) == 4 })
 

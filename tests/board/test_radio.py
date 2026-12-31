@@ -56,7 +56,7 @@ def refused(f):
     return False
 def menu(b, n): b.want('Ready'); [b.press(R) for _ in range(n)]; b.press(OK)
 
-b = new(); factory(b); restore(b, ABANDON, '8642')
+b = new(); factory(b); restore(b, ABANDON, '86428642')
 assert b.pins.get(('A', 1)) == 0, 'the radio must be off until asked for'
 menu(b, 2); b.want('Off'); b.press(OK); b.want('Preparing, keep the power on', 8000); t0 = b.ms_total
 b.want('On, not connected', 900000)
@@ -96,6 +96,6 @@ b.press(L, 1100); b.want('Ready'); menu(b, 2); b.press(R); b.press(OK); b.want('
 b.press(L, 1100); b.want('Ready')
 flash, ram = bytes(b.flash), None
 b.nrf.connect(); a.resume(); assert a.ask(1)[0] == 0x8001; b.press(R, 2200); b.run(300); assert b.pins['A', 1] == 0 and not b.nrf.power; print('switching off cuts the radio\'s power')
-b.press(R, 2300); unlock(b, '8642'); menu(b, 2); b.want('Off'); b.press(OK); b.want('On, not connected', 8000); assert b.nrf.loads == 1; b.nrf.connect(); a.resume(); assert a.ask(1)[1][1] & 4; print('pairing survives, the program is not loaded again')
+b.press(R, 2300); unlock(b, '86428642'); menu(b, 2); b.want('Off'); b.press(OK); b.want('On, not connected', 8000); assert b.nrf.loads == 1; b.nrf.connect(); a.resume(); assert a.ask(1)[1][1] & 4; print('pairing survives, the program is not loaded again')
 b.press(R); b.press(R); b.press(OK); b.want('Forget all?'); b.press(OK, 1700); b.want('Paired apps: 0'); b.run(200); b.nrf.connect() if b.nrf.state == 1 else None; assert refused(a.resume); print('forgotten apps cannot come back')
 b.press(OK) if 'Turn on' not in b.screen else None; b.want('Off'); b.nrf.switch = False; b.press(OK); b.want('Slide the Bluetooth switch on', 20000); assert b.pins['A', 1] == 0; print('switch on the board off: the screen says so')

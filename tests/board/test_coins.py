@@ -7,7 +7,7 @@ jobs, prevs = {}, []
 for l in lines:
     if l[0] == 'prev': prevs.append((int(l[1]), bytes.fromhex(l[2]))); continue
     jobs[int(l[0])] = (l, prevs); prevs = []                               # the last payment of each coin
-b = new(); factory(b); restore(b, ABANDON, '8642'); b.until(lambda: b.usb.mounted, 5000, 'USB'); n = 0
+b = new(); factory(b); restore(b, ABANDON, '86428642'); b.until(lambda: b.usb.mounted, 5000, 'USB'); n = 0
 for coin in sorted(jobs)[part - 1::parts]:
     (_, path, addr, req, sig, pay, *text), pv = jobs[coin]
     p = [int(x) for x in path.split('/')]; id = struct.pack('>H', coin); req = bytes.fromhex(req)
