@@ -3,6 +3,7 @@
 //	coldvault-sign keygen <private key file> <release_key.c>
 //	coldvault-sign sign <private key file | dev> <code.bin> <major.minor.patch> <floor> <out.cvf>
 //	coldvault-sign check <release_key.c | dev> <file.cvf>
+//	coldvault-sign compare <release_key.c | dev> <released file> <boot.bin> <code.bin> <major.minor.patch>
 //	coldvault-sign pack <boot.bin> <file.cvf> <factory.bin>
 //	coldvault-sign genuine-key <private key file> <genuine_key.c> <maker.pub>
 //	coldvault-sign certify <private key file | dev>     (device connected by USB)
@@ -33,6 +34,8 @@ const (
 	magic  = 0x31465643
 	hw     = 0x35385543
 	slot   = 0xE0000
+
+	bootSize = 0x10000 // the bootloader's place in a factory file
 )
 
 // The development key is public on purpose. A release bootloader refuses it.
@@ -133,6 +136,124 @@ func certify(f string) error {
 	return nil
 }
 
+// image is a signed firmware file, with the signature still empty.
+func image(code []byte, v, floor uint32) ([]byte, error) {
+	for len(code)%16 != 0 {
+		code = append(code, 0xFF)
+	}
+	if len(code) < 1024 || len(code) > slot-header {
+		return nil, errors.New("the image does not fit")
+	}
+	h := make([]byte, header)
+	for i, x := range []uint32{magic, header, hw, v, floor, uint32(len(code))} {
+		binary.LittleEndian.PutUint32(h[4*i:], x)
+	}
+	d := sha256.Sum256(code)
+	copy(h[24:], d[:])
+	return append(h, code...), nil
+}
+
+func padBoot(boot []byte) ([]byte, error) {
+	if len(boot) > bootSize {
+		return nil, errors.New("the bootloader is too big")
+	}
+	return append(boot, bytes.Repeat([]byte{0xFF}, bootSize-len(boot))...), nil
+}
+
+func public(f string) (ed25519.PublicKey, error) {
+	if f == "dev" {
+		return devKey().Public().(ed25519.PublicKey), nil
+	}
+	c, err := os.ReadFile(f)
+	if err != nil {
+		return nil, err
+	}
+	var pub []byte
+	for _, m := range regexp.MustCompile(`0x([0-9a-f]{2}),`).FindAllSubmatch(c, -1) {
+		x, _ := hex.DecodeString(string(m[1]))
+		pub = append(pub, x...)
+	}
+	if len(pub) != 32 {
+		return nil, errors.New("no key in " + f)
+	}
+	return pub, nil
+}
+
+// released reads a firmware file and checks its signature. A factory file holds
+// the bootloader in front, which comes back on its own; it has no signature.
+func released(key, f string) (boot, img []byte, err error) {
+	pub, err := public(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return nil, nil, err
+	}
+	is := func(b []byte) bool { return len(b) > header && binary.LittleEndian.Uint32(b) == magic }
+	if !is(b) && len(b) > bootSize && is(b[bootSize:]) {
+		boot, b = b[:bootSize], b[bootSize:]
+	}
+	if !is(b) {
+		return nil, nil, errors.New("not a ColdVault firmware file")
+	}
+	if int(binary.LittleEndian.Uint32(b[20:])) != len(b)-header {
+		return nil, nil, errors.New("wrong size")
+	}
+	d := sha256.Sum256(b[header:])
+	if !ed25519.Verify(pub, b[:signed], b[signed:header]) || !bytes.Equal(d[:], b[24:56]) {
+		return nil, nil, errors.New("BAD signature")
+	}
+	return boot, b, nil
+}
+
+// compare says whether a released file is what this source builds. Only the
+// signature and the oldest version it still allows can differ from the build.
+func compare(key, file, bootFile, codeFile, ver string) error {
+	boot, img, err := released(key, file)
+	if err != nil {
+		return err
+	}
+	v, err := version(ver)
+	if err != nil {
+		return err
+	}
+	if x := binary.LittleEndian.Uint32(img[12:]); x != v {
+		return fmt.Errorf("the file is version %d.%d.%d, this source is %s: check out the source of that version", x>>16, x>>8&255, x&255, ver)
+	}
+	code, err := os.ReadFile(codeFile)
+	if err != nil {
+		return err
+	}
+	floor := binary.LittleEndian.Uint32(img[16:])
+	want, err := image(code, v, floor)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(want[:signed], img[:signed]) || !bytes.Equal(want[header:], img[header:]) {
+		return errors.New("DIFFERENT: the app in this file is not what this source builds")
+	}
+	what := "app"
+	if boot != nil {
+		b, err := os.ReadFile(bootFile)
+		if err != nil {
+			return err
+		}
+		if b, err = padBoot(b); err != nil {
+			return err
+		}
+		if !bytes.Equal(b, boot) {
+			return errors.New("DIFFERENT: the bootloader in this file is not what this source builds")
+		}
+		what = "bootloader and app"
+	}
+	if key == "dev" {
+		fmt.Println("This is a development build, signed with the public key. Never for real money.")
+	}
+	fmt.Printf("MATCH: the %s, version %s, are exactly what this source builds. Good signature. Refuses versions before %d.%d.%d.\n", what, ver, floor>>16, floor>>8&255, floor&255)
+	return nil
+}
+
 func run(a []string) error {
 	switch {
 	case len(a) == 3 && a[0] == "keygen", len(a) == 4 && a[0] == "genuine-key":
@@ -184,20 +305,14 @@ func run(a []string) error {
 		if fl > v {
 			return errors.New("the floor is above the version")
 		}
-		for len(code)%16 != 0 {
-			code = append(code, 0xFF)
+		img, err := image(code, v, fl)
+		if err != nil {
+			return err
 		}
-		if len(code) < 1024 || len(code) > slot-header {
-			return errors.New("the image does not fit")
-		}
-		h := make([]byte, header)
-		for i, x := range []uint32{magic, header, hw, v, fl, uint32(len(code))} {
-			binary.LittleEndian.PutUint32(h[4*i:], x)
-		}
-		d := sha256.Sum256(code)
-		copy(h[24:], d[:])
-		copy(h[signed:], ed25519.Sign(k, h[:signed]))
-		return os.WriteFile(a[5], append(h, code...), 0o644)
+		copy(img[signed:], ed25519.Sign(k, img[:signed]))
+		return os.WriteFile(a[5], img, 0o644)
+	case len(a) == 6 && a[0] == "compare":
+		return compare(a[1], a[2], a[3], a[4], a[5])
 	case len(a) == 4 && a[0] == "pack": // first programming of a blank board
 		boot, err := os.ReadFile(a[1])
 		if err != nil {
@@ -207,42 +322,19 @@ func run(a []string) error {
 		if err != nil {
 			return err
 		}
-		if len(boot) > 0x10000 {
-			return errors.New("the bootloader is too big")
-		}
-		b := append(boot, bytes.Repeat([]byte{0xFF}, 0x10000-len(boot))...)
-		return os.WriteFile(a[3], append(b, img...), 0o644)
-	case len(a) == 3 && a[0] == "check":
-		pub := []byte(devKey().Public().(ed25519.PublicKey))
-		if a[1] != "dev" {
-			c, err := os.ReadFile(a[1])
-			if err != nil {
-				return err
-			}
-			pub = nil
-			for _, m := range regexp.MustCompile(`0x([0-9a-f]{2}),`).FindAllSubmatch(c, -1) {
-				x, _ := hex.DecodeString(string(m[1]))
-				pub = append(pub, x...)
-			}
-			if len(pub) != 32 {
-				return errors.New("no key in " + a[1])
-			}
-		}
-		b, err := os.ReadFile(a[2])
-		if err != nil {
+		if boot, err = padBoot(boot); err != nil {
 			return err
 		}
-		if len(b) <= header || int(binary.LittleEndian.Uint32(b[20:])) != len(b)-header {
-			return errors.New("wrong size")
-		}
-		d := sha256.Sum256(b[header:])
-		if !ed25519.Verify(pub, b[:signed], b[signed:header]) || !bytes.Equal(d[:], b[24:56]) {
-			return errors.New("BAD signature")
+		return os.WriteFile(a[3], append(boot, img...), 0o644)
+	case len(a) == 3 && a[0] == "check":
+		_, b, err := released(a[1], a[2])
+		if err != nil {
+			return err
 		}
 		fmt.Printf("good signature, version %d.%d.%d\n", b[14], b[13], b[12])
 		return nil
 	}
-	return errors.New("usage: coldvault-sign keygen <private> <release_key.c> | sign <private|dev> <code.bin> <version> <floor> <out.cvf> | check <release_key.c|dev> <file.cvf> | pack <boot.bin> <file.cvf> <factory.bin> | genuine-key <private> <genuine_key.c> <maker.pub> | certify <private|dev>")
+	return errors.New("usage: coldvault-sign keygen <private> <release_key.c> | sign <private|dev> <code.bin> <version> <floor> <out.cvf> | check <release_key.c|dev> <file.cvf> | compare <release_key.c|dev> <released file> <boot.bin> <code.bin> <version> | pack <boot.bin> <file.cvf> <factory.bin> | genuine-key <private> <genuine_key.c> <maker.pub> | certify <private|dev>")
 }
 
 func main() {

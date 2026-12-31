@@ -1,6 +1,19 @@
 #!/bin/sh
 # Builds the pinned host-test libraries into build/libs.
+#   scripts/get-libs.sh verify <dir>    only checks that <dir> holds the exact sources
 set -e
+exact() { # a tag can be moved, a commit cannot
+  while read -r d c; do
+    [ "$(git -C "$1/$d" rev-parse HEAD 2>/dev/null)" = "$c" ] && [ -z "$(git -C "$1/$d" status --porcelain --untracked-files=no --ignore-submodules=none)" ] || { echo "$1/$d is not the expected source. Delete it and run scripts/get-libs.sh."; exit 1; }
+  done <<X
+mbedtls 107ea89daaefb9867ea9121002fbbdf926780e98
+secp256k1 0cdc758a56360bf58a851fe91085a327ec97685a
+libsodium 9511c982fb1d046470a8b42aa36556cdb7da15de
+NimBLE-Arduino 34780eba02c4541c94c57ea6bf7100a0a218b752
+n-able-Arduino fa888f0b6dd3036fa2f415917bcdb8c209471388
+X
+}
+if [ "$1" = verify ]; then exact "$2"; exit; fi
 D="$(cd "$(dirname "$0")/.." && pwd)/build"; P="$D/libs"; mkdir -p "$D/src" "$P"; cd "$D/src"
 get() { [ -d "$3" ] || git clone -q --depth 1 --branch "$2" "https://github.com/$1" "$3"; }
 get Mbed-TLS/mbedtls v3.6.2 mbedtls
@@ -13,3 +26,4 @@ get jedisct1/libsodium 1.0.20-RELEASE libsodium
 pin() { [ -d "$3" ] || { git init -q "$3" && git -C "$3" fetch -q --depth 1 "https://github.com/$1" "$2" && git -C "$3" checkout -q FETCH_HEAD; }; }
 pin h2zero/NimBLE-Arduino 34780eba02c4541c94c57ea6bf7100a0a218b752 NimBLE-Arduino
 pin h2zero/n-able-Arduino fa888f0b6dd3036fa2f415917bcdb8c209471388 n-able-Arduino
+exact .

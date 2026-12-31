@@ -1,5 +1,6 @@
 # make              development firmware: public key, never locks the chip
 # make release KEY=<your private key file>    customer firmware
+# make check FILE=<released .cvf or factory file>    does it match this source?
 # make test         wallet core under ASan and UBSan
 # make fuzz         hostile USB input for two minutes
 # make case         case parts for a 3D printer (needs numpy and scikit-image)
@@ -8,6 +9,8 @@ all:
 	firmware/build.sh
 release:
 	firmware/build.sh release "$(KEY)"
+check:
+	firmware/build.sh check "$(FILE)"
 test:
 	tests/run.sh
 fuzz:
@@ -22,4 +25,4 @@ case:
 	python3 hardware/case/check_fit.py && python3 hardware/case/make_case.py hardware/case
 clean:
 	rm -rf build
-.PHONY: all release test fuzz board-test case clean
+.PHONY: all release check test fuzz board-test case clean
