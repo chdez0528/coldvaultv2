@@ -14,6 +14,19 @@ function h(tag, props, ...kids) {
   e.append(...kids.flat().filter(k => k != null && k !== false));
   return e;
 }
+const ICONS = { up: 'M7 17 17 7M8.5 7H17v8.5', down: 'M17 7 7 17M15.5 17H7V8.5', again: 'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6', shield: 'M12 3l7.5 2.8v5.4c0 4.6-3.1 8-7.5 9.8-4.4-1.8-7.5-5.2-7.5-9.8V5.8L12 3ZM8.8 12l2.3 2.3 4.2-4.5' };
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg', e = document.createElementNS(ns, 'svg'), p = document.createElementNS(ns, 'path');
+  e.setAttribute('viewBox', '0 0 24 24'); e.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); e.append(p);
+  return e;
+}
+// A balance or past amount that Privacy Mode can hide. Never used where a payment or an address is being checked.
+const mask = v => h('span.mask', {}, h('span.v', {}, v), h('span.dots', { role: 'img', 'aria-label': 'hidden' }, '••••••'));
+// A round letter mark, with a small one for the network when a coin lives on another network than its own.
+function coin(symbol, id = '', network = '') {
+  const token = id.includes(':'), on = token ? id.split(':')[0] : symbol === 'ETH' && id !== 'eth' ? id : '';
+  return h(symbol.length > 3 ? 'span.coin.long' : 'span.coin', { 'aria-hidden': 'true', 'data-c': token ? symbol : on ? 'eth' : id || symbol.toLowerCase() }, symbol.slice(0, 5), on && h('i', { 'data-c': on }, network.slice(0, 1)));
+}
 const cap = s => s && s[0].toUpperCase() + s.slice(1) + (/[.!?)]$/.test(s) ? '' : '.');
 
 let S = null, view = { name: 'wallet' }, drawn = '';
@@ -47,7 +60,7 @@ const screens = {
     h('ol', {}, ...['Choose New wallet, or Restore wallet if you already have your words.', 'Write the 24 words on paper, in order. Do not photograph them.', 'Pick the right word three times to prove your copy is good.', 'Choose a PIN of 4 to 50 digits. Longer is safer, 6 or more is a good start. Eight wrong tries erase the device.'].map(t => h('li', {}, t)))],
   unlock: () => [h('h1', {}, 'Unlock your ColdVault'), h('p', {}, 'Enter your PIN on the device. Left and right change the digit, OK adds it, and holding OK finishes.')],
 
-  wallet: () => [h('h1', {}, 'Wallet'), ['fake', 'uncertified', 'development'].includes(S.genuine) && h('p.err.alarm', { role: 'alert' }, GENUINE[S.genuine][1]), net(), ...lists(),
+  wallet: () => [title('Wallet'), ['fake', 'uncertified', 'development'].includes(S.genuine) && h('p.err.alarm', { role: 'alert' }, GENUINE[S.genuine][1]), net(), ...lists(),
     !S.assets.length && h('p.soft', {}, 'Reading your addresses…')],
 
   receive: () => {
@@ -57,8 +70,8 @@ const screens = {
       a.coin === 'eth' && h('p.soft', {}, 'The same address works on every Ethereum-style network shown here. Other tokens appear by themselves once they arrive, if ColdVault knows them.'),
       a.note && h('p.soft', {}, a.note),
       a.coin === 'btc' && h('p.soft', {}, 'You get a new address after each payment. Older ones keep working.'),
-      h('div.recv', {}, img, h('div', {}, h('div.addr', {}, a.address), h('div.foot', {},
-        h('button.btn.main', { onclick: e => act(e, async () => { await api('verify', { Asset: a.id }); note.replaceChildren(h('p.ok', {}, 'The device shows the same address.')); }) }, 'Check on the device'),
+      h('div.card.recv', {}, img, h('div', {}, h('div.addr', {}, a.address), h('div.foot', {},
+        h('button.btn.main', { onclick: e => act(e, async () => { await api('verify', { Asset: a.id }); note.replaceChildren(h('p.ok', {}, icon('shield'), 'The device shows the same address.')); }) }, 'Check on the device'),
         h('button.btn', { onclick: async e => { await navigator.clipboard.writeText(a.address); e.target.textContent = 'Copied'; } }, 'Copy')), note)),
       h('div.foot', {}, back())];
   },
@@ -67,7 +80,7 @@ const screens = {
     const a = asset(view.id), to = h('input', { id: 'to', spellcheck: false, autocomplete: 'off', value: view.to || '' }), amt = h('input', { id: 'amt', inputMode: 'decimal', autocomplete: 'off', value: view.amount || '' });
     const memo = a.memo && h('input', { id: 'memo', spellcheck: false, autocomplete: 'off', maxLength: 64, value: view.memo || '' });
     const f = async e => { const q = await api('prepare', { Asset: a.id, To: to.value, Memo: memo ? memo.value : '', Amount: amt.value.trim() === 'Everything' ? 'max' : amt.value }); go({ name: 'review', q, id: a.id, to: to.value, memo: memo ? memo.value : '', amount: amt.value }); };
-    return [h('h1', {}, 'Send ' + a.symbol), h('p.soft', {}, `You have ${a.balance} ${a.symbol} on ${a.network}.`),
+    return [h('h1', {}, 'Send ' + a.symbol), h('p.soft', {}, 'You have ', mask(a.balance), ` ${a.symbol} on ${a.network}.`),
       h('label', { htmlFor: 'to' }, 'To address'), to,
       memo && h('label', { htmlFor: 'memo' }, a.memo + ', if the receiver gave you one'), memo,
       memo && h('p.soft.hint', {}, 'Exchanges usually need it to find your payment. Without it the money can be lost.'),
@@ -85,29 +98,29 @@ const screens = {
   },
   signing: () => [h('h1', {}, 'Check your ColdVault'), h('p', {}, 'Approve only if the device shows exactly this:'),
     h('dl', {}, h('dt', {}, 'Amount'), h('dd.big', {}, view.q.amount + ' ' + view.q.symbol), h('dt', {}, 'To'), h('dd.addr', {}, view.q.to), memoLine(view.q)),
-    h('div.foot', {}, h('button.btn', { onclick: () => api('cancel') }, 'Cancel payment'))],
+    h('div.foot', {}, h('button.btn.danger', { onclick: () => api('cancel') }, 'Cancel payment'))],
   sent: () => [h('h1', {}, 'Payment sent'), h('p', {}, `${view.e.amount} ${view.e.symbol} is on its way. ${SLOW[view.e.symbol] || 'It usually confirms within a minute.'}`), h('p.addr', {}, view.e.hash),
     h('div.foot', {}, h('button.btn.main', { onclick: () => go({ name: 'wallet' }) }, 'Done'), h('button.link', { onclick: () => api('explorer', { Hash: view.e.hash }) }, 'See it on the public explorer'))],
   nope: () => [h('h1', {}, 'Not sent'), h('p.err', {}, cap(view.msg)), h('div.foot', {}, h('button.btn.main', { onclick: () => go({ name: 'wallet' }) }, 'Back to wallet'))],
 
-  activity: () => [h('h1', {}, 'Activity'), net(), S.activity.length ? h('div', {}, S.activity.map(e => h('div.row.tx', {},
-      h('div', {}, h('div.name', {}, `Sent ${e.amount} ${e.symbol}`), h('div.to', {}, 'To ' + e.to), e.memo && h('div.to', {}, 'Memo ' + e.memo), h('div.to', {}, new Date(e.time).toLocaleString())),
-      h('div', {}, h('div.' + e.status, {}, { pending: 'Waiting', confirmed: 'Confirmed', failed: 'Failed' }[e.status]), h('button.link', { onclick: () => api('explorer', { Hash: e.hash }) }, 'Explorer')))))
+  activity: () => [title('Activity'), net(), S.activity.length ? h('div.list', {}, S.activity.map(e => h('div.row.tx', {},
+      coin(e.symbol), h('div.who', {}, h('div.name', {}, 'Sent ', mask(e.amount), ' ' + e.symbol), h('div.sub', {}, 'To ' + e.to), e.memo && h('div.sub', {}, 'Memo ' + e.memo), h('div.sub', {}, new Date(e.time).toLocaleString())),
+      h('div.state', {}, h('div.tag.' + e.status, {}, { pending: 'Waiting', confirmed: 'Confirmed', failed: 'Failed' }[e.status]), h('button.link', { onclick: () => api('explorer', { Hash: e.hash }) }, 'Explorer')))))
     : h('p', {}, 'Payments you send from this app are listed here. Received payments show up in your balance.')],
 
-  settings: () => [h('h1', {}, 'Settings'), h('h2', {}, 'Network'), h('div.seg', { role: 'group', 'aria-label': 'Network' }, ...[['mainnet', 'Real money'], ['testnet', 'Test networks']].map(([k, t]) =>
+  settings: () => [h('h1', {}, 'Settings'), h('section.card', {}, h('h2', {}, 'Network'), h('div.seg', { role: 'group', 'aria-label': 'Network' }, ...[['mainnet', 'Real money'], ['testnet', 'Test networks']].map(([k, t]) =>
       h('button', { 'aria-pressed': String(S.network === k), onclick: e => act(e, async () => { await api('network', { Name: k }); await tick(); }) }, t))),
-    h('p.soft', {}, 'The simulator always uses test networks.'),
-    h('h2', {}, 'Firmware'), S.connected && !S.device.simulated ? h('div', {}, h('p', {}, S.device.updater ? 'The device is waiting for a firmware file.' : 'This device runs version ' + S.device.firmware + '.'),
+    h('p.soft', {}, 'The simulator always uses test networks.')),
+    h('section.card', {}, h('h2', {}, 'Firmware'), S.connected && !S.device.simulated ? h('div', {}, h('p', {}, S.device.updater ? 'The device is waiting for a firmware file.' : 'This device runs version ' + S.device.firmware + '.'),
       h('p.soft', {}, 'Choose a firmware file from the maker, ending in .cvf. The device checks its signature and refuses anything else. Your wallet stays on the device, but have your written words at hand.'),
       h('input', { type: 'file', accept: '.cvf', id: 'fw', 'aria-label': 'Firmware file' }),
-      h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, update) }, 'Update firmware'))) : h('p.soft', {}, S.connected ? 'The simulator is updated together with this app.' : 'Connect your ColdVault to update it.'),
-    h('h2', {}, 'Genuine check'), S.genuine ? h('p.' + GENUINE[S.genuine][0], {}, GENUINE[S.genuine][1]) : h('p.soft', {}, S.connected && S.device.simulated ? 'A simulator has no security chip to check.' : 'Runs by itself when you connect your ColdVault.'),
-    h('h2', {}, 'Bluetooth'), S.paired ? h('div', {}, h('p', {}, S.wireless ? 'Connected without a cable.' : 'This computer is paired with a ColdVault.'), h('p.soft', {}, 'To remove it, forget it here and choose Forget all on the device.'),
-      h('div.foot', {}, h('button.btn', { onclick: e => act(e, async () => { await api('unpair'); await tick(); }) }, 'Forget this device')))
-      : h('div', {}, h('p.soft', {}, 'On the device: unlock it, choose Bluetooth, then Pair an app. Everything is encrypted between this app and the main chip.'), h('div.foot', {}, h('button.btn', { onclick: e => act(e, pair) }, 'Pair by Bluetooth'))),
-    h('h2', {}, 'Privacy'), h('p', {}, 'To show balances, this app asks public servers. They can see your addresses and your internet address, but never your words, PIN or keys.'),
-    h('p.soft', {}, 'PublicNode: Ethereum-style networks, Cosmos, Polkadot. Hyperliquid: HyperEVM. Solana Foundation: Solana. Blockstream: Bitcoin. Litecoin Space: Litecoin. Blockchair: Dogecoin, Bitcoin Cash, Zcash. Ripple: XRP. TronGrid: Tron. Stellar Foundation: Stellar. Koios: Cardano. TON Center: TON. Mysten Labs: Sui. FastNEAR: NEAR. Aptos Labs: Aptos. Nodely: Algorand. Hedera and Swirlds Labs: Hedera. Glif: Filecoin. TzKT: Tezos. Kaspa.org: Kaspa.')],
+      h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, update) }, 'Update firmware'))) : h('p.soft', {}, S.connected ? 'The simulator is updated together with this app.' : 'Connect your ColdVault to update it.')),
+    h('section.card', {}, h('h2', {}, 'Genuine check'), S.genuine ? h('p.' + GENUINE[S.genuine][0], {}, S.genuine === 'genuine' && icon('shield'), GENUINE[S.genuine][1]) : h('p.soft', {}, S.connected && S.device.simulated ? 'A simulator has no security chip to check.' : 'Runs by itself when you connect your ColdVault.')),
+    h('section.card', {}, h('h2', {}, 'Bluetooth'), S.paired ? h('div', {}, h('p', {}, S.wireless ? 'Connected without a cable.' : 'This computer is paired with a ColdVault.'), h('p.soft', {}, 'To remove it, forget it here and choose Forget all on the device.'),
+      h('div.foot', {}, h('button.btn.danger', { onclick: e => act(e, async () => { await api('unpair'); await tick(); }) }, 'Forget this device')))
+      : h('div', {}, h('p.soft', {}, 'On the device: unlock it, choose Bluetooth, then Pair an app. Everything is encrypted between this app and the main chip.'), h('div.foot', {}, h('button.btn', { onclick: e => act(e, pair) }, 'Pair by Bluetooth')))),
+    h('section.card', {}, h('h2', {}, 'Privacy'), h('p', {}, 'To show balances, this app asks public servers. They can see your addresses and your internet address, but never your words, PIN or keys.'),
+    h('p.soft', {}, 'PublicNode: Ethereum-style networks, Cosmos, Polkadot. Hyperliquid: HyperEVM. Solana Foundation: Solana. Blockstream: Bitcoin. Litecoin Space: Litecoin. Blockchair: Dogecoin, Bitcoin Cash, Zcash. Ripple: XRP. TronGrid: Tron. Stellar Foundation: Stellar. Koios: Cardano. TON Center: TON. Mysten Labs: Sui. FastNEAR: NEAR. Aptos Labs: Aptos. Nodely: Algorand. Hedera and Swirlds Labs: Hedera. Glif: Filecoin. TzKT: Tezos. Kaspa.org: Kaspa.'))],
 };
 const memoLine = q => q.memo ? [h('dt', {}, q.memoName), h('dd.addr', {}, q.memo)] : null;
 const SLOW = { BTC: 'Bitcoin usually confirms within an hour.', tBTC: 'Bitcoin usually confirms within an hour.', LTC: 'Litecoin usually confirms within a few minutes.', DOGE: 'Dogecoin usually confirms within a few minutes. This app looks again every few minutes.',
@@ -122,7 +135,7 @@ screens.pairing = () => {
     p.stage === 'code' && (p.same ? h('p', { role: 'status' }, 'Now hold OK on your ColdVault to finish.')
       : h('p', {}, 'If it shows another number, or no number, choose No: someone nearby may be interfering.')),
     p.stage === 'code' && h('div.foot', {}, !p.same && h('button.btn.main', { onclick: e => act(e, say(true)) }, 'Yes, my device shows this number'),
-      h('button.btn', { onclick: e => act(e, say(false)) }, p.same ? 'Stop pairing' : 'No, stop pairing')),
+      h('button.btn.danger', { onclick: e => act(e, say(false)) }, p.same ? 'Stop pairing' : 'No, stop pairing')),
     p.stage === 'done' && h('p', {}, 'This computer can now connect without a cable. You still approve every payment on the device.'),
     p.stage === 'failed' && h('p.err', {}, cap(p.error)),
     ['done', 'failed'].includes(p.stage) && h('div.foot', {}, h('button.btn.main', { onclick: close }, 'Close'))];
@@ -150,26 +163,27 @@ screens.update = () => {
 };
 // Bitcoin first, then what holds money, then the rest.
 const order = l => [...l].sort((a, b) => (b.id === 'btc') - (a.id === 'btc') || (['eth', 'sol'].includes(b.id)) - (['eth', 'sol'].includes(a.id)) || (+b.balance > 0) - (+a.balance > 0));
-const row = a => h('div.row', {},
-      h('div', {}, h('div.name', {}, a.name), a.error && h('div.err', {}, cap(a.error))),
-      h('div.bal', {}, a.balance || '…', ' ', h('small', {}, a.symbol)),
-      h('div.acts', {}, h('button.btn', { onclick: () => go({ name: 'receive', id: a.id }) }, 'Receive'),
-        h('button.btn', { disabled: !a.balance || a.balance === '0', onclick: () => go({ name: 'send', id: a.id }) }, 'Send'),
-        S.test && a.id === 'sol' && h('button.btn', { onclick: e => act(e, () => api('testsol')) }, 'Get 1 test SOL'),
-        S.test && a.id === 'eth' && h('button.btn', { onclick: () => api('faucet') }, 'Get test ETH')));
+const row = a => h('div.row', {}, coin(a.symbol, a.id, a.network),
+      h('div.who', {}, h('div.name', {}, a.name), h('div.sub', {}, a.name === a.network ? a.symbol : a.network), a.error && h('div.err', {}, cap(a.error)),
+        S.test && a.id === 'sol' && h('button.btn.pill', { onclick: e => act(e, () => api('testsol')) }, 'Get 1 test SOL'),
+        S.test && a.id === 'eth' && h('button.btn.pill', { onclick: () => api('faucet') }, 'Get test ETH')),
+      h('div.bal', {}, a.balance ? mask(a.balance) : '…', h('small', {}, a.symbol)),
+      h('div.acts', {}, h('button.round', { title: 'Receive', 'aria-label': 'Receive ' + a.name, onclick: () => go({ name: 'receive', id: a.id }) }, icon('down')),
+        h('button.round', { title: 'Send', 'aria-label': 'Send ' + a.name, disabled: !a.balance || a.balance === '0', onclick: () => go({ name: 'send', id: a.id }) }, icon('up'))));
 let more = false;
 // What has money or is always wanted comes first. The other coins wait behind one line.
 const lists = () => {
   const l = order(S.assets), top = a => S.test || ['btc', 'eth', 'sol'].includes(a.id) || +a.balance > 0, rest = l.filter(a => !top(a)), bad = rest.filter(a => a.error).length;
-  return [h('div', {}, l.filter(top).map(row)), rest.length > 0 && h('details.more', { open: more, ontoggle: e => { more = e.target.open; } },
-    h('summary', {}, `${rest.length} more coins and tokens`), bad > 0 && h('p.soft', {}, `${bad} of these could not be updated just now.`), h('div', {}, rest.map(row)))];
+  return [l.length > 0 && h('div.list', {}, l.filter(top).map(row)), rest.length > 0 && h('details.more', { open: more, ontoggle: e => { more = e.target.open; } },
+    h('summary', {}, `${rest.length} more coins and tokens`), bad > 0 && h('p.soft', {}, `${bad} of these could not be updated just now.`), h('div.list', {}, rest.map(row)))];
 };
-const net = () => h('p.net', {}, S.test ? h('b', {}, 'Test networks. These coins have no value. ') : null, h('button.link', { onclick: e => { api('refresh'); e.target.textContent = 'Updating…'; } }, 'Update balances'));
+const title = t => h('div.top', {}, h('h1', {}, t), h('button.btn.pill', { onclick: e => { api('refresh'); e.currentTarget.lastChild.data = 'Updating…'; } }, icon('again'), 'Update balances'));
+const net = () => S.test && h('p.net', {}, h('b', {}, 'Test networks. These coins have no value.'));
 const back = () => h('button.btn', { onclick: () => go({ name: 'wallet' }) }, 'Back');
 
 async function act(e, f) {
-  const b = e.target; b.disabled = true;
-  document.querySelectorAll('main > .err').forEach(x => x.remove());
+  const b = e.currentTarget || e.target; b.disabled = true; // the button, also when its icon was clicked
+  document.querySelectorAll('main > .err:not(.alarm)').forEach(x => x.remove());
   try { await f(e); } catch (x) { $('#main').append(h('p.err', { role: 'alert' }, cap(x.message))); }
   b.disabled = false;
 }
@@ -178,6 +192,7 @@ function paint() {
   if (!S) return;
   const [lcd, where, ask] = device();
   $('#lcd').textContent = lcd; $('#where').textContent = where; document.body.classList.toggle('ask', ask);
+  $('#net').hidden = !S.network; $('#net').textContent = S.test ? 'Test networks' : 'Mainnet'; $('#net').classList.toggle('test', !!S.test);
   const ready = S.connected && S.device.unlocked;
   $('#lock').hidden = !ready;
   const free = view.name === 'settings' || view.name === 'nope' || view.name === 'sent' || view.name === 'signing';
@@ -197,5 +212,7 @@ function paint() {
 }
 async function tick() { try { S = await api('state'); } catch { S = { connected: false, assets: [], activity: [], waiting: '', problem: 'The app stopped. Close it and open it again' }; } paint(); }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => { if (view.name !== 'signing') go({ name: b.dataset.v }); });
+// Only what is shown changes. Nothing is stored, so balances are visible again after a restart.
+$('#eye').onclick = () => $('#eye').setAttribute('aria-pressed', String(document.body.classList.toggle('private')));
 $('#lock').onclick = e => act(e, () => api('lock'));
 (async () => { for (;;) { await tick(); await new Promise(f => setTimeout(f, 600)); } })();

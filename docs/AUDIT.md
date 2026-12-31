@@ -67,7 +67,7 @@ A large quantum computer, which does not exist today, would break Ed25519, X2551
 - The two checks take about 13 million instructions per start for each pass, two passes, estimated 0.2 seconds in all at 160 MHz. To be measured on a board.
 - The Bluetooth exchange uses `mlkem-native` 2.1.0 on the device and Go's own library in the app. At pairing the app also gets a secret, inside the encrypted channel, that every later connection needs. So a copied or computed X25519 key is not enough to pose as either side.
 - What remains: someone who can break X25519 within the minute of pairing could pose as the device towards the app, because the code on both screens does not cover the ML-KEM answer. He could not reach the device or approve anything.
-- The bootloader takes 56.9 of its 64 KB.
+- The bootloader takes 56.3 of its 64 KB, with the alarm.
 - Room for the coins' future signatures: about 340 KB of the app's place in flash is free, and 512 KB of memory (SRAM3) is not used at all. ML-DSA-44 has 2,420-byte signatures and SLH-DSA-128s 7,856, while one message holds 2,200, so such answers will need parts, as the certificate has now. That can come by update. No format is guessed here before a network has settled it.
 
 ## New in 1.4.0
@@ -93,14 +93,14 @@ A large quantum computer, which does not exist today, would break Ed25519, X2551
 
 | Check | Result |
 |---|---|
-| Core tests under ASan and UBSan (`make test`) | 505 checks pass, 40 payments match |
-| Fuzzing hostile USB input (`make fuzz`) | 1.1.0: 3.2 million inputs, no failure. 1.3.0, with all 24 coin types: about 165,000 inputs, no failure. 1.4.0: about 544,000 inputs, no failure. Signatures are made only after every page was shown and OK was held |
+| Core tests under ASan and UBSan (`make test`) | 498 checks pass, 40 payments match |
+| Fuzzing hostile USB input (`make fuzz`) | 1.1.0: 3.2 million inputs, no failure. 1.3.0, with all 24 coin types: about 165,000 inputs, no failure. 1.4.0: about 454,000 inputs, no failure. Signatures are made only after every page was shown and OK was held |
 | Published test phrase on the ARM image | Bitcoin, Ethereum and Solana addresses match. An independent program recovers the right signer. |
 | Changed code, header or either signature; one signature missing, from another key or from another version; damaged file; downgrade | All refused |
 | SLH-DSA against NIST's test cases and ML-KEM against NIST's test cases (`tests/pq-vectors.txt`) | All as NIST says |
-| Power cut at 11 points of an update and 11 of a PIN entry | Always starts, wallet always opens |
+| Power cut at 11 points of an update, 11 of a PIN entry and 4 while a wallet is made | Always starts, wallet always opens. A half-made wallet is an empty device, and setup works again |
 | Restoring flash and faking the counter between guesses | No extra tries |
-| Secrets in RAM after locking, and on both chips' wires | None |
+| Secrets in RAM after locking, and on both chips' wires, the stretched PIN included | None |
 | Seed in RAM while unlocked and idle | Not found |
 | Alarms on the ARM image (modelled) | Locks, restarts, says why, keeps the wallet. A flat battery is not reported as an alarm |
 | Passphrase on the ARM image | Same wallet as an independent program gives, same code each time, nothing left in memory |
@@ -126,6 +126,7 @@ Reference points: [Trezor boot stages](https://docs.trezor.io/trezor-firmware/co
 | O10 | Low | On Base, an extra network fee cannot be known by the device. The app mentions it. |
 | O11 | Low | Real servers were not used in payment tests. The answers of about ten were compared with what the app expects. Balances and sending on every network must be tried with small amounts. |
 | O12 | By choice | No Shamir shares. |
+| O16 | Must do | The encrypted seed in the SE050 has only met a model of the chip, written from NXP's documents. They allow it (files up to 32 KB, reading tied to a PIN object, at least 20 million writes), but do not say what a power cut does to a file being written. On a real board: make, erase and restore wallets with the power pulled at random, then check that space is freed. |
 | O13 | Must do | The alarm has only met a model of the chip. On a real board, check which alarm each number stands for, that no alarm comes in normal use (cold, warm, flat battery, plugging in USB, waking from sleep), and that the registers are erased. The limits are the chip's own, so slower or finer attacks can stay below them. |
 | O14 | Medium | The alarm has no power of its own: with the battery out it does not watch. A switch that notices an opened case needs a new board. |
 | O15 | Low | The main chip can also erase SRAM2 at every restart, a permanent setting. Not used until tried on a board. |
