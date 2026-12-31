@@ -12,9 +12,9 @@
 #define FL_STAGE       0x08100000U   /* update waiting to be installed */
 #define FL_END         0x08200000U
 
-#define IMG_HDR        1024U
-#define IMG_SIGNED     960U          /* header bytes covered by the signature */
-#define IMG_MAGIC      0x31465643U   /* "CVF1" */
+#define IMG_HDR        9216U         /* multiple of 1024: the vector table follows */
+#define IMG_SIGNED     960U          /* header bytes covered by both signatures */
+#define IMG_MAGIC      0x32465643U   /* "CVF2" */
 #define IMG_HW         0x35385543U   /* "CU85" */
 
 /* Word 0 and 1 of SRAM1: "restart into the update screen". */

@@ -21,7 +21,8 @@ const (
 	Lock     = 0x0030
 	Cancel   = 0x0031
 	Update   = 0x003F // app: restart into the update screen
-	Begin    = 0x0040 // update screen: header, then chunks, then commit
+	Header   = 0x0043 // update screen: the header in parts, begin, then chunks, then commit
+	Begin    = 0x0040
 	Chunk    = 0x0041
 	Pair1    = 0x0070 // by Bluetooth only, see device/secure.go
 	Pair2    = 0x0071

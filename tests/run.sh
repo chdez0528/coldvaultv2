@@ -13,3 +13,6 @@ mkdir -p build/obj; rm -f build/obj/*.o
 } | xargs -P "$(nproc)" -L 1 ${HOSTCC:-gcc} -std=gnu11 $SAN $DEF $INC -c
 ${HOSTCC:-gcc} $SAN build/obj/*.o -L"$P/lib" -lsecp256k1 -lsodium -lmbedcrypto -o build/test_core
 ./build/test_core
+Q="${SRC:-$PWD/build/src}/slhdsa-c"
+${HOSTCC:-gcc} -std=gnu11 $SAN -Wall -Wextra -Werror -I"$Q" tests/test_pq.c "$Q"/slh_dsa.c "$Q"/slh_sha2.c "$Q"/sha2_256.c "$Q"/sha2_512.c -o build/test_pq
+./build/test_pq tests/pq-vectors.txt

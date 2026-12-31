@@ -6,6 +6,7 @@ D = sys.argv[1]; only = sys.argv[2:]
 def f(n): return os.path.join(D, n)
 IMG = open(f('coldvault-1.3.0-factory.bin'), 'rb').read()
 CVF = open(f('coldvault-1.3.0.cvf'), 'rb').read()
+HDR = 9216                                  # firmware file header, both signatures in it
 def new(image=IMG, **k): return Board(image, f('boot.elf'), f('app.elf'), **k)
 L, OK, R = 1, 2, 3
 

@@ -41,7 +41,7 @@ Needs Windows 10 or 11 with the WebView2 runtime.
 
 ## Build and test
 
-    scripts/get-libs.sh      # once: pinned mbedTLS, libsecp256k1, libsodium
+    scripts/get-libs.sh      # once: pinned mbedTLS, libsecp256k1, libsodium, slhdsa-c
     make                     # development firmware (clang, lld, llvm, go)
     make test                # core tests under ASan and UBSan
     make fuzz                # hostile USB input
@@ -70,6 +70,10 @@ On Ubuntu 24.04 (in Windows: WSL), with `clang`, `lld` and `llvm` from Ubuntu, `
 
 PINs have 4 to 50 digits. Passphrases are deliberately not supported.
 
+## Quantum computers
+
+Firmware updates carry a second, quantum-safe signature (SLH-DSA, FIPS 205) beside the first, and the device wants both. The coins themselves are not quantum-safe: their networks have to change first. See `docs/AUDIT.md`.
+
 ## What is new in 1.3.0
 
 - 19 more coins with their own network, six more Ethereum-type networks, and tokens on Solana and Tron
@@ -97,4 +101,4 @@ PINs have 4 to 50 digits. Passphrases are deliberately not supported.
 
 You may read this code, and build the firmware privately to check that a released version matches it. You may not otherwise copy, change, build, share or sell it without written permission. It is not open source. See [LICENSE](LICENSE).
 
-Code from other projects keeps its own license: `core/trezor_crypto` is MIT (Trezor). `third_party/cmsis` is Apache-2.0 (Arm, ST), `third_party/tinyusb` is MIT, `third_party/se05x` is Apache-2.0 (NXP). The Bluetooth image is built from NimBLE-Arduino (Apache-2.0), FreeRTOS (MIT) and Nordic files (BSD) taken from n-able-Arduino. None of its LGPL files are compiled in. `app/vendor` keeps each library's own license.
+Code from other projects keeps its own license: `core/trezor_crypto` is MIT (Trezor). `third_party/cmsis` is Apache-2.0 (Arm, ST), `third_party/tinyusb` is MIT, `third_party/se05x` is Apache-2.0 (NXP). The firmware also contains `slhdsa-c` (Apache-2.0, ISC or MIT; written by Markku-Juhani O. Saarinen in 2023-25 and donated to the slhdsa-c project). The Bluetooth image is built from NimBLE-Arduino (Apache-2.0), FreeRTOS (MIT) and Nordic files (BSD) taken from n-able-Arduino. None of its LGPL files are compiled in. `app/vendor` keeps each library's own license.

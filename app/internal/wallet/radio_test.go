@@ -332,8 +332,8 @@ func TestEverythingByBluetooth(t *testing.T) {
 	if err := <-res; err != nil {
 		t.Fatal(err)
 	}
-	img := make([]byte, 4096)
-	copy(img, "CVF1")
+	img := make([]byte, 9216+3072)
+	copy(img, "CVF2")
 	img[20], img[21] = 0, 12
 	if err := s.Update(img); err == nil || !strings.Contains(err.Error(), "cable") {
 		t.Fatal(err)

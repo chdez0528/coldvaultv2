@@ -9,12 +9,15 @@ import (
 	"coldvault/app/internal/wire"
 )
 
-const imageHeader, chunk = 1024, 1024
+const imageHeader, chunk = 9216, 1024
 
 // ImageVersion reads the version from a firmware file. It only catches a wrong
 // or cut-off file early: the device itself checks the signature.
 func ImageVersion(img []byte) (string, error) {
-	if len(img) <= imageHeader || len(img) > 0xE0000 || string(img[:4]) != "CVF1" ||
+	if len(img) > 4 && string(img[:4]) == "CVF1" {
+		return "", errors.New("this firmware file is from before ColdVault used two signatures, so this app cannot install it")
+	}
+	if len(img) <= imageHeader || len(img) > 0xE0000 || string(img[:4]) != "CVF2" ||
 		int(binary.LittleEndian.Uint32(img[20:])) != len(img)-imageHeader {
 		return "", errors.New("this is not a complete ColdVault firmware file (.cvf)")
 	}
@@ -37,7 +40,16 @@ func (d *Device) Install(img []byte, note func(stage string, percent int)) error
 	d.use.Lock()
 	defer d.use.Unlock()
 	note("confirm", 0)
-	if _, err := d.exchange(wire.Msg{Cmd: wire.Begin, Data: img[:imageHeader]}, 130*time.Second); err != nil {
+	for off := 0; off < imageHeader; off += chunk {
+		b := append(binary.BigEndian.AppendUint32(nil, uint32(off)), img[off:off+chunk]...)
+		if _, err := d.exchange(wire.Msg{Cmd: wire.Header, Data: b}, 10*time.Second); err != nil {
+			if r := (*Refused)(nil); off == 0 && errors.As(err, &r) && r.Msg == "The device is waiting for an update." {
+				return errors.New("the update screen of this device is too old for this file. Load the factory file again, see docs/MANUFACTURING.md")
+			}
+			return err
+		}
+	}
+	if _, err := d.exchange(wire.Msg{Cmd: wire.Begin}, 130*time.Second); err != nil {
 		return err
 	}
 	code := img[imageHeader:]

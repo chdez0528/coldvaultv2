@@ -9,6 +9,13 @@ On your own computer, not a shared one:
 - `coldvault-private.key` signs every update you will ever ship. **Keep two offline copies. Never send it to anyone or put it on GitHub.** If you lose it, sealed devices can never be updated again. If it leaks, someone else can sign for them.
 - `release_key.c` is public. Commit it.
 
+And a second signing key, which is meant to hold against quantum computers:
+
+    coldvault-sign keygen-slh coldvault-slh-private.key firmware/keys/release_slh_key.c
+
+- Every update carries both signatures, and a device installs nothing that lacks one. **Losing either key ends updates for sealed devices**, so back this one up like the first: two offline copies.
+- `release_slh_key.c` is public. Commit it.
+
 And the key that marks devices as yours:
 
     coldvault-sign genuine-key coldvault-genuine.key firmware/keys/genuine_key.c app/internal/genuine/maker.pub
@@ -19,9 +26,9 @@ And the key that marks devices as yours:
 ## Each version
 
 1. Raise the number in `core/app/include/cv_version.h`.
-2. `make release KEY=coldvault-private.key`. Set `FLOOR=1.2.0` before it when older versions must no longer install, for example after a security fix.
+2. `make release KEY=coldvault-private.key SLHKEY=coldvault-slh-private.key`. Set `FLOOR=1.2.0` before it when older versions must no longer install, for example after a security fix.
 3. You get `coldvault-X.Y.Z.cvf` for customers' updates and `coldvault-X.Y.Z-factory.bin` for new boards.
-4. Commit everything, including `firmware/keys/release_key.c` and `genuine_key.c`, and tag that commit `vX.Y.Z`. Then run `make check FILE=<the .cvf>` in a fresh copy of the repository: it must say `MATCH`, or customers cannot check the file either.
+4. Commit everything, including `firmware/keys/release_key.c`, `release_slh_key.c` and `genuine_key.c`, and tag that commit `vX.Y.Z`. Then run `make check FILE=<the .cvf>` in a fresh copy of the repository: it must say `MATCH`, or customers cannot check the file either.
 
 Release builds need clang, lld and llvm 18.1.3, as in Ubuntu 24.04. To move to another compiler, change `LLVM` in `firmware/build.sh` as part of a new version.
 
@@ -40,6 +47,8 @@ The Bluetooth chip needs nothing: the main chip loads it the first time Bluetoot
 ## Updating a customer's device
 
 ColdVault app, Settings, Update firmware. If the app on the device does not start: hold SW3 (next) while it starts, and the update screen opens. The wallet stays on the device.
+
+**Test boards from before the two signatures:** their update screen refuses the new files, and the new one refuses the old files. Load the new factory file once by the USB loader as in "Each board", step 1, without erasing the whole chip: the wallet and the keys of the security chips stay.
 
 ## Before the first sale
 
