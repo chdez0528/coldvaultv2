@@ -1,4 +1,4 @@
-// Package genuine tells a real ColdVault from a copy. At the factory the maker
+// Package genuine tells a real Azael from a copy. At the factory the maker
 // signs each device's identity key, which its security chip made and never gives
 // out. The device proves it holds that key by signing fresh random bytes.
 package genuine
@@ -103,14 +103,14 @@ func Check(maker ed25519.PublicKey, makerSLH, reply, nonce []byte, second func()
 		return "development", nil
 	}
 	if !ed25519.Verify(maker, d, reply[74:Size]) {
-		return "", errors.New("the certificate in this device was not made by ColdVault")
+		return "", errors.New("the certificate in this device was not made by Azael")
 	}
 	c, err := second()
 	if err != nil {
 		return "", err
 	}
 	if makerSLH == nil || bytes.Equal(makerSLH, DevKeySLH().Public()) || !slh.Verify(makerSLH, slh.Device, d, c) {
-		return "", errors.New("the quantum-safe certificate in this device was not made by ColdVault")
+		return "", errors.New("the quantum-safe certificate in this device was not made by Azael")
 	}
 	return "genuine", nil
 }

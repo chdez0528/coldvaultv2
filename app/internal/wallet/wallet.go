@@ -454,7 +454,7 @@ func (s *Service) checkGenuine(d *device.Device) string {
 		return ""
 	}
 	if err != nil {
-		return "fake" // every ColdVault answers this
+		return "fake" // every Azael answers this
 	}
 	var lost error
 	st, err := genuine.Check(genuine.Maker(), genuine.MakerSLH(), r, n, func() ([]byte, error) {
@@ -717,7 +717,7 @@ func (s *Service) asset(id string) (*Net, Asset, *device.Device, error) {
 			return s.net(), a, s.dev, nil
 		}
 	}
-	return nil, Asset{}, nil, errors.New("unlock your ColdVault first")
+	return nil, Asset{}, nil, errors.New("unlock your Azael first")
 }
 
 func (s *Service) Prepare(ctx context.Context, id, to, memo, amount string) (*Quote, error) {

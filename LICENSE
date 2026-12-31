@@ -1,19 +1,19 @@
-ColdVault Source-Available License (read and check)
+Azael Source-Available License (read and check)
 
-Copyright (c) 2026 the ColdVault owner (https://github.com/chdez0528).
+Copyright (c) 2026 the Azael owner (https://github.com/chdez0528).
 All rights reserved.
 
 This is not an open-source license. The source is published so that people can
-see how ColdVault works and check that its firmware matches the source.
+see how Azael works and check that its firmware matches the source.
 
-1. What this covers. "ColdVault" means the source code, documents, hardware and
-   case files, pictures and logo in this repository, and programs built from
-   them, except the third-party material described in section 5.
+1. What this covers. "Azael" (called ColdVault before) means the source code,
+   documents, hardware and case files, pictures and logo in this repository, and
+   programs built from them, except the third-party material described in section 5.
 
-2. What you may do. You may read ColdVault's source, and quote short parts of it
+2. What you may do. You may read Azael's source, and quote short parts of it
    to discuss it or to report a problem. You may install and run copies of the
-   ColdVault programs that the owner has released, unmodified, to use a
-   ColdVault wallet or try the simulator.
+   Azael programs that the owner has released, unmodified, to use an
+   Azael wallet or try the simulator.
 
    You may also download the source and build the firmware from it, unmodified
    and in private, only to check that firmware the owner has released matches
@@ -22,13 +22,13 @@ see how ColdVault works and check that its firmware matches the source.
 
 3. What you may not do. Except as section 2 allows, and unless the owner agrees
    in writing first, you may not copy, modify, build, publish, distribute,
-   sublicense, rent or sell ColdVault or any part of it, make or sell devices or
+   sublicense, rent or sell Azael or any part of it, make or sell devices or
    cases from it, or use it in another product or service.
 
 4. Rights that remain. Nothing here limits rights that the law gives you and
    that cannot be waived, or the rights that GitHub's Terms of Service give its
    users to view and fork public repositories on GitHub. A fork gives no rights
-   beyond those. No right to the ColdVault name or logo is granted.
+   beyond those. No right to the Azael name or logo is granted.
 
 5. Third-party material. Parts of this repository were written by others and
    stay under their own licenses, which this license does not change or
@@ -38,10 +38,10 @@ see how ColdVault works and check that its firmware matches the source.
 
 6. Ending. Your permissions under section 2 end if you break these terms.
 
-7. No warranty. ColdVault is provided "as is", without warranty of any kind,
+7. No warranty. Azael is provided "as is", without warranty of any kind,
    express or implied, including merchantability, fitness for a particular
    purpose and non-infringement. To the extent the law allows, the owner is not
-   liable for any claim, loss or damage arising from ColdVault or its use,
+   liable for any claim, loss or damage arising from Azael or its use,
    including lost cryptocurrency, keys or data.
 
 To ask for permission, contact the owner through

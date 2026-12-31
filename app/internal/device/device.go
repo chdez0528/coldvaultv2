@@ -1,4 +1,4 @@
-// Package device talks to a ColdVault over USB, or to the simulator.
+// Package device talks to an Azael over USB, or to the simulator.
 package device
 
 import (
@@ -91,7 +91,7 @@ type Device struct {
 
 // ErrNotSimulator: a local port only ever leads to the simulator, never to a
 // real device, so an answer that claims otherwise is refused.
-var ErrNotSimulator = errors.New("a program on this computer answered in place of a ColdVault. Close other programs, then connect your device by USB")
+var ErrNotSimulator = errors.New("a program on this computer answered in place of an Azael. Close other programs, then connect your device by USB")
 
 // OpenUSB opens a real device only.
 func OpenUSB() (*Device, error) {

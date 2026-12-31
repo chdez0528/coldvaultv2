@@ -41,7 +41,7 @@ function device() {
   if (S.pairing && S.pairing.stage === 'code') return ['Same code\nas here?', 'Compare it with the code on your device.', true];
   if (S.waiting === 'sign') return ['Check and\nhold OK', 'Compare every line on the device with this screen. Hold OK to approve.', true];
   if (S.waiting === 'address') return ['Compare the\naddress', 'Press OK on the device if both addresses match.', true];
-  if (!S.connected) return ['Not\nconnected', S.problem ? cap(S.problem) : 'Plug in your ColdVault.', false];
+  if (!S.connected) return ['Not\nconnected', S.problem ? cap(S.problem) : 'Plug in your Azael.', false];
   if (d.updater) return ['Update\nscreen', 'Choose a firmware file in Settings.', true];
   const what = (d.simulated ? 'Simulator, firmware ' : 'Firmware ') + d.firmware + (S.wireless ? ', by Bluetooth' : '');
   if (!d.initialized) return ['Set up\non device', what, true];
@@ -50,15 +50,15 @@ function device() {
 }
 
 const screens = {
-  connect: () => [h('h1', {}, 'Connect your ColdVault'), h('p', {}, 'Plug it into this computer with a USB cable. It appears here by itself.'),
+  connect: () => [h('h1', {}, 'Connect your Azael'), h('p', {}, 'Plug it into this computer with a USB cable. It appears here by itself.'),
     h('h2', {}, 'No hardware yet?'), h('p', {}, 'The simulator runs the same firmware on your screen, with test coins.'),
     h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, () => api('simulator')) }, 'Open the simulator')),
-    h('h2', {}, 'Without a cable'), S.paired ? h('p', {}, 'This app connects by itself when Bluetooth is on in your ColdVault: unlock it, then choose Bluetooth and Turn on.')
-      : h('p', {}, 'Unlock your ColdVault, choose Bluetooth, then Pair an app. After that, start here.'),
+    h('h2', {}, 'Without a cable'), S.paired ? h('p', {}, 'This app connects by itself when Bluetooth is on in your Azael: unlock it, then choose Bluetooth and Turn on.')
+      : h('p', {}, 'Unlock your Azael, choose Bluetooth, then Pair an app. After that, start here.'),
     !S.paired && h('div.foot', {}, h('button.btn', { onclick: e => act(e, pair) }, 'Pair by Bluetooth'))],
   setup: () => [h('h1', {}, 'Set up your wallet on the device'), h('p', {}, 'Everything secret happens there. This app never sees your words or your PIN.'),
     h('ol', {}, ...['Choose New wallet, or Restore wallet if you already have your words.', 'Write the 24 words on paper, in order. Do not photograph them.', 'Pick the right word three times to prove your copy is good.', 'Choose a PIN of 4 to 50 digits. Longer is safer, 6 or more is a good start. Eight wrong tries erase the device.'].map(t => h('li', {}, t)))],
-  unlock: () => [h('h1', {}, 'Unlock your ColdVault'), h('p', {}, 'Enter your PIN on the device. Left and right change the digit, OK adds it, and holding OK finishes.')],
+  unlock: () => [h('h1', {}, 'Unlock your Azael'), h('p', {}, 'Enter your PIN on the device. Left and right change the digit, OK adds it, and holding OK finishes.')],
 
   wallet: () => [title('Wallet'), ['fake', 'uncertified', 'development'].includes(S.genuine) && h('p.err.alarm', { role: 'alert' }, GENUINE[S.genuine][1]), net(), ...lists(),
     !S.assets.length && h('p.soft', {}, 'Reading your addresses…')],
@@ -67,7 +67,7 @@ const screens = {
     const a = asset(view.id), img = h('img', { alt: 'QR code of the address' }), note = h('div', { role: 'status' });
     fetch('/api/qr', { method: 'POST', headers: { 'X-ColdVault': token }, body: JSON.stringify({ Text: a.address }) }).then(r => r.text()).then(t => img.src = 'data:image/svg+xml,' + encodeURIComponent(t));
     return [h('h1', {}, 'Receive ' + a.symbol), h('p', {}, `Send only ${a.symbol} on ${a.network} to this address.`),
-      a.coin === 'eth' && h('p.soft', {}, 'The same address works on every Ethereum-style network shown here. Other tokens appear by themselves once they arrive, if ColdVault knows them.'),
+      a.coin === 'eth' && h('p.soft', {}, 'The same address works on every Ethereum-style network shown here. Other tokens appear by themselves once they arrive, if Azael knows them.'),
       a.note && h('p.soft', {}, a.note),
       a.coin === 'btc' && h('p.soft', {}, 'You get a new address after each payment. Older ones keep working.'),
       h('div.card.recv', {}, img, h('div', {}, h('div.addr', {}, a.address), h('div.foot', {},
@@ -91,12 +91,12 @@ const screens = {
 
   review: () => {
     const q = view.q;
-    return [h('h1', {}, 'Review the payment'), h('p', {}, 'After you continue, check the same details on your ColdVault. If they differ, reject it there.'),
+    return [h('h1', {}, 'Review the payment'), h('p', {}, 'After you continue, check the same details on your Azael. If they differ, reject it there.'),
       h('dl', {}, h('dt', {}, 'Amount'), h('dd.big', {}, q.amount + ' ' + q.symbol), h('dt', {}, 'To'), h('dd.addr', {}, q.to), memoLine(q), h('dt', {}, 'Network'), h('dd', {}, q.network), h('dt', {}, 'Fee, at most'), h('dd', {}, q.fee + ' ' + q.feeSymbol)),
       h('div.foot', {}, h('button.btn.main', { onclick: async () => { go({ name: 'signing', q }); try { const e = await api('send', { ID: q.id }); go({ name: 'sent', e }); } catch (x) { go({ name: 'nope', msg: x.message }); } } }, 'Continue on the device'),
         h('button.btn', { onclick: () => go({ name: 'send', id: view.id, to: view.to, memo: view.memo, amount: view.amount }) }, 'Change'))];
   },
-  signing: () => [h('h1', {}, 'Check your ColdVault'), h('p', {}, 'Approve only if the device shows exactly this:'),
+  signing: () => [h('h1', {}, 'Check your Azael'), h('p', {}, 'Approve only if the device shows exactly this:'),
     h('dl', {}, h('dt', {}, 'Amount'), h('dd.big', {}, view.q.amount + ' ' + view.q.symbol), h('dt', {}, 'To'), h('dd.addr', {}, view.q.to), memoLine(view.q)),
     h('div.foot', {}, h('button.btn.danger', { onclick: () => api('cancel') }, 'Cancel payment'))],
   sent: () => [h('h1', {}, 'Payment sent'), h('p', {}, `${view.e.amount} ${view.e.symbol} is on its way. ${SLOW[view.e.symbol] || 'It usually confirms within a minute.'}`), h('p.addr', {}, view.e.hash),
@@ -114,9 +114,9 @@ const screens = {
     h('section.card', {}, h('h2', {}, 'Firmware'), S.connected && !S.device.simulated ? h('div', {}, h('p', {}, S.device.updater ? 'The device is waiting for a firmware file.' : 'This device runs version ' + S.device.firmware + '.'),
       h('p.soft', {}, 'Choose a firmware file from the maker, ending in .cvf. The device checks its signature and refuses anything else. Your wallet stays on the device, but have your written words at hand.'),
       h('input', { type: 'file', accept: '.cvf', id: 'fw', 'aria-label': 'Firmware file' }),
-      h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, update) }, 'Update firmware'))) : h('p.soft', {}, S.connected ? 'The simulator is updated together with this app.' : 'Connect your ColdVault to update it.')),
-    h('section.card', {}, h('h2', {}, 'Genuine check'), S.genuine ? h('p.' + GENUINE[S.genuine][0], {}, S.genuine === 'genuine' && icon('shield'), GENUINE[S.genuine][1]) : h('p.soft', {}, S.connected && S.device.simulated ? 'A simulator has no security chip to check.' : 'Runs by itself when you connect your ColdVault.')),
-    h('section.card', {}, h('h2', {}, 'Bluetooth'), S.paired ? h('div', {}, h('p', {}, S.wireless ? 'Connected without a cable.' : 'This computer is paired with a ColdVault.'), h('p.soft', {}, 'To remove it, forget it here and choose Forget all on the device.'),
+      h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, update) }, 'Update firmware'))) : h('p.soft', {}, S.connected ? 'The simulator is updated together with this app.' : 'Connect your Azael to update it.')),
+    h('section.card', {}, h('h2', {}, 'Genuine check'), S.genuine ? h('p.' + GENUINE[S.genuine][0], {}, S.genuine === 'genuine' && icon('shield'), GENUINE[S.genuine][1]) : h('p.soft', {}, S.connected && S.device.simulated ? 'A simulator has no security chip to check.' : 'Runs by itself when you connect your Azael.')),
+    h('section.card', {}, h('h2', {}, 'Bluetooth'), S.paired ? h('div', {}, h('p', {}, S.wireless ? 'Connected without a cable.' : 'This computer is paired with an Azael.'), h('p.soft', {}, 'To remove it, forget it here and choose Forget all on the device.'),
       h('div.foot', {}, h('button.btn.danger', { onclick: e => act(e, async () => { await api('unpair'); await tick(); }) }, 'Forget this device')))
       : h('div', {}, h('p.soft', {}, 'On the device: unlock it, choose Bluetooth, then Pair an app. Everything is encrypted between this app and the main chip.'), h('div.foot', {}, h('button.btn', { onclick: e => act(e, pair) }, 'Pair by Bluetooth')))),
     h('section.card', {}, h('h2', {}, 'Privacy'), h('p', {}, 'To show balances, this app asks public servers. They can see your addresses and your internet address, but never your words, PIN or keys.'),
@@ -128,11 +128,11 @@ const SLOW = { BTC: 'Bitcoin usually confirms within an hour.', tBTC: 'Bitcoin u
 const pair = async () => { await api('pair'); await tick(); };
 screens.pairing = () => {
   const p = S.pairing, say = same => async () => { await api('pairanswer', { Code: p.code, Same: same }); await tick(); }, close = () => act({ target: {} }, async () => { await api('pairclosed'); await tick(); });
-  return [h('h1', {}, { search: 'Looking for your ColdVault', code: 'Compare the code', done: 'Paired', failed: 'Not paired' }[p.stage]),
+  return [h('h1', {}, { search: 'Looking for your Azael', code: 'Compare the code', done: 'Paired', failed: 'Not paired' }[p.stage]),
     p.stage === 'search' && h('p', { role: 'status' }, 'Keep the device close, with Pair an app open on it.'),
-    p.stage === 'code' && h('p', {}, 'Look at the screen of your ColdVault. It must show exactly this number.'),
+    p.stage === 'code' && h('p', {}, 'Look at the screen of your Azael. It must show exactly this number.'),
     p.stage === 'code' && h('p.code', { role: 'status' }, p.code.slice(0, 3) + ' ' + p.code.slice(3)),
-    p.stage === 'code' && (p.same ? h('p', { role: 'status' }, 'Now hold OK on your ColdVault to finish.')
+    p.stage === 'code' && (p.same ? h('p', { role: 'status' }, 'Now hold OK on your Azael to finish.')
       : h('p', {}, 'If it shows another number, or no number, choose No: someone nearby may be interfering.')),
     p.stage === 'code' && h('div.foot', {}, !p.same && h('button.btn.main', { onclick: e => act(e, say(true)) }, 'Yes, my device shows this number'),
       h('button.btn.danger', { onclick: e => act(e, say(false)) }, p.same ? 'Stop pairing' : 'No, stop pairing')),
@@ -141,10 +141,10 @@ screens.pairing = () => {
     ['done', 'failed'].includes(p.stage) && h('div.foot', {}, h('button.btn.main', { onclick: close }, 'Close'))];
 };
 const GENUINE = {
-  genuine: ['ok', 'This is a genuine ColdVault. Its security chip proved it.'],
-  development: ['err', 'Development device, for testing only. Anyone can make one, so this does not prove that it is a real ColdVault. Do not put real money on it.'],
+  genuine: ['ok', 'This is a genuine Azael. Its security chip proved it.'],
+  development: ['err', 'Development device, for testing only. Anyone can make one, so this does not prove that it is a real Azael. Do not put real money on it.'],
   uncertified: ['err', 'This device was never certified by the maker. Do not put money on it.'],
-  fake: ['err', 'This device could not prove that it is a real ColdVault. Do not type your words into it and do not send money to it.'],
+  fake: ['err', 'This device could not prove that it is a real Azael. Do not type your words into it and do not send money to it.'],
 };
 async function update() {
   const f = document.querySelector('#fw').files[0];

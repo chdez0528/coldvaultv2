@@ -15,11 +15,11 @@ const imageHeader, chunk = 9216, 1024
 // or cut-off file early: the device itself checks the signature.
 func ImageVersion(img []byte) (string, error) {
 	if len(img) > 4 && string(img[:4]) == "CVF1" {
-		return "", errors.New("this firmware file is from before ColdVault used two signatures, so this app cannot install it")
+		return "", errors.New("this firmware file is from before Azael used two signatures, so this app cannot install it")
 	}
 	if len(img) <= imageHeader || len(img) > 0xE0000 || string(img[:4]) != "CVF2" ||
 		int(binary.LittleEndian.Uint32(img[20:])) != len(img)-imageHeader {
-		return "", errors.New("this is not a complete ColdVault firmware file (.cvf)")
+		return "", errors.New("this is not a complete Azael firmware file (.cvf)")
 	}
 	return fmt.Sprintf("%d.%d.%d", img[14], img[13], img[12]), nil
 }

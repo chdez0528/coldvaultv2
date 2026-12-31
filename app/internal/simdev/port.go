@@ -33,7 +33,7 @@ func (p *Port) Plug(addr string) error {
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return errors.New("another ColdVault simulator is already running")
+		return errors.New("another Azael simulator is already running")
 	}
 	q := make(chan wire.Packet, 64)
 	air := ""

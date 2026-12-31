@@ -1,4 +1,4 @@
-// Package wire frames ColdVault messages into 64-byte packets.
+// Package wire frames Azael messages into 64-byte packets.
 package wire
 
 import (

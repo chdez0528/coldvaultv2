@@ -1,4 +1,4 @@
-// Package simdev runs the ColdVault device application, compiled to
+// Package simdev runs the Azael device application, compiled to
 // WebAssembly from the same C sources as the board firmware.
 package simdev
 
