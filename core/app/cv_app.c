@@ -717,7 +717,6 @@ static void press(cv_key_t k)        /* short press */
             else if (A.sel == 3U) {
                 A.sel = 0U;
                 if (A.fsm.hidden) { note("Already open", "Lock the device to go back to your normal wallet.", AMBER, S_HOME); }
-                else if (!cv_fsm_can_use_passphrase(&A.fsm)) { note("Restore first", "Set up by older firmware. Erase, then restore with your words, to use a passphrase.", AMBER, S_HOME); }
                 else { A.pass_set = 0U; A.fsm.last_activity_ms = now(); to(S_PASS); }
             }
             else if (A.sel == 4U) { to(S_ERASE); }

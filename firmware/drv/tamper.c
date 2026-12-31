@@ -51,6 +51,9 @@ const char *tamper_reason(void)
 void tamper_arm(void)
 {
     uint32_t f;
+#ifdef CV_ALARM_OFF
+    return;                                                    /* first start of a new board design, see docs/MANUFACTURING.md */
+#endif
     if (g_armed || !seen(&f)) { return; }
     access();
     PWR->BDCR1 |= PWR_BDCR1_MONEN;                              /* voltage and temperature monitors */

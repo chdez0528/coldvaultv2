@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the bootloader and the signed app for the board.
 #   firmware/build.sh                      development build, public key, never seals
+#   ALARM=off firmware/build.sh            the same with the chip's alarm off, for the first start of a new board
 #   firmware/build.sh release <keyfile> <slh keyfile>    customer build, your keys, seals the chip
 #   firmware/build.sh check <file>         does this released .cvf or factory file match the source?
 # SRC=<dir holding mbedtls, secp256k1, libsodium> (scripts/get-libs.sh fills build/src)
@@ -40,6 +41,7 @@ if [ "$KIND" = release ]; then
 else
   "$O/sign" devkey "$O/dev_key.c"; KEY="$O/dev_key.c"; KEY_SLH="$O/dev_slh_key.c"; "$O/sign" devkey-slh "$KEY_SLH"; PRIV=dev; PRIV_SLH=dev; REL=; GENUINE="$O/dev_genuine.c"; "$O/sign" devgenuine "$GENUINE"; GENUINE_SLH="$O/dev_genuine_slh.c"; "$O/sign" devgenuine-slh "$GENUINE_SLH"
 fi
+[ "${ALARM:-on}" = on ] || { [ "$KIND" != release ] || { echo "A customer build always has the alarm"; exit 1; }; REL=-DCV_ALARM_OFF; }
 BASE="--target=thumbv8m.main-none-eabi -mcpu=cortex-m33 -mfloat-abi=soft -mthumb -Os -g -std=gnu11 -ffreestanding -nostdlibinc -fno-builtin-memcpy -ffunction-sections -fdata-sections -fno-common -DNDEBUG -DSTM32U585xx $REL"
 OWN="-Wall -Wextra -Werror -Wshadow -fstack-protector-strong"
 DEF="-DCV_USE_TREZOR_CRYPTO=1 -DCV_USE_SECP256K1=1 -DCV_USE_LIBSODIUM=1 -DUSE_KECCAK=1 -DUSE_BIP39_CACHE=0 -DCV_PIN_PBKDF2_ITERS=20000U -DCV_POOL_SIZE=12288U -DMBEDTLS_CONFIG_FILE=\"cv_mbedtls.h\" -DT1oI2C -DT1oI2C_UM11225 -DWITH_PLATFORM_SCP03 -Dsodium_misuse=abort"

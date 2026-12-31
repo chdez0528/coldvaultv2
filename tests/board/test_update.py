@@ -93,6 +93,21 @@ def t_factory_cut():
     except PowerCut: pass
     b.keys = set(); b.power_on(); b.want('New wallet', 60000); print('   power cut right after the SE050 took its new keys: setup finishes')
 
+def t_setup_cuts():
+    """The power goes while the SE050 stores its secret or the encrypted seed, before or after it did."""
+    for nth in range(4):
+        b = new(); factory(b); left = [nth]
+        def cut(oid, done):
+            if left[0] == 0: b.dead = PowerCut()
+            left[0] -= 1
+        b.se.on_file = cut
+        try: restore(b, ABANDON, '8642'); raise AssertionError('no cut')
+        except PowerCut: pass
+        b.se.on_file = None; b.keys = set(); b.power_on(); b.want('New wallet', 60000)
+        restore(b, ABANDON, '8642'); assert len([o for o in b.se.obj.values() if o['kind'] == 'file']) == 2, 'files left behind'
+        b.power_on(); unlock(b, '8642'); b.want('Ready', 60000)
+    print('   power cut while a wallet is being stored: an empty device, and setup works again')
+
 def t_dead_chips():
     b = new(); factory(b)
     for c in (b.se, b.at): c.dead = True; b.power_on(); b.want('failed its check', 60000); c.dead = False
@@ -100,5 +115,5 @@ def t_dead_chips():
     b.run(20); b.press(R); b.want('New wallet'); assert b.pins[('B', 0)] == 1; restore(b, ABANDON, '8642'); print('   missing chip stops the device; battery sleep and wake work')
 
 if __name__ == '__main__':
-    for n, t in (('1 tampered images', t_tamper), ('2 updates', t_updates), ('3 power cuts during update', t_cuts), ('4 power cuts in the vault', t_vault_cuts), ('5 power cut in factory setup', t_factory_cut), ('6 chips and sleep', t_dead_chips)):
+    for n, t in (('1 tampered images', t_tamper), ('2 updates', t_updates), ('3 power cuts during update', t_cuts), ('4 power cuts in the vault', t_vault_cuts), ('5 power cut in factory setup', t_factory_cut), ('6 chips and sleep', t_dead_chips), ('7 power cuts while making a wallet', t_setup_cuts)):
         if not only or n[0] in only: print(n); t()

@@ -38,7 +38,8 @@ extern "C" {
 #define CV_VAULT_VERIFIER_LEN       (32U)
 #define CV_VAULT_SE_SECRET_LEN      (32U)
 #define CV_VAULT_DEVICE_UID_LEN     (8U)
-#define CV_VAULT_SCHEMA_VERSION     (2U)    /**< 1: up to firmware 1.3, seed only. Still opens. */
+#define CV_VAULT_SCHEMA_VERSION     (2U)    /**< 1 was firmware up to 1.3 and is not read any more */
+#define CV_VAULT_SCHEMA_IN_SE       (3U)    /**< as 2, but iv, ciphertext and tag are in the secure element and zero here */
 
 /**
  * What the vault protects: the seed, and the entropy the words stand for. The
@@ -47,7 +48,7 @@ extern "C" {
 typedef struct {
     uint8_t seed[CV_BIP39_SEED_LEN];
     uint8_t entropy[CV_ENTROPY_256_BYTES];
-    uint8_t entropy_len;                     /**< 16 or 32; 0 if unknown (made by firmware up to 1.3) */
+    uint8_t entropy_len;                     /**< 16 or 32; 0 inside a passphrase wallet */
     uint8_t zero[3];
 } cv_secret_t;
 #define CV_SECRET_REST              (sizeof(cv_secret_t) - CV_BIP39_SEED_LEN)
@@ -116,6 +117,13 @@ typedef struct {
     int (*session_key_put)(const uint8_t key[32]);
     int (*session_key_get)(uint8_t key[32]);
     void (*session_key_drop)(void);
+    /**
+     * Optional, both or none. Keeps the encrypted secret inside the secure element
+     * instead of the vault record: written once per wallet, right after se_enroll,
+     * and given out only for the right PIN. se_wipe_slots must erase it too.
+     */
+    int (*se_vault_put)(const uint8_t *in, size_t len);
+    int (*se_vault_get)(const uint8_t *pin_key, size_t pin_key_len, uint8_t *out, size_t len);
 } cv_vault_hal_t;
 
 /** The secret while unlocked: AES-256-GCM under a random key made for this unlock. */
@@ -137,9 +145,16 @@ typedef struct {
     uint8_t  pin_verifier[CV_VAULT_VERIFIER_LEN];
     uint8_t  ciphertext[CV_BIP39_SEED_LEN];
     uint8_t  gcm_tag[CV_VAULT_TAG_LEN];
-    uint8_t  rest[CV_SECRET_REST];           /**< since version 2: ciphertext of the entropy, same tag */
+    uint8_t  rest[CV_SECRET_REST];           /**< ciphertext of the entropy, same tag */
 } cv_vault_record_t;
-#define CV_VAULT_RECORD_V1_LEN      (offsetof(cv_vault_record_t, rest))
+
+/** What the secure element keeps with version 3. A whole number of AES blocks. */
+typedef struct {
+    uint8_t iv[CV_VAULT_IV_LEN];
+    uint8_t ciphertext[sizeof(cv_secret_t)];
+    uint8_t gcm_tag[CV_VAULT_TAG_LEN];
+} cv_vault_box_t;
+_Static_assert(sizeof(cv_vault_box_t) == 128U, "vault box");
 
 /**
  * @brief Initialize the PIN vault subsystem and bind hardware SE callbacks.

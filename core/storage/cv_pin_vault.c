@@ -39,13 +39,6 @@ uint32_t cv_vault_backoff_ms(uint32_t failed_attempts)
     return (1000U << (failed_attempts - 1U));
 }
 
-/** Stored length of a record, by its version. 0 for a version this firmware does not know. */
-static size_t record_len(const cv_vault_record_t *rec)
-{
-    return (rec->version == CV_VAULT_SCHEMA_VERSION) ? sizeof(*rec)
-         : ((rec->version == 1U) ? CV_VAULT_RECORD_V1_LEN : 0U);
-}
-
 static cv_vault_err_t vault_load_record(cv_vault_record_t *rec)
 {
     memset(rec, 0, sizeof(*rec));
@@ -56,12 +49,8 @@ static cv_vault_err_t vault_load_record(cv_vault_record_t *rec)
         if (rc == 1) {
             return CV_VAULT_ERR_NOT_PROVISIONED;
         }
-        if (rc != 0) {                       /* storage that wants the exact length: try the older one */
-            memset(rec, 0, sizeof(*rec));
-            len = CV_VAULT_RECORD_V1_LEN;
-            rc = g_hal->nvs_load_blob(rec, &len);
-        }
-        if (rc != 0 || len != record_len(rec) ||
+        if (rc != 0 || len != sizeof(*rec) ||
+            (rec->version != CV_VAULT_SCHEMA_VERSION && rec->version != CV_VAULT_SCHEMA_IN_SE) ||
             rec->pbkdf2_iters < CV_PIN_PBKDF2_ITERS) {
             cv_secure_zeroize(rec, sizeof(*rec));
             return CV_VAULT_ERR_STORAGE_FAIL;
@@ -75,7 +64,7 @@ static cv_vault_err_t vault_load_record(cv_vault_record_t *rec)
 static cv_vault_err_t vault_save_record(const cv_vault_record_t *rec)
 {
     if (g_hal != NULL && g_hal->nvs_save_blob != NULL) {
-        return (g_hal->nvs_save_blob(rec, record_len(rec)) == 0)
+        return (g_hal->nvs_save_blob(rec, sizeof(*rec)) == 0)
                    ? CV_VAULT_OK
                    : CV_VAULT_ERR_STORAGE_FAIL;
     }
@@ -106,26 +95,26 @@ static cv_vault_err_t build_vault_aad(uint32_t version, uint8_t aad_out[12])
 
 /**
  * @brief Derive vault KEK (32B) and PIN verifier (32B) from PIN + salt +
- *        both hardware Secure Elements (SE050 + ATECC608B).
+ *        both hardware Secure Elements (SE050 + ATECC608B). The stretched PIN is
+ *        handed back too: the SE050 wants it again for the vault box.
  */
 static cv_vault_err_t derive_vault_keys(
     bool enroll,
-    uint32_t version,
     const char *pin,
     size_t pin_len,
     const uint8_t salt[CV_VAULT_SALT_LEN],
     uint32_t pbkdf2_iters,
+    uint8_t pin_key[32],
     uint8_t kek_out[CV_KEK_LEN],
     uint8_t verifier_out[CV_VAULT_VERIFIER_LEN])
 {
-    uint8_t pin_key[32];
     uint8_t se050_sec[CV_VAULT_SE_SECRET_LEN];
     uint8_t atecc_sec[CV_VAULT_SE_SECRET_LEN];
     uint8_t at_in[32];
     uint8_t ikm[32U + CV_VAULT_SE_SECRET_LEN + CV_VAULT_SE_SECRET_LEN];
     cv_vault_err_t ret = CV_VAULT_ERR_CRYPTO_FAIL;
 
-    memset(pin_key, 0, sizeof(pin_key));
+    memset(pin_key, 0, 32U);
     memset(se050_sec, 0, sizeof(se050_sec));
     memset(atecc_sec, 0, sizeof(atecc_sec));
     memset(at_in, 0, sizeof(at_in));
@@ -146,28 +135,26 @@ static cv_vault_err_t derive_vault_keys(
             (const unsigned char *)pin, pin_len,
             salt, CV_VAULT_SALT_LEN,
             pbkdf2_iters,
-            sizeof(pin_key),
+            32U,
             pin_key) != 0) {
         goto cleanup;
     }
 
     /* 2. Mix with both hardware Secure Elements (defense-in-depth) */
     if (enroll && g_hal->se_enroll != NULL &&
-        g_hal->se_enroll(pin_key, sizeof(pin_key)) != 0) {
+        g_hal->se_enroll(pin_key, 32U) != 0) {
         ret = CV_VAULT_ERR_SE_FAIL;
         goto cleanup;
     }
-    int se_rc = g_hal->se050_derive_secret(pin_key, sizeof(pin_key), se050_sec);
+    int se_rc = g_hal->se050_derive_secret(pin_key, 32U, se050_sec);
     if (se_rc != 0) {
         ret = (se_rc == 1) ? CV_VAULT_ERR_WRONG_PIN : CV_VAULT_ERR_SE_FAIL;
         goto cleanup;
     }
     /* The ATECC608B is asked in the clear, so it gets a value that says nothing about
-     * the PIN to anyone who lacks the SE050's secret. Version 1 records did not. */
-    if (version == 1U) {
-        memcpy(at_in, pin_key, sizeof(at_in));
-    } else if (mbedtls_hkdf(sha256_info, se050_sec, sizeof(se050_sec),
-                            pin_key, sizeof(pin_key),
+     * the PIN to anyone who lacks the SE050's secret. */
+    if (mbedtls_hkdf(sha256_info, se050_sec, sizeof(se050_sec),
+                            pin_key, 32U,
                             CV_ATECC_TAG, sizeof(CV_ATECC_TAG) - 1U,
                             at_in, sizeof(at_in)) != 0) {
         goto cleanup;
@@ -177,7 +164,7 @@ static cv_vault_err_t derive_vault_keys(
         goto cleanup;
     }
 
-    memcpy(ikm, pin_key, sizeof(pin_key));
+    memcpy(ikm, pin_key, 32U);
     memcpy(ikm + 32U, se050_sec, sizeof(se050_sec));
     memcpy(ikm + 32U + CV_VAULT_SE_SECRET_LEN, atecc_sec, sizeof(atecc_sec));
 
@@ -199,12 +186,12 @@ static cv_vault_err_t derive_vault_keys(
     ret = CV_VAULT_OK;
 
 cleanup:
-    cv_secure_zeroize(pin_key, sizeof(pin_key));
     cv_secure_zeroize(se050_sec, sizeof(se050_sec));
     cv_secure_zeroize(atecc_sec, sizeof(atecc_sec));
     cv_secure_zeroize(at_in, sizeof(at_in));
     cv_secure_zeroize(ikm, sizeof(ikm));
     if (ret != CV_VAULT_OK) {
+        cv_secure_zeroize(pin_key, 32U);
         cv_secure_zeroize(kek_out, CV_KEK_LEN);
         cv_secure_zeroize(verifier_out, CV_VAULT_VERIFIER_LEN);
     }
@@ -218,7 +205,8 @@ cv_vault_err_t cv_vault_init(const cv_vault_hal_t *hal)
         hal->atecc_inc_pin_counter == NULL || hal->se_wipe_slots == NULL ||
         hal->get_device_uid == NULL || hal->get_uptime_ms == NULL ||
         hal->trng == NULL || hal->nvs_load_blob == NULL ||
-        hal->nvs_save_blob == NULL || hal->nvs_erase == NULL) {
+        hal->nvs_save_blob == NULL || hal->nvs_erase == NULL ||
+        (hal->se_vault_put == NULL) != (hal->se_vault_get == NULL)) {
         return CV_VAULT_ERR_INVALID_ARG;
     }
 
@@ -256,6 +244,7 @@ cv_vault_err_t cv_vault_provision(
     cv_vault_record_t rec;
     memset(&rec, 0, sizeof(rec));
 
+    uint8_t pin_key[32];
     uint8_t kek[CV_KEK_LEN];
     uint8_t aad[12];
     uint8_t iv_entropy[CV_ENTROPY_128_BYTES];
@@ -264,6 +253,7 @@ cv_vault_err_t cv_vault_provision(
     mbedtls_gcm_init(&gcm);
     cv_vault_err_t ret = CV_VAULT_ERR_CRYPTO_FAIL;
 
+    memset(pin_key, 0, sizeof(pin_key));
     memset(kek, 0, sizeof(kek));
     memset(aad, 0, sizeof(aad));
     memset(iv_entropy, 0, sizeof(iv_entropy));
@@ -284,13 +274,13 @@ cv_vault_err_t cv_vault_provision(
     }
     memcpy(rec.iv, iv_entropy, CV_VAULT_IV_LEN);
 
-    rec.version = CV_VAULT_SCHEMA_VERSION;
+    rec.version = (g_hal->se_vault_put != NULL) ? CV_VAULT_SCHEMA_IN_SE : CV_VAULT_SCHEMA_VERSION;
     rec.pbkdf2_iters = CV_PIN_PBKDF2_ITERS;
     rec.counter_baseline = hw_counter;
     rec.nvs_fail_count = 0U;
 
-    ret = derive_vault_keys(true, rec.version, pin, pin_len, rec.salt, rec.pbkdf2_iters,
-                            kek, rec.pin_verifier);
+    ret = derive_vault_keys(true, pin, pin_len, rec.salt, rec.pbkdf2_iters,
+                            pin_key, kek, rec.pin_verifier);
     if (ret != CV_VAULT_OK) {
         goto cleanup;
     }
@@ -311,13 +301,32 @@ cv_vault_err_t cv_vault_provision(
         goto cleanup;
     }
 
-    memcpy(rec.ciphertext, ct, sizeof(rec.ciphertext));
-    memcpy(rec.rest, ct + sizeof(rec.ciphertext), sizeof(rec.rest));
+    if (rec.version == CV_VAULT_SCHEMA_IN_SE) {
+        /* Read back through the PIN before the record makes this a wallet: a power
+         * cut or a bad write until then leaves an empty device, and the words. */
+        cv_vault_box_t box, back;
+        memcpy(box.iv, rec.iv, sizeof(box.iv));
+        memcpy(box.ciphertext, ct, sizeof(box.ciphertext));
+        memcpy(box.gcm_tag, rec.gcm_tag, sizeof(box.gcm_tag));
+        memset(&back, 0, sizeof(back));
+        if (g_hal->se_vault_put((const uint8_t *)&box, sizeof(box)) != 0 ||
+            g_hal->se_vault_get(pin_key, sizeof(pin_key), (uint8_t *)&back, sizeof(back)) != 0 ||
+            memcmp(&box, &back, sizeof(box)) != 0) {
+            ret = CV_VAULT_ERR_SE_FAIL;
+            goto cleanup;
+        }
+        memset(rec.iv, 0, sizeof(rec.iv));
+        memset(rec.gcm_tag, 0, sizeof(rec.gcm_tag));
+    } else {
+        memcpy(rec.ciphertext, ct, sizeof(rec.ciphertext));
+        memcpy(rec.rest, ct + sizeof(rec.ciphertext), sizeof(rec.rest));
+    }
 
     ret = vault_save_record(&rec);
 
 cleanup:
     mbedtls_gcm_free(&gcm);
+    cv_secure_zeroize(pin_key, sizeof(pin_key));
     cv_secure_zeroize(kek, sizeof(kek));
     cv_secure_zeroize(aad, sizeof(aad));
     cv_secure_zeroize(iv_entropy, sizeof(iv_entropy));
@@ -380,13 +389,16 @@ cv_vault_err_t cv_vault_unlock(
         return ret;
     }
 
+    uint8_t pin_key[32];
     uint8_t kek[CV_KEK_LEN];
     uint8_t computed_verifier[CV_VAULT_VERIFIER_LEN];
     uint8_t aad[12];
     uint8_t ct[sizeof(cv_secret_t)];
+    uint8_t iv[CV_VAULT_IV_LEN], tag[CV_VAULT_TAG_LEN];
     mbedtls_gcm_context gcm;
     mbedtls_gcm_init(&gcm);
 
+    memset(pin_key, 0, sizeof(pin_key));
     memset(kek, 0, sizeof(kek));
     memset(computed_verifier, 0, sizeof(computed_verifier));
     memset(aad, 0, sizeof(aad));
@@ -483,8 +495,8 @@ cv_vault_err_t cv_vault_unlock(
     }
 
     /* Derive candidate KEK and PIN verifier */
-    ret = derive_vault_keys(false, rec.version, pin, pin_len, rec.salt, rec.pbkdf2_iters,
-                            kek, computed_verifier);
+    ret = derive_vault_keys(false, pin, pin_len, rec.salt, rec.pbkdf2_iters,
+                            pin_key, kek, computed_verifier);
     if (ret == CV_VAULT_ERR_WRONG_PIN) {
         ret = handle_failed_unlock(effective_fails, CV_VAULT_ERR_WRONG_PIN,
                                    remaining_attempts, backoff_ms_out);
@@ -513,8 +525,26 @@ cv_vault_err_t cv_vault_unlock(
 
     /* PIN verified: authenticate & decrypt the secret with AES-256-GCM */
     memset(secret_out, 0, sizeof(*secret_out));
-    memcpy(ct, rec.ciphertext, sizeof(rec.ciphertext));
-    memcpy(ct + sizeof(rec.ciphertext), rec.rest, sizeof(rec.rest));
+    if (rec.version == CV_VAULT_SCHEMA_IN_SE) {
+        cv_vault_box_t box;
+        if (g_hal->se_vault_get == NULL ||
+            g_hal->se_vault_get(pin_key, sizeof(pin_key), (uint8_t *)&box, sizeof(box)) != 0) {
+            /* The PIN was right, so a chip that fails here must not cost a try. */
+            rec.counter_baseline = hw_counter;
+            rec.nvs_fail_count = 0U;
+            (void)vault_save_record(&rec);
+            ret = CV_VAULT_ERR_SE_FAIL;
+            goto cleanup;
+        }
+        memcpy(iv, box.iv, sizeof(iv));
+        memcpy(ct, box.ciphertext, sizeof(ct));
+        memcpy(tag, box.gcm_tag, sizeof(tag));
+    } else {
+        memcpy(iv, rec.iv, sizeof(iv));
+        memcpy(ct, rec.ciphertext, sizeof(rec.ciphertext));
+        memcpy(ct + sizeof(rec.ciphertext), rec.rest, sizeof(rec.rest));
+        memcpy(tag, rec.gcm_tag, sizeof(tag));
+    }
     ret = build_vault_aad(rec.version, aad);
     if (ret != CV_VAULT_OK) {
         goto cleanup;
@@ -522,10 +552,10 @@ cv_vault_err_t cv_vault_unlock(
 
     if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, kek, CV_KEK_LEN * 8U) != 0 ||
         mbedtls_gcm_auth_decrypt(&gcm,
-                                 (rec.version == 1U) ? CV_BIP39_SEED_LEN : sizeof(ct),
-                                 rec.iv, sizeof(rec.iv),
+                                 sizeof(ct),
+                                 iv, sizeof(iv),
                                  aad, sizeof(aad),
-                                 rec.gcm_tag, sizeof(rec.gcm_tag),
+                                 tag, sizeof(tag),
                                  ct, (uint8_t *)secret_out) != 0) {
         cv_secure_zeroize(secret_out, sizeof(*secret_out));
         ret = handle_failed_unlock(effective_fails, CV_VAULT_ERR_AUTH_FAIL,
@@ -553,6 +583,7 @@ cv_vault_err_t cv_vault_unlock(
 
 cleanup:
     mbedtls_gcm_free(&gcm);
+    cv_secure_zeroize(pin_key, sizeof(pin_key));
     cv_secure_zeroize(kek, sizeof(kek));
     cv_secure_zeroize(computed_verifier, sizeof(computed_verifier));
     cv_secure_zeroize(aad, sizeof(aad));

@@ -49,11 +49,21 @@ Do not seal a board with firmware older than 1.4: its bootloader stays for good,
 
 **Do steps 2 to 4 on a few boards first and test them fully.** To certify a test board that runs a development build, use `coldvault-sign certify dev dev`: the app then calls it a development device, never genuine. Development builds (`make`) never seal, show DEVELOPMENT on screen, and run the same code otherwise.
 
+## The first board of a design
+
+Nothing has met real chips yet, so switch things on one at a time. Use development builds only: they never seal. Stop at the first step that fails, and write down what the screen says.
+
+1. `ALARM=off firmware/build.sh`, and load its factory file as in "Each board", step 1. Nothing permanent has happened yet. Check the screen, all three buttons and that the computer sees the USB device.
+2. **Factory setup**, hold OK. This is permanent for the two security chips, and their new keys exist only in this board's flash: never erase the whole chip afterwards.
+3. Create a wallet, write the words down, lock, unlock. Enter one wrong PIN, then the right one. Pull the power and unlock again. Erase, and restore from the words. Then a small test payment, then Bluetooth.
+4. `firmware/build.sh`, and install its `.cvf` from the app. That tests an update too, and switches the alarm on. An alarm locks and restarts the device and says why; it never erases the wallet. After one, it is switched on again only once the PIN was entered. If it goes off in normal use, load the first build again and note the reason shown.
+5. Let it run cold, warm, on a low battery and through sleep before you trust the alarm. See O13 in `docs/AUDIT.md`.
+
+Use no real money on a development build.
+
 ## Updating a customer's device
 
 ColdVault app, Settings, Update firmware. If the app on the device does not start: hold SW3 (next) while it starts, and the update screen opens. The wallet stays on the device.
-
-**Test boards from before the two signatures:** their update screen refuses the new files, and the new one refuses the old files. Load the new factory file once by the USB loader as in "Each board", step 1, without erasing the whole chip: the wallet and the keys of the security chips stay.
 
 ## Before the first sale
 

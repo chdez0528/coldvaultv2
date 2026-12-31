@@ -26,7 +26,10 @@ void se050_sleep(void);                       /* power down until the next comma
 int  se050_random(uint8_t *out, size_t len);
 int  se050_enroll(uint32_t object, const uint8_t *pin_key, size_t n);
 int  se050_derive(uint32_t object, const uint8_t *pin_key, size_t n, uint8_t out[32]); /* 1 = PIN refused */
-int  se050_forget(uint32_t object);
+/* The wallet's encrypted seed, in a file of its own. Written once, read only with the PIN. */
+int  se050_box_put(uint32_t object, const uint8_t *in, size_t len);                    /* len: multiple of 16, up to 128 */
+int  se050_box_get(uint32_t object, const uint8_t *pin_key, size_t n, uint8_t *out, size_t len);
+int  se050_forget(uint32_t object);           /* erases the secret and the box */
 /* The device's identity: a P-256 key made inside the SE050 that nobody can read or replace. */
 int  se050_identity_make(void);               /* does nothing if it exists */
 int  se050_identity_public(uint8_t out[65]);

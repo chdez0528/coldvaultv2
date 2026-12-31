@@ -44,6 +44,8 @@ static int se_enroll(const uint8_t *k, size_t n)
     return rc;
 }
 static int at_derive(const uint8_t *k, size_t n, uint8_t out[32]) { return (n == 32U) ? atecc_mac(k, out) : -1; }
+static int box_put(const uint8_t *in, size_t n) { return se050_box_put(g_dev.pin_object, in, n); }
+static int box_get(const uint8_t *k, size_t kn, uint8_t *out, size_t n) { return se050_box_get(g_dev.pin_object, k, kn, out, n); }
 static int counter_read(uint32_t *v) { return atecc_counter(false, v); }
 static int counter_inc(uint32_t *v) { return atecc_counter(true, v); }
 static int chips_wipe(void) { return se050_forget(g_dev.pin_object); }
@@ -61,7 +63,7 @@ static int v_erase(void) { return store_erase(STORE_VAULT); }
 static const cv_trng_hal_t g_rng = { se050_random, atecc_random };
 static const cv_vault_hal_t g_hal = { se_derive, at_derive, counter_read, counter_inc, chips_wipe, device_uid,
                                       sys_ms64, &g_rng, v_load, v_save, v_erase, se_enroll, se_ready,
-                                      session_key_put, session_key_get, session_key_drop };
+                                      session_key_put, session_key_get, session_key_drop, box_put, box_get };
 
 static void enter_update(void)
 {
@@ -124,7 +126,11 @@ static cv_app_platform_t g_pf = {
 #ifdef CV_RELEASE
     .notice = NULL,
 #else
+#ifdef CV_ALARM_OFF
+    .notice = "TEST BUILD, ALARM OFF. Not locked, not for real money.",
+#else
     .notice = "DEVELOPMENT BUILD. Not locked, not for real money.",
+#endif
 #endif
     .radio = radio_power, .radio_send = radio_send, .radio_drop = radio_drop, .pairs_load = pairs_load, .pairs_save = pairs_save,
     .enter_update = enter_update, .identity = identity, .certify = certify,

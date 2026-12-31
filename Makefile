@@ -22,6 +22,8 @@ board-test: all
 	python3 tests/board/test_hardening.py build/fw-dev
 	python3 tests/board/test_radio.py build/fw-dev
 	python3 tests/board/test_coins.py build/fw-dev
+	rm -rf build/fw-off && cp -r build/fw-dev build/fw-keep && ALARM=off firmware/build.sh && mv build/fw-dev build/fw-off && mv build/fw-keep build/fw-dev
+	python3 tests/board/test_first_start.py build/fw-off build/fw-dev
 case:
 	python3 hardware/case/check_fit.py && python3 hardware/case/make_case.py hardware/case
 clean:

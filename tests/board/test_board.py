@@ -190,17 +190,18 @@ def t_dead_chip(b):
     b.power_on(); pin(b, '8642'); b.want('Ready', 60000); print('   a dead SE050 is reported and costs no PIN try; the wallet opens once it answers')
 
 def t_eight_wrong(b):
-    b.press(R); b.press(OK); u, s = [k for k, o in b.se.obj.items() if o['kind'] == 'pin'][0], [k for k, o in b.se.obj.items() if o['kind'] == 'file'][0]
+    b.press(R); b.press(OK); u, s = [k for k, o in b.se.obj.items() if o['kind'] == 'pin'][0], [k for k, o in b.se.obj.items() if o['kind'] == 'file']; assert len(s) == 2
     b.want('Enter PIN')
     for i in range(8):
         pin(b, '9191' if i % 2 else '2727')
         if i < 7: b.want(f'{7 - i} tries left', 60000); b.run((1000 << i) + 300)
     b.want('Device erased', 60000)
-    assert s not in b.se.obj, 'the secret is still in the SE050'
+    assert not any(k in b.se.obj for k in s), 'the secret or the encrypted seed is still in the SE050'
     assert u in b.se.obj and b.se.obj[u]['bad'] == 8, 'the PIN object must stay dead'
     assert bytes(b.flash[0xF0000:0xF4000]) == b'\xff' * 0x4000
     b.press(OK, 1700); b.want('New wallet'); w = create(b, '7410')
     assert len([o for o in b.se.obj.values() if o['kind'] == 'pin']) == 2, 'a new wallet must use a new PIN object'
+    assert len([o for o in b.se.obj.values() if o['kind'] == 'file']) == 2, 'files left behind'
     print('   eight wrong PINs erase flash and chip; a new wallet gets a fresh PIN object')
 
 def t_mistakes_then_right():

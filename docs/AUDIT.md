@@ -1,4 +1,4 @@
-# Security audit, firmware 1.3.0, 2026-12-31
+# Security audit, firmware 1.4.0, 2026-12-31
 
 The line-by-line review below is from 1.1.0. Version 1.3.0 adds the coins listed under "New in 1.3.0", and those were tested as described there.
 
@@ -39,7 +39,7 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 | An old, weaker version is put back | Signed images carry a minimum version. The device refuses anything below it. |
 | Power is cut during an update | The old version stays until the new one is complete and checked. Then installing resumes. |
 | A stolen device, PIN guessing | 8 tries, counted inside the SE050, with growing waits. Then the wallet is erased. |
-| The flash is copied | The seed is AES-256-GCM encrypted under a key that needs the PIN, the SE050 and the ATECC608B. |
+| The flash is copied | It holds no copy of the seed, not even an encrypted one. The SE050 keeps that and gives it out only for the right PIN. It is AES-256-GCM encrypted under a key that needs the PIN, the SE050 and the ATECC608B. |
 | The wires to the SE050 are tapped | SCP03: encrypted and authenticated, keys per device. |
 | The computer is infected | Every hash is computed on the device from what the screen showed. Unknown transactions are refused, never signed blind. |
 | The debug port or factory loader | Sealing sets RDP level 2, write-protects the bootloader and ignores the BOOT0 button. |
@@ -72,11 +72,12 @@ A large quantum computer, which does not exist today, would break Ed25519, X2551
 
 ## New in 1.4.0
 
+- The encrypted seed moved from the main chip's flash into the SE050: a 128-byte file, readable only in a session opened with the PIN. The SE050 alone cannot decrypt it. It is written once per wallet and read back before the wallet counts as made, so a power cut during setup leaves an empty device. No new way to lose a wallet: without its SE050 a wallet could not be opened before either. A fault of the chip after it accepted the PIN costs no try. While the wallet is open, the main chip still has to work with the seed: this SE050 cannot derive the coins' keys.
 - The seed is held in memory only encrypted, under a key made for each unlock. The key sits in the main chip's backup registers, which the chip erases on an alarm. It is decrypted into the stack for one key derivation, then wiped.
 - Internal alarms: supply voltage, temperature, crypto fault, and the debug port on customer builds. The device locks, restarts and says why. It never erases the wallet. The alarm is armed at the start, or after the next unlock if the last restart was an alarm, so it cannot restart forever.
 - The bootloader clears an alarm before it touches memory. The app arms the alarm only if the bootloader has said that it can do this. **Sealing freezes the bootloader, so a unit sealed with an older version works but never gets the alarm.**
 - Random waits between the two halves of double checks. The signing key is derived twice and compared. A digest taken when a payment is shown is checked before signing. A certified customer unit that is no longer sealed stops.
-- Optional BIP-39 passphrase, typed on the device. The stored record now also holds the words' entropy, under the same encryption. Records from 1.3 still open.
+- Optional BIP-39 passphrase, typed on the device. The stored record now also holds the words' entropy, under the same encryption. Records made by 1.3 are not read any more.
 
 ## New in 1.3.0
 
@@ -103,7 +104,6 @@ A large quantum computer, which does not exist today, would break Ed25519, X2551
 | Seed in RAM while unlocked and idle | Not found |
 | Alarms on the ARM image (modelled) | Locks, restarts, says why, keeps the wallet. A flat battery is not reported as an alarm |
 | Passphrase on the ARM image | Same wallet as an independent program gives, same code each time, nothing left in memory |
-| A wallet made by 1.3.0, opened by 1.4.0 | Opens with the same addresses |
 | Bitcoin on the ARM image | Both signatures verified by an independent library. Unproven amounts refused. |
 | Bluetooth on the ARM image | Pairing, payment, reconnecting and forgetting work. Changed, repeated and man-in-the-middle messages refused. The Bluetooth chip itself was modelled: its program was built but never run. |
 | Companion app updating the real image over the emulated USB port | Works, same wallet afterwards |
@@ -119,7 +119,7 @@ Reference points: [Trezor boot stages](https://docs.trezor.io/trezor-firmware/co
 | O3 | Must do | Genuineness is built, but the repository holds a **public development key**. Make your own certificate key before selling, or anyone can certify a fake. |
 | O4 | Medium | The SE050 channel keys sit in MCU flash and rely on RDP level 2. Wrapping them with the STM32's hardware key would help. TrustZone is not used. |
 | O5 | Medium | Two signing keys, and both are needed. Losing either ends updates. Two-of-three signing would be better against loss. |
-| O6 | Medium | The ATECC608B bus is plain, and error answers on the SE050 bus are not authenticated. Someone with a probe can cause a wrong-PIN count or an erase. What the ATECC608B is sent is worked out from the SE050's secret and the PIN together, so the bus shows nothing by which to test a PIN (from 1.4; a wallet made by 1.3 keeps the older form until it is erased and restored). |
+| O6 | Medium | The ATECC608B bus is plain, and error answers on the SE050 bus are not authenticated. Someone with a probe can cause a wrong-PIN count or an erase. What the ATECC608B is sent is worked out from the SE050's secret and the PIN together, so the bus shows nothing by which to test a PIN. |
 | O7 | Low | Solana main and test networks look the same in a transaction, so the device shows only "Solana". |
 | O8 | Low | Bitcoin, Bluetooth and genuineness are new in 1.1 and need the same outside review as the rest. |
 | O9 | Low | Each paired app sends the same identity when it reconnects, so someone nearby could recognise it. The content stays private. |

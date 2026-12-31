@@ -66,7 +66,7 @@ On Ubuntu 24.04 (in Windows: WSL), with `clang`, `lld` and `llvm` from Ubuntu, `
 
     PIN --PBKDF2--> pin key --> SE050: right PIN? then releases secret S (8 tries, then never)
                             --> ATECC608B: MAC of (S, pin key) with a key that never leaves it
-    pin key + S + MAC --HKDF--> AES-256-GCM key --> encrypted seed in flash
+    pin key + S + MAC --HKDF--> AES-256-GCM key --> encrypted seed, kept in the SE050 behind the PIN
 
 PINs have 4 to 50 digits.
 
@@ -80,12 +80,13 @@ Firmware updates carry a second, quantum-safe signature (SLH-DSA, FIPS 205) besi
 
 ## What is new in 1.4.0
 
+- The encrypted seed is kept in the SE050, not in the main chip. It is given out only for the right PIN
 - The seed stays encrypted in memory while the wallet is open
 - The chip's alarm for voltage, temperature and internal faults locks and restarts the device, and the screen says why. The wallet is kept
 - Checks that decide something are done twice, a random moment apart. The signing key is worked out twice, and the payment is compared with what was shown
-- Optional passphrase. A wallet set up by 1.3 or older opens as before, but must be erased and restored from its words before it can use one
+- Optional passphrase
 - Quantum-safe signatures beside the old ones on firmware updates and the maker's certificate, and a quantum-safe key exchange on Bluetooth. Apps have to pair again
-- There is no way back to 1.3 once 1.4 is installed
+- 1.4 is the first version meant for a board. It does not open wallets made by 1.3, and there is no way back to 1.3 once it is installed
 
 ## What was new in 1.3.0
 
