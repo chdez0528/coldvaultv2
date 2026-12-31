@@ -190,7 +190,7 @@ type Service struct {
 	Main, Testing *Net
 	Dial          func() (*device.Device, error)
 	DialAir       func(*device.Pairing) (*device.Device, error)
-	PairAir       func(dir string, show func(string)) (*device.Device, *device.Pairing, error)
+	PairAir       func(dir string, ask func(string) <-chan bool) (*device.Device, *device.Pairing, error)
 	dir           string
 
 	mu      sync.Mutex
