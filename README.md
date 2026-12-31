@@ -28,7 +28,7 @@ Limits worth knowing:
 - Dogecoin, Bitcoin Cash and Zcash balances come from a free server with a daily limit, so they refresh every ten minutes.
 - Not supported: Monero, staking, NFTs, and tokens on Cardano, XRP Ledger, Stellar, TON, Sui, Cosmos, NEAR, Aptos, Algorand, Hedera, Polkadot, Filecoin, Tezos and Kaspa.
 
-**Bluetooth** is off until it is switched on at the device. The link is encrypted from the main chip to the app, and pairing compares a 6-digit code. Firmware updates need the cable.
+**Bluetooth** is off until it is switched on at the device. The link is encrypted from the main chip to the app, and pairing compares a 6-digit code, which you confirm on the device and in the app. Firmware updates need the cable.
 
 ## Try it without hardware
 

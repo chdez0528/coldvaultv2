@@ -46,7 +46,7 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 | A false Bitcoin amount or fee | The device reads every previous transaction itself and checks its hash. It works out the change address itself. |
 | A fake token with a known name | Only listed contracts get a name and decimals. Others show as unknown. |
 | A copied device | The genuine check: a key made inside the SE050 that cannot be read, certified by the maker. |
-| Someone in the middle of the Bluetooth link | Keys are committed to before the 6-digit code is shown, so a match cannot be searched for. AES-256-GCM with strict counters stops changes and repeats. |
+| Someone in the middle of the Bluetooth link | Keys are committed to before the 6-digit code is shown, so a match cannot be searched for. The person confirms the code on the device and in the app, and neither trusts the other before that. AES-256-GCM with strict counters stops changes and repeats. |
 | A hacked Bluetooth chip | It only passes on encrypted packets. It can block the link, but it cannot read or change it, or approve anything. |
 | Two devices get the same seed | Seeds mix three independent hardware generators and stop if one fails. |
 | Another program on the computer answers in place of the device | A local connection may only be the simulator, which gets test networks only. Certifying a device works by USB only. |

@@ -179,12 +179,18 @@ func OpenPairedAt(p *Pairing, simAddr string, search time.Duration) (*Device, er
 	return startWith(l, c), nil
 }
 
-// Pair connects to a new device. show receives the code to compare with the
-// device's screen; the person decides on the device.
-func Pair(dir string, show func(code string)) (*Device, *Pairing, error) {
-	return PairAt(dir, simdev.AirAddr, 20*time.Second, show)
+// ErrCodes: the person did not confirm that both screens show the same code.
+var ErrCodes = errors.New("the codes were not confirmed as the same, so nothing was saved here. If your ColdVault says Paired, choose Bluetooth, then Forget all on it")
+
+const pairWait = 130 * time.Second // a little longer than the device waits
+
+// Pair connects to a new device. ask shows the code to compare with the device's
+// screen and returns the person's answers: true for the same code, false to stop.
+// Nothing is kept until both the person here and the device have said yes.
+func Pair(dir string, ask func(code string) <-chan bool) (*Device, *Pairing, error) {
+	return PairAt(dir, simdev.AirAddr, 20*time.Second, ask)
 }
-func PairAt(dir, simAddr string, search time.Duration, show func(string)) (*Device, *Pairing, error) {
+func PairAt(dir, simAddr string, search time.Duration, ask func(string) <-chan bool) (*Device, *Pairing, error) {
 	l, err := dialRadio(simAddr, search)
 	if err != nil {
 		return nil, nil, err
@@ -212,12 +218,36 @@ func PairAt(dir, simAddr string, search time.Duration, show func(string)) (*Devi
 	if err := hand(l, wire.Msg{Cmd: wire.Pair2, Data: bytes.Join([][]byte{as, ae, nonce}, nil)}); err != nil {
 		return fail(err)
 	}
-	show(fmt.Sprintf("%06d", binary.BigEndian.Uint32(digest("ColdVault pair code", as, ae, nonce, ds, de))%1000000))
-	if a, err = answer(l, r, wire.Pair2, 32, 130*time.Second); err != nil {
-		return fail(errors.New("the code was not confirmed on the device"))
+	said := ask(fmt.Sprintf("%06d", binary.BigEndian.Uint32(digest("ColdVault pair code", as, ae, nonce, ds, de))%1000000))
+	type reply struct {
+		proof []byte
+		err   error
 	}
-	if !bytes.Equal(a, proof) {
-		return fail(errAir)
+	device := make(chan reply, 1)
+	go func() {
+		b, err := answer(l, r, wire.Pair2, 32, pairWait)
+		device <- reply{b, err}
+	}()
+	late := time.NewTimer(pairWait)
+	defer late.Stop()
+	for here, there := false, false; !here || !there; {
+		select {
+		case same := <-said:
+			if !same {
+				return fail(ErrCodes)
+			}
+			here = true
+		case x := <-device:
+			if x.err != nil {
+				return fail(errors.New("the code was not confirmed on the device"))
+			}
+			if !bytes.Equal(x.proof, proof) {
+				return fail(errAir)
+			}
+			there = true
+		case <-late.C:
+			return fail(ErrCodes)
+		}
 	}
 	p := &Pairing{Key: static.Bytes(), Device: ds, file: filepath.Join(dir, "bluetooth.json")}
 	d := startWith(l, c)
