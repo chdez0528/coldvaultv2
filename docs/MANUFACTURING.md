@@ -73,6 +73,7 @@ Azael app, Settings, Update firmware. If the app on the device does not start: h
 - The open items in `AUDIT.md`, O1 and O2 first.
 - A Bluetooth qualification (Bluetooth SIG) if you use the Bluetooth name.
 - CE/FCC testing and battery shipping rules (UN 38.3).
+- License texts: give `LICENSE`, `COPYRIGHT.md` and the license texts of the other projects it lists with the app download and the device. Their licenses ask for it.
 
 ## Case and battery
 
