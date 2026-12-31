@@ -1,6 +1,6 @@
 /**
  * @file cv_wallet_fsm.c
- * @brief ColdVault hardware wallet finite state machine implementation.
+ * @brief Azael hardware wallet finite state machine implementation.
  */
 
 #include "cv_wallet_fsm.h"
@@ -128,6 +128,7 @@ void cv_fsm_lock_and_wipe_ram(cv_wallet_fsm_t *fsm)
     cv_memzero(fsm->onboarding_mnemonic, sizeof(fsm->onboarding_mnemonic));
     cv_memzero(fsm->pending_pin, sizeof(fsm->pending_pin));
     fsm->pending_pin_len = 0U;
+    fsm->changing_pin = false;
 
     /* Never allow LOCK_NOW to escape BOOT_VERIFY (fail-closed boot halt), WIPED, or ONBOARDING */
     if (fsm->state != CV_STATE_BOOT_VERIFY &&
@@ -475,6 +476,15 @@ cv_crypto_err_t cv_fsm_derive(const cv_wallet_fsm_t *fsm, cv_curve_t curve, cons
     return rc;
 }
 
+void cv_fsm_change_pin_cancel(cv_wallet_fsm_t *fsm)
+{
+    if (fsm == NULL || fsm->state != CV_STATE_IDLE) { return; }
+    fsm->changing_pin = false;
+    cv_memzero(fsm->pending_pin, sizeof(fsm->pending_pin));
+    fsm->pending_pin_len = 0U;
+    cv_pin_matrix_zeroize(&fsm->pin_matrix);
+}
+
 bool cv_fsm_can_use_passphrase(const cv_wallet_fsm_t *fsm)
 {
     cv_secret_t sec;
@@ -665,12 +675,19 @@ bool cv_fsm_setup_submit_verify(
         fsm->setup_verified  = true;
         fsm->setup_flow.step = CV_SETUP_STEP_SET_PIN;
         (void)cv_pin_matrix_generate(&fsm->pin_matrix, CV_PIN_PURPOSE_SETUP_NEW, trng);
-        fsm_notify_ui(fsm, "Seed Verified - Set 4-50 Digit PIN");
+        fsm_notify_ui(fsm, "Seed Verified - Set 8-50 Digit PIN");
         if (all_passed_out != NULL) {
             *all_passed_out = true;
         }
     }
     return true;
+}
+
+/** A new PIN: during setup, or after the current one was given. */
+static bool may_set_pin(const cv_wallet_fsm_t *fsm)
+{
+    return (fsm->state == CV_STATE_ONBOARDING && fsm->setup_verified) ||
+           (fsm->state == CV_STATE_IDLE && fsm->seed_loaded && !fsm->hidden && fsm->changing_pin);
 }
 
 bool cv_fsm_pin_matrix_start(
@@ -686,9 +703,14 @@ bool cv_fsm_pin_matrix_start(
             return false;
         }
     } else if (purpose == CV_PIN_PURPOSE_SETUP_NEW || purpose == CV_PIN_PURPOSE_SETUP_CONFIRM) {
-        if (fsm->state != CV_STATE_ONBOARDING || !fsm->setup_verified) {
+        if (!may_set_pin(fsm)) {
             return false;
         }
+    } else if (purpose == CV_PIN_PURPOSE_CHANGE_VERIFY) {
+        if (fsm->state != CV_STATE_IDLE || !fsm->seed_loaded || fsm->hidden) {
+            return false;
+        }
+        fsm->changing_pin = false;
     } else {
         return false;
     }
@@ -724,7 +746,7 @@ cv_vault_err_t cv_fsm_pin_matrix_submit(
     cv_vault_err_t ret = CV_VAULT_ERR_INVALID_ARG;
 
     if (purpose == CV_PIN_PURPOSE_SETUP_NEW) {
-        if (fsm->state != CV_STATE_ONBOARDING || !fsm->setup_verified) {
+        if (!may_set_pin(fsm)) {
             ret = CV_VAULT_ERR_NOT_PROVISIONED;
         } else {
             cv_memzero(fsm->pending_pin, sizeof(fsm->pending_pin));
@@ -742,7 +764,7 @@ cv_vault_err_t cv_fsm_pin_matrix_submit(
             }
         }
     } else if (purpose == CV_PIN_PURPOSE_SETUP_CONFIRM) {
-        if (fsm->state != CV_STATE_ONBOARDING || !fsm->setup_verified ||
+        if (!may_set_pin(fsm) ||
             fsm->pending_pin_len < CV_PIN_MATRIX_MIN_DIGITS) {
             ret = CV_VAULT_ERR_INVALID_ARG;
         } else if (pos_len != fsm->pending_pin_len ||
@@ -755,6 +777,12 @@ cv_vault_err_t cv_fsm_pin_matrix_submit(
             (void)cv_pin_matrix_generate(&fsm->pin_matrix, CV_PIN_PURPOSE_SETUP_NEW, trng);
             fsm_notify_ui(fsm, "PIN Mismatch - Try Again");
             ret = CV_VAULT_ERR_WRONG_PIN;
+        } else if (fsm->state == CV_STATE_IDLE) {
+            cv_secret_t secret;
+            ret = cv_session_open(&fsm->session, &secret) ? cv_vault_change_pin(decoded_pin, pos_len, &secret) : CV_VAULT_ERR_CRYPTO_FAIL;
+            cv_memzero(&secret, sizeof(secret));
+            fsm->last_activity_ms = now_ms;
+            cv_fsm_change_pin_cancel(fsm);             /* done, or refused: either way it starts over */
         } else {
             cv_secret_t secret;
             memset(&secret, 0, sizeof(secret));
@@ -780,8 +808,9 @@ cv_vault_err_t cv_fsm_pin_matrix_submit(
                 cv_memzero(&secret, sizeof(secret));
             }
         }
-    } else if (purpose == CV_PIN_PURPOSE_UNLOCK) {
-        if (fsm->state != CV_STATE_LOCKED) {
+    } else if (purpose == CV_PIN_PURPOSE_UNLOCK || purpose == CV_PIN_PURPOSE_CHANGE_VERIFY) {
+        const bool change = purpose == CV_PIN_PURPOSE_CHANGE_VERIFY;
+        if (fsm->state != (change ? CV_STATE_IDLE : CV_STATE_LOCKED) || (change && fsm->hidden)) {
             ret = CV_VAULT_ERR_INVALID_ARG;
         } else {
             uint32_t rem = 0U;
@@ -797,12 +826,15 @@ cv_vault_err_t cv_fsm_pin_matrix_submit(
                 fsm->seed_loaded      = true;
                 fsm->last_activity_ms = now_ms;
                 fsm->state            = CV_STATE_IDLE;
-                fsm_notify_ui(fsm, "Unlocked - Ready");
+                fsm->changing_pin     = change;
+                fsm_notify_ui(fsm, change ? "Choose a New PIN" : "Unlocked - Ready");
             } else if (ret == CV_VAULT_ERR_WIPED) {
                 cv_session_drop(&fsm->session);
                 fsm->seed_loaded = false;
                 fsm->state       = CV_STATE_WIPED;
                 fsm_notify_ui(fsm, "WIPED after 8 failed PINs");
+            } else if (change) {
+                cv_fsm_lock_and_wipe_ram(fsm);         /* whoever holds it does not know the PIN */
             }
         }
     }

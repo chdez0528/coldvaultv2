@@ -124,7 +124,7 @@ func (p *person) pin(s string) {
 	p.hold(ok, 1600)
 }
 func (p *person) create(pin string) []string {
-	p.want("ColdVault")
+	p.want("Azael")
 	p.press(ok)
 	p.want("Your 24 words")
 	p.press(ok)
@@ -156,7 +156,7 @@ func (p *person) create(pin string) []string {
 	p.pin(pin)
 	p.want("Wallet created")
 	p.press(ok)
-	p.want("ColdVault")
+	p.want("Azael")
 	return words
 }
 func (p *person) restore(words []string, pin string) {
@@ -415,7 +415,7 @@ func TestWholeWallet(t *testing.T) {
 	if st := s.State(); st.Device.Initialized || len(st.Assets) != 0 || !st.Test {
 		t.Fatalf("fresh device: %+v", st)
 	}
-	words := p.create("1357")
+	words := p.create("13571357")
 	until(t, "balances", func() bool { st := s.State(); return len(st.Assets) == 4 && st.Assets[3].Balance != "" })
 	st := s.State()
 	if st.Assets[0].Balance != "1" || st.Assets[1].Balance != "2" || st.Assets[2].Balance != "0" || st.Assets[3].Balance != "5" {
@@ -541,7 +541,7 @@ func TestWholeWallet(t *testing.T) {
 	}
 	p.want("Enter PIN")
 	until(t, "lock", func() bool { return len(s.State().Assets) == 0 })
-	p.pin("9999")
+	p.pin("99999999")
 	p.want("Enter PIN")
 	time.Sleep(1500 * time.Millisecond)
 	p.port.Unplug()
@@ -551,14 +551,14 @@ func TestWholeWallet(t *testing.T) {
 	}
 	p.want("Enter PIN")
 	time.Sleep(1200 * time.Millisecond)
-	p.pin("1357")
-	p.want("ColdVault")
+	p.pin("13571357")
+	p.want("Azael")
 	until(t, "unlock", func() bool { a := s.State().Assets; return len(a) == 4 && a[0].Address == me && a[1].Address == sol })
 	p.port.Unplug()
 
 	// The written words bring the same wallet back on another device
 	p2 := newPerson(t, t.TempDir(), addr)
-	p2.restore(words, "4826")
+	p2.restore(words, "48264826")
 	until(t, "restored wallet", func() bool { a := s.State().Assets; return len(a) == 4 && a[0].Address == me && a[1].Address == sol })
 	p2.port.Unplug()
 }
@@ -635,7 +635,7 @@ func TestEightWrongPINsErase(t *testing.T) {
 	const addr = "127.0.0.1:47992"
 	p := newPerson(t, t.TempDir(), addr)
 	defer p.port.Unplug()
-	p.restore(strings.Fields(strings.Repeat("abandon ", 11)+"about"), "1357")
+	p.restore(strings.Fields(strings.Repeat("abandon ", 11)+"about"), "13571357")
 	s := service(t, addr, &node{chainID: "0xaa36a7"})
 	until(t, "address", func() bool {
 		a := s.State().Assets
@@ -645,11 +645,11 @@ func TestEightWrongPINsErase(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		p.want("Enter PIN")
 		until(t, "lockout to pass", func() bool { return p.text(108, 7) != "" })
-		p.pin("0000")
+		p.pin("00000000")
 		time.Sleep(2500 * time.Millisecond)
 	}
 	p.want("Device erased")
 	p.hold(ok, 1700)
-	p.want("ColdVault")
+	p.want("Azael")
 	until(t, "uninitialized", func() bool { st := s.State(); return st.Device != nil && !st.Device.Initialized })
 }

@@ -1,26 +1,28 @@
 # From blank board to customer
 
+The product was called ColdVault before, and `azael-sign` was `coldvault-sign`. Key files keep the names they were made with (`coldvault-private.key` and so on): a key works under any file name, so there is no need to make or rename one.
+
 ## Once: make your signing key
 
 On your own computer, not a shared one:
 
-    coldvault-sign keygen coldvault-private.key firmware/keys/release_key.c
+    azael-sign keygen coldvault-private.key firmware/keys/release_key.c
 
 - `coldvault-private.key` signs every update you will ever ship. **Keep two offline copies. Never send it to anyone or put it on GitHub.** If you lose it, sealed devices can never be updated again. If it leaks, someone else can sign for them.
 - `release_key.c` is public. Commit it.
 
 And a second signing key, which is meant to hold against quantum computers:
 
-    coldvault-sign keygen-slh coldvault-slh-private.key firmware/keys/release_slh_key.c
+    azael-sign keygen-slh coldvault-slh-private.key firmware/keys/release_slh_key.c
 
 - Every update carries both signatures, and a device installs nothing that lacks one. **Losing either key ends updates for sealed devices**, so back this one up like the first: two offline copies.
 - `release_slh_key.c` is public. Commit it.
 
 And the key that marks devices as yours:
 
-    coldvault-sign genuine-key coldvault-genuine.key firmware/keys/genuine_key.c app/internal/genuine/maker.pub
+    azael-sign genuine-key coldvault-genuine.key firmware/keys/genuine_key.c app/internal/genuine/maker.pub
 
-    coldvault-sign genuine-key-slh coldvault-genuine-slh.key firmware/keys/genuine_slh_key.c app/internal/genuine/maker-slh.pub
+    azael-sign genuine-key-slh coldvault-genuine-slh.key firmware/keys/genuine_slh_key.c app/internal/genuine/maker-slh.pub
 
 - The second one is the quantum-safe partner of the first. A device needs both certificates to be called genuine, so keep the two private files together.
 - `coldvault-genuine.key` is used at the factory for every device, so keep it on a different computer from the signing key. If it leaks, someone can make fakes that pass the check, but cannot sign firmware.
@@ -30,24 +32,24 @@ And the key that marks devices as yours:
 
 1. Raise the number in `core/app/include/cv_version.h`.
 2. `make release KEY=coldvault-private.key SLHKEY=coldvault-slh-private.key`. The oldest version a device still accepts afterwards is 1.4.0. Set `FLOOR=1.5.0`, for example, before it to raise that after a security fix.
-3. You get `coldvault-X.Y.Z.cvf` for customers' updates and `coldvault-X.Y.Z-factory.bin` for new boards.
+3. You get `azael-X.Y.Z.cvf` for customers' updates and `azael-X.Y.Z-factory.bin` for new boards.
 4. Commit everything, including `firmware/keys/release_key.c`, `release_slh_key.c`, `genuine_key.c` and `genuine_slh_key.c`, and tag that commit `vX.Y.Z`. Then run `make check FILE=<the .cvf>` in a fresh copy of the repository: it must say `MATCH`, or customers cannot check the file either.
 
 Release builds need clang, lld and llvm 18.1.3, as in Ubuntu 24.04. To move to another compiler, change `LLVM` in `firmware/build.sh` as part of a new version.
 
 ## Each board
 
-1. Hold SW1, tap SW2, release SW1. Then `dfu-util -a 0 -s 0x08000000:leave -D coldvault-X.Y.Z-factory.bin`
+1. Hold SW1, tap SW2, release SW1. Then `dfu-util -a 0 -s 0x08000000:leave -D azael-X.Y.Z-factory.bin`
 2. **Factory setup** appears. Hold OK. The device gives its two security chips their own keys. Permanent.
 3. **Seal device** appears. Hold OK for 5 seconds. Permanent: debug port, factory loader and bootloader changes are off for good.
-4. The device now shows **FACTORY: not certified yet. Do not ship.** Connect USB and run `coldvault-sign certify coldvault-genuine.key coldvault-genuine-slh.key`. This works once per device.
+4. The device now shows **FACTORY: not certified yet. Do not ship.** Connect USB and run `azael-sign certify coldvault-genuine.key coldvault-genuine-slh.key`. This works once per device.
 5. The device shows New wallet. Pack it. Never set up a wallet for a customer.
 
 The Bluetooth chip needs nothing: the main chip loads it the first time Bluetooth is switched on, and again after an update. The switch SW4 at the edge must be on for that.
 
 Do not seal a board with firmware older than 1.4: its bootloader stays for good, and only the one from 1.4 supports the alarm and checks both signatures.
 
-**Do steps 2 to 4 on a few boards first and test them fully.** To certify a test board that runs a development build, use `coldvault-sign certify dev dev`: the app then calls it a development device, never genuine. Development builds (`make`) never seal, show DEVELOPMENT on screen, and run the same code otherwise.
+**Do steps 2 to 4 on a few boards first and test them fully.** To certify a test board that runs a development build, use `azael-sign certify dev dev`: the app then calls it a development device, never genuine. Development builds (`make`) never seal, show DEVELOPMENT on screen, and run the same code otherwise.
 
 ## The first board of a design
 
@@ -63,7 +65,7 @@ Use no real money on a development build.
 
 ## Updating a customer's device
 
-ColdVault app, Settings, Update firmware. If the app on the device does not start: hold SW3 (next) while it starts, and the update screen opens. The wallet stays on the device.
+Azael app, Settings, Update firmware. If the app on the device does not start: hold SW3 (next) while it starts, and the update screen opens. The wallet stays on the device.
 
 ## Before the first sale
 

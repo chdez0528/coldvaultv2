@@ -1,14 +1,14 @@
-// Command coldvault-sign makes the maker's signing key and signs firmware.
+// Command azael-sign makes the maker's signing key and signs firmware.
 //
-//	coldvault-sign keygen <private key file> <release_key.c>
-//	coldvault-sign keygen-slh <private key file> <release_slh_key.c>
-//	coldvault-sign sign <private key file | dev> <slh private key file | dev> <code.bin> <major.minor.patch> <floor> <out.cvf>
-//	coldvault-sign check <release_key.c | dev> <release_slh_key.c | dev> <file.cvf>
-//	coldvault-sign compare <release_key.c | dev> <release_slh_key.c | dev> <released file> <boot.bin> <code.bin> <major.minor.patch>
-//	coldvault-sign pack <boot.bin> <file.cvf> <factory.bin>
-//	coldvault-sign genuine-key <private key file> <genuine_key.c> <maker.pub>
-//	coldvault-sign genuine-key-slh <private key file> <genuine_slh_key.c> <maker-slh.pub>
-//	coldvault-sign certify <private key file | dev> <slh private key file | dev>     (device connected by USB)
+//	azael-sign keygen <private key file> <release_key.c>
+//	azael-sign keygen-slh <private key file> <release_slh_key.c>
+//	azael-sign sign <private key file | dev> <slh private key file | dev> <code.bin> <major.minor.patch> <floor> <out.cvf>
+//	azael-sign check <release_key.c | dev> <release_slh_key.c | dev> <file.cvf>
+//	azael-sign compare <release_key.c | dev> <release_slh_key.c | dev> <released file> <boot.bin> <code.bin> <major.minor.patch>
+//	azael-sign pack <boot.bin> <file.cvf> <factory.bin>
+//	azael-sign genuine-key <private key file> <genuine_key.c> <maker.pub>
+//	azael-sign genuine-key-slh <private key file> <genuine_slh_key.c> <maker-slh.pub>
+//	azael-sign certify <private key file | dev> <slh private key file | dev>     (device connected by USB)
 //
 // Firmware carries two signatures, and a device wants both: Ed25519, and SLH-DSA
 // (FIPS 205), which is meant to hold against quantum computers.
@@ -69,7 +69,7 @@ func genuineC(pub []byte) string {
 }
 func cArray(pub []byte, note, name string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "/* Made by coldvault-sign. %s */\n#include <stdint.h>\nextern const uint8_t %s[32];\nconst uint8_t %s[32] = {", note, name, name)
+	fmt.Fprintf(&b, "/* Made by azael-sign. %s */\n#include <stdint.h>\nextern const uint8_t %s[32];\nconst uint8_t %s[32] = {", note, name, name)
 	for i, v := range pub {
 		if i%8 == 0 {
 			b.WriteString("\n   ")
@@ -105,7 +105,7 @@ func private(f string) (ed25519.PrivateKey, error) {
 	}
 	seed, err := hex.DecodeString(strings.TrimSpace(string(b)))
 	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, errors.New("not a ColdVault signing key")
+		return nil, errors.New("not an Azael signing key")
 	}
 	return ed25519.NewKeyFromSeed(seed), nil
 }
@@ -138,7 +138,7 @@ func certify(f, f2 string) error {
 	}
 	d, err := device.OpenUSB()
 	if err != nil {
-		return errors.New("plug in one ColdVault by USB")
+		return errors.New("plug in one Azael by USB")
 	}
 	defer d.Close()
 	time.Sleep(300 * time.Millisecond)
@@ -245,7 +245,7 @@ func released(key, slhKey, f string) (boot, img []byte, err error) {
 		boot, b = b[:bootSize], b[bootSize:]
 	}
 	if !is(b) {
-		return nil, nil, errors.New("not a ColdVault firmware file")
+		return nil, nil, errors.New("not an Azael firmware file")
 	}
 	if int(binary.LittleEndian.Uint32(b[20:])) != len(b)-header {
 		return nil, nil, errors.New("wrong size")
@@ -434,12 +434,12 @@ func run(a []string) error {
 		fmt.Printf("good signatures, version %d.%d.%d\n", b[14], b[13], b[12])
 		return nil
 	}
-	return errors.New("usage: coldvault-sign keygen <private> <release_key.c> | keygen-slh <private> <release_slh_key.c> | sign <private|dev> <slh private|dev> <code.bin> <version> <floor> <out.cvf> | check <release_key.c|dev> <release_slh_key.c|dev> <file.cvf> | compare <release_key.c|dev> <release_slh_key.c|dev> <released file> <boot.bin> <code.bin> <version> | pack <boot.bin> <file.cvf> <factory.bin> | genuine-key <private> <genuine_key.c> <maker.pub> | genuine-key-slh <private> <genuine_slh_key.c> <maker-slh.pub> | certify <private|dev> <slh private|dev>")
+	return errors.New("usage: azael-sign keygen <private> <release_key.c> | keygen-slh <private> <release_slh_key.c> | sign <private|dev> <slh private|dev> <code.bin> <version> <floor> <out.cvf> | check <release_key.c|dev> <release_slh_key.c|dev> <file.cvf> | compare <release_key.c|dev> <release_slh_key.c|dev> <released file> <boot.bin> <code.bin> <version> | pack <boot.bin> <file.cvf> <factory.bin> | genuine-key <private> <genuine_key.c> <maker.pub> | genuine-key-slh <private> <genuine_slh_key.c> <maker-slh.pub> | certify <private|dev> <slh private|dev>")
 }
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "coldvault-sign:", err)
+		fmt.Fprintln(os.Stderr, "azael-sign:", err)
 		os.Exit(1)
 	}
 }

@@ -33,7 +33,7 @@ def btc(b):
     for ch in r[4:-6]: v = v << 5 | A.index(ch)
     return v.to_bytes(20, 'big').hex()
 
-b = new(); factory(b); restore(b, ABANDON, '8642'); b.until(lambda: b.usb.mounted, 5000, 'USB')
+b = new(); factory(b); restore(b, ABANDON, '86428642'); b.until(lambda: b.usb.mounted, 5000, 'USB')
 plain, normal = eth(b)[1], btc(b); assert normal == address(' '.join(ABANDON), '')
 
 # ---- passphrase
@@ -51,14 +51,14 @@ ram = bytes(b.uc.mem_read(0x20000000, 0x40000))
 s2 = hashlib.pbkdf2_hmac('sha512', ' '.join(ABANDON).encode(), b'mnemonic' + SECRET.encode(), 2048)
 assert SECRET.encode() not in ram and s2[:16] not in ram and s2[32:48] not in ram and b'abandon abandon' not in ram
 open_pass(b); b.want('Already open'); b.press(OK); b.want('Passphrase wallet')
-b.press(R); b.press(OK); unlock(b, '8642'); b.want('Ready', 60000); assert btc(b) == normal
+b.press(R); b.press(OK); unlock(b, '86428642'); b.want('Ready', 60000); assert btc(b) == normal
 open_pass(b); type_pass(b, SECRET); b.press(OK, 1700); b.want('Is this right?'); b.press(OK, 1700); b.want('Wallet code', 60000); assert b.texts[2] == code
 b.press(OK); b.want('Passphrase wallet'); b.press(R); b.press(OK); b.want('Enter PIN')
 assert SECRET.encode() not in bytes(b.flash) and s2[:16] not in bytes(b.flash)
 print('   passphrase: standard wallet, same code twice, nothing left in memory, lock returns to the normal wallet')
 
 # ---- left alone while typing
-unlock(b, '8642'); b.want('Ready', 60000); open_pass(b); type_pass(b, 'abcab'); b.run(290000); assert 'Passphrase 5/50' in b.screen
+unlock(b, '86428642'); b.want('Ready', 60000); open_pass(b); type_pass(b, 'abcab'); b.run(290000); assert 'Passphrase 5/50' in b.screen
 b.run(20000); b.want('Enter PIN'); assert b'abcab' not in bytes(b.uc.mem_read(0x20000000, 0x40000)); print('   forgotten while typing: locked and cleared')
 
 # ---- alarm
@@ -66,15 +66,15 @@ def locked_restart(why):
     n = len(b.trace); b.until(lambda: len(b.trace) > n, 5, 'restart'); b.want(why, 5000)
 vault = bytes(b.flash[0xF0000:0xF4000])
 for n, why in ((1, 'abnormal supply voltage'), (2, 'too hot or too cold'), (9, 'a fault in the main chip')):
-    unlock(b, '8642'); b.want('Ready', 60000); v = bytes(b.flash[0xF0000:0xF4000]); assert any(b.tamp.get(0x100 + 4 * i) for i in range(8)), 'session key not in the alarm registers'
+    unlock(b, '86428642'); b.want('Ready', 60000); v = bytes(b.flash[0xF0000:0xF4000]); assert any(b.tamp.get(0x100 + 4 * i) for i in range(8)), 'session key not in the alarm registers'
     assert b.alarm(n), 'alarm not armed'; locked_restart(why); b.press(OK); b.want('Enter PIN')
     assert bytes(b.flash[0xF0000:0xF4000]) == v and not any(b.tamp.get(0x100 + 4 * i) for i in range(8)) and not b.tamp.get(0x30)
     assert not b.alarm(n), 'armed again before an unlock: could restart forever'
-unlock(b, '8642'); b.want('Ready', 60000); b.until(lambda: b.usb.mounted, 5000, 'USB'); assert eth(b)[1] == plain
+unlock(b, '86428642'); b.want('Ready', 60000); b.until(lambda: b.usb.mounted, 5000, 'USB'); assert eth(b)[1] == plain
 b.power_on(); b.want('Enter PIN', 5000); assert 'alarm' not in b.screen and b.alarm(2), 'armed from the start'; locked_restart('too hot or too cold'); b.press(OK); b.want('Enter PIN')
 b.power_on(); b.want('Enter PIN', 5000); assert b.alarm(1, brownout=True); b.run(3000); b.want('Enter PIN'); assert 'alarm' not in b.screen
 print('   alarm: locked, restarted, reason shown, wallet kept, no endless restarts, a flat battery is no alarm')
 
 # ---- a bootloader from before 1.4 leaves no note for the app
-b.power_on(); b.until(lambda: b._in_app(), 5000, 'app'); b.uc.mem_write(0x2000000C, bytes(4)); unlock(b, '8642'); b.want('Ready', 60000); assert not b.tamp.get(0), 'armed without a bootloader that can clear it'
+b.power_on(); b.until(lambda: b._in_app(), 5000, 'app'); b.uc.mem_write(0x2000000C, bytes(4)); unlock(b, '86428642'); b.want('Ready', 60000); assert not b.tamp.get(0), 'armed without a bootloader that can clear it'
 b.until(lambda: b.usb.mounted, 5000, 'USB'); assert eth(b)[1] == plain; print('   older bootloader: works, alarm stays off')

@@ -194,16 +194,17 @@ void cv_seed_verify_render(const cv_seed_verify_t *v, cv_ui_screen_t *out_screen
 void cv_seed_verify_zeroize(cv_seed_verify_t *v);
 
 /* =========================================================================
- * 4. Trezor-Style Scrambled 0-9 Blind PIN Matrix (4-50 digits)
+ * 4. Trezor-Style Scrambled 0-9 Blind PIN Matrix (8-50 digits)
  * ========================================================================= */
 #define CV_PIN_MATRIX_KEYS          (10U) /* 3x3 grid (0..8) + centered bottom key (9) */
-#define CV_PIN_MATRIX_MIN_DIGITS    (4U)
+#define CV_PIN_MATRIX_MIN_DIGITS    (8U)    /* as CV_PIN_MIN_LEN */
 #define CV_PIN_MATRIX_MAX_DIGITS    (50U)
 
 typedef enum {
     CV_PIN_PURPOSE_UNLOCK        = 0,
     CV_PIN_PURPOSE_SETUP_NEW     = 1,
-    CV_PIN_PURPOSE_SETUP_CONFIRM = 2
+    CV_PIN_PURPOSE_SETUP_CONFIRM = 2,
+    CV_PIN_PURPOSE_CHANGE_VERIFY = 3     /**< the current PIN, before a new one is chosen */
 } cv_pin_purpose_t;
 
 typedef struct {
@@ -214,7 +215,7 @@ typedef struct {
 
 /**
  * @brief Generate a cryptographically unbiased Fisher-Yates permutation of 0..9
- *        for display ONLY on ColdVault's 240x240 ST7789 screen.
+ *        for display ONLY on Azael's 240x240 ST7789 screen.
  */
 bool cv_pin_matrix_generate(
     cv_pin_matrix_t *m,
@@ -222,7 +223,7 @@ bool cv_pin_matrix_generate(
     const cv_trng_hal_t *trng);
 
 /**
- * @brief Decode host-submitted blind grid positions (4..8 entries, each 0..9)
+ * @brief Decode host-submitted blind grid positions (8..50 entries, each 0..9)
  *        through m->digits into ASCII PIN digits in pin_out, and IMMEDIATELY
  *        zeroize m with cv_memzero (even on invalid input).
  */

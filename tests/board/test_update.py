@@ -46,8 +46,8 @@ def t_updates():
                 sign('dev', '1.4.2', '1.4.0')[:1024] + good[1024:]):                                     # and one taken from another version
         begin(b, img); refused(b, 'not signed')
     print('   a file with only one good signature is refused, whichever it is')
-    c, r = b.ask(0x40, good[:1024]); assert c == 0xFFFF and b'Not a ColdVault' in r
-    b.ask(0x43, bytes(4) + good[:1024]); c, r = b.ask(0x40, b''); assert c == 0xFFFF and b'Not a ColdVault' in r
+    c, r = b.ask(0x40, good[:1024]); assert c == 0xFFFF and b'Not an Azael' in r
+    b.ask(0x43, bytes(4) + good[:1024]); c, r = b.ask(0x40, b''); assert c == 0xFFFF and b'Not an Azael' in r
     c, r = b.ask(0x43, struct.pack('>I', 1024) + good[1024:2048]); assert c == 0xFFFF and b'out of order' in r
     for o in range(0, 8192, 1024): b.ask(0x43, struct.pack('>I', o) + good[o:o + 1024])
     c, r = b.ask(0x43, struct.pack('>I', 8192) + bytes(1040)); assert c == 0xFFFF and b'out of order' in r; print('   half, misplaced or oversized headers refused')
@@ -67,7 +67,7 @@ def t_cuts():
     total = len(img) // 16
     for at in [1, 50, total // 2, total - 3, total, total + 1, total + 2, total + 600, total + total // 2, 2 * total - 1, 2 * total + 1]:
         b = base; b.flash[:] = snap; bootmode(b); b.writes = 0; b.cut_at_write = at
-        try: push(b, img); b.want('ColdVault', 60000); cut = False
+        try: push(b, img); b.want('Azael', 60000); cut = False
         except PowerCut: cut = True
         b.cut_at_write = None; b.keys = set(); b.power_on(); b.want('New wallet', 60000)
         v = struct.unpack('<I', b.flash[0x1000C:0x10010])[0]; assert v in (0x010400, 0x010401) and (cut or v == 0x010401); n += 1
@@ -75,14 +75,14 @@ def t_cuts():
     print(f'   power cut at {n} points of an update: always starts a complete, signed version')
 
 def t_vault_cuts():
-    b = new(); factory(b); restore(b, ABANDON, '8642'); snap = bytes(b.flash); lost = 0
+    b = new(); factory(b); restore(b, ABANDON, '86428642'); snap = bytes(b.flash); lost = 0
     import copy
     se, at = copy.deepcopy(b.se), copy.deepcopy(b.at)
     for cut in range(1, 34, 3):
         b.flash[:] = snap; b.se, b.at = copy.deepcopy(se), copy.deepcopy(at); b.power_on(); b.want('Enter PIN'); b.writes = 0; b.cut_at_write = cut
-        try: unlock(b, '8642'); b.want('Ready', 60000)
+        try: unlock(b, '86428642'); b.want('Ready', 60000)
         except PowerCut: pass
-        b.cut_at_write = None; b.keys = set(); b.power_on(); b.run(9000); unlock(b, '8642'); b.want('Ready', 60000)
+        b.cut_at_write = None; b.keys = set(); b.power_on(); b.run(9000); unlock(b, '86428642'); b.want('Ready', 60000)
     print('   power cut while saving the PIN count: the wallet always opens again')
 
 def t_factory_cut():
@@ -101,18 +101,18 @@ def t_setup_cuts():
             if left[0] == 0: b.dead = PowerCut()
             left[0] -= 1
         b.se.on_file = cut
-        try: restore(b, ABANDON, '8642'); raise AssertionError('no cut')
+        try: restore(b, ABANDON, '86428642'); raise AssertionError('no cut')
         except PowerCut: pass
         b.se.on_file = None; b.keys = set(); b.power_on(); b.want('New wallet', 60000)
-        restore(b, ABANDON, '8642'); assert len([o for o in b.se.obj.values() if o['kind'] == 'file']) == 2, 'files left behind'
-        b.power_on(); unlock(b, '8642'); b.want('Ready', 60000)
+        restore(b, ABANDON, '86428642'); assert len([o for o in b.se.obj.values() if o['kind'] == 'file']) == 2, 'files left behind'
+        b.power_on(); unlock(b, '86428642'); b.want('Ready', 60000)
     print('   power cut while a wallet is being stored: an empty device, and setup works again')
 
 def t_dead_chips():
     b = new(); factory(b)
     for c in (b.se, b.at): c.dead = True; b.power_on(); b.want('failed its check', 60000); c.dead = False
     b.vbus = False; b.power_on(); b.want('New wallet'); n = b.stops; b.until(lambda: b.stops > n, 100000, 'deep sleep'); assert b.pins[('B', 15)] == 0, 'SE050 left on'
-    b.run(20); b.press(R); b.want('New wallet'); assert b.pins[('B', 0)] == 1; restore(b, ABANDON, '8642'); print('   missing chip stops the device; battery sleep and wake work')
+    b.run(20); b.press(R); b.want('New wallet'); assert b.pins[('B', 0)] == 1; restore(b, ABANDON, '86428642'); print('   missing chip stops the device; battery sleep and wake work')
 
 if __name__ == '__main__':
     for n, t in (('1 tampered images', t_tamper), ('2 updates', t_updates), ('3 power cuts during update', t_cuts), ('4 power cuts in the vault', t_vault_cuts), ('5 power cut in factory setup', t_factory_cut), ('6 chips and sleep', t_dead_chips), ('7 power cuts while making a wallet', t_setup_cuts)):

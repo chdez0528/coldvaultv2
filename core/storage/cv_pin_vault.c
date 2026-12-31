@@ -206,7 +206,10 @@ cv_vault_err_t cv_vault_init(const cv_vault_hal_t *hal)
         hal->get_device_uid == NULL || hal->get_uptime_ms == NULL ||
         hal->trng == NULL || hal->nvs_load_blob == NULL ||
         hal->nvs_save_blob == NULL || hal->nvs_erase == NULL ||
-        (hal->se_vault_put == NULL) != (hal->se_vault_get == NULL)) {
+        (hal->se_vault_put == NULL) != (hal->se_vault_get == NULL) ||
+        (hal->se_vault_put == NULL) != (hal->se_slot == NULL) ||
+        (hal->se_vault_put == NULL) != (hal->se_select == NULL) ||
+        (hal->se_vault_put == NULL) != (hal->se_forget == NULL)) {
         return CV_VAULT_ERR_INVALID_ARG;
     }
 
@@ -231,10 +234,18 @@ static cv_vault_err_t wipe_result(void)
     return (cv_vault_wipe() == CV_VAULT_OK) ? CV_VAULT_ERR_WIPED : CV_VAULT_ERR_WIPE_FAIL;
 }
 
-cv_vault_err_t cv_vault_provision(
+/** Points the secure element at this wallet's slot. */
+static void select_slot(const cv_vault_record_t *rec)
+{
+    if (rec->version == CV_VAULT_SCHEMA_IN_SE && g_hal->se_select != NULL) { g_hal->se_select(rec->se.slot); }
+}
+
+/** Encrypts the secret under a PIN and saves it. replaces: 0, or the slot that this one takes over from. */
+static cv_vault_err_t vault_store(
     const char *pin,
     size_t pin_len,
-    const cv_secret_t *secret)
+    const cv_secret_t *secret,
+    uint32_t replaces)
 {
     if (g_hal == NULL || pin == NULL || secret == NULL ||
         pin_len < CV_PIN_MIN_LEN || pin_len > CV_PIN_MAX_LEN) {
@@ -315,7 +326,9 @@ cv_vault_err_t cv_vault_provision(
             ret = CV_VAULT_ERR_SE_FAIL;
             goto cleanup;
         }
-        memset(rec.iv, 0, sizeof(rec.iv));
+        rec.se.slot = g_hal->se_slot();
+        rec.se.stale = replaces;
+        rec.se.zero = 0U;
         memset(rec.gcm_tag, 0, sizeof(rec.gcm_tag));
     } else {
         memcpy(rec.ciphertext, ct, sizeof(rec.ciphertext));
@@ -330,6 +343,58 @@ cleanup:
     cv_secure_zeroize(kek, sizeof(kek));
     cv_secure_zeroize(aad, sizeof(aad));
     cv_secure_zeroize(iv_entropy, sizeof(iv_entropy));
+    cv_secure_zeroize(&rec, sizeof(rec));
+    return ret;
+}
+
+cv_vault_err_t cv_vault_provision(
+    const char *pin,
+    size_t pin_len,
+    const cv_secret_t *secret)
+{
+    if (g_hal != NULL && g_hal->se_vault_put != NULL) { (void)g_hal->se_wipe_slots(); }   /* what an earlier attempt left */
+    return vault_store(pin, pin_len, secret, 0U);
+}
+
+cv_vault_err_t cv_vault_change_pin(const char *pin, size_t pin_len, const cv_secret_t *secret)
+{
+    cv_vault_record_t rec;
+    if (g_hal == NULL) {
+        return CV_VAULT_ERR_INVALID_ARG;
+    }
+    cv_vault_err_t ret = vault_load_record(&rec);
+    if (ret != CV_VAULT_OK) {
+        return ret;
+    }
+    if (rec.version != CV_VAULT_SCHEMA_IN_SE) {
+        cv_secure_zeroize(&rec, sizeof(rec));
+        return vault_store(pin, pin_len, secret, 0U);
+    }
+    const uint32_t old = rec.se.slot;
+    if (rec.se.stale != 0U && g_hal->se_forget(rec.se.stale) != 0) {
+        cv_secure_zeroize(&rec, sizeof(rec));
+        return CV_VAULT_ERR_SE_FAIL;                   /* there is room for only one leftover */
+    }
+    ret = vault_store(pin, pin_len, secret, old);
+    const uint32_t made = g_hal->se_slot();
+
+    /* Only the stored record decides which PIN it is now, whatever the calls returned. */
+    cv_vault_err_t rc = vault_load_record(&rec);
+    if (rc != CV_VAULT_OK) {
+        g_hal->se_select(old);                         /* unreadable: erase nothing */
+        ret = rc;
+    } else if (rec.se.slot == old) {
+        g_hal->se_select(old);
+        if (made != old) { (void)g_hal->se_forget(made); }
+        if (ret == CV_VAULT_OK) { ret = CV_VAULT_ERR_STORAGE_FAIL; }
+    } else {
+        g_hal->se_select(rec.se.slot);
+        ret = CV_VAULT_OK;
+        if (g_hal->se_forget(old) == 0) {
+            rec.se.stale = 0U;
+            (void)vault_save_record(&rec);             /* if not, the next unlock does it */
+        }
+    }
     cv_secure_zeroize(&rec, sizeof(rec));
     return ret;
 }
@@ -390,6 +455,7 @@ cv_vault_err_t cv_vault_unlock(
     }
 
     uint8_t pin_key[32];
+    select_slot(&rec);
     uint8_t kek[CV_KEK_LEN];
     uint8_t computed_verifier[CV_VAULT_VERIFIER_LEN];
     uint8_t aad[12];
@@ -563,6 +629,11 @@ cv_vault_err_t cv_vault_unlock(
         goto cleanup;
     }
 
+    /* A power cut after a PIN change can leave the old PIN's slot behind */
+    if (rec.version == CV_VAULT_SCHEMA_IN_SE && rec.se.stale != 0U && g_hal->se_forget(rec.se.stale) == 0) {
+        rec.se.stale = 0U;
+    }
+
     /* Reset failure baseline on valid unlock */
     rec.counter_baseline = hw_counter;
     rec.nvs_fail_count = 0U;
@@ -594,6 +665,13 @@ cleanup:
 cv_vault_err_t cv_vault_wipe(void)
 {
     int nvs_rc = -1;
+    uint32_t stale = 0U;
+    cv_vault_record_t rec;
+    if (g_hal != NULL && vault_load_record(&rec) == CV_VAULT_OK && rec.version == CV_VAULT_SCHEMA_IN_SE) {
+        select_slot(&rec);
+        stale = rec.se.stale;
+    }
+    cv_secure_zeroize(&rec, sizeof(rec));
     if (g_hal != NULL && g_hal->nvs_erase != NULL) {
         nvs_rc = g_hal->nvs_erase();
     }
@@ -602,6 +680,7 @@ cv_vault_err_t cv_vault_wipe(void)
     if (g_hal != NULL && g_hal->se_wipe_slots != NULL) {
         se_rc = g_hal->se_wipe_slots();
     }
+    if (stale != 0U && g_hal->se_forget != NULL && g_hal->se_forget(stale) != 0) { se_rc = -1; }
 
     g_next_allowed_unlock_ms = 0U;
 

@@ -1,4 +1,4 @@
-/* ColdVault device firmware: brings up the board, then runs core/app. */
+/* Azael device firmware: brings up the board, then runs core/app. */
 #include "cv_app.h"
 #include "cv_board.h"
 #include "cv_chips.h"
@@ -31,24 +31,41 @@ void random_buffer(uint8_t *o, size_t n) { if (cv_platform_random(o, n) != 0) { 
 void randombytes_buf(void *const o, const size_t n) { random_buffer(o, n); }
 
 /* --------------------------------------------------------- vault hardware */
-static int se_derive(const uint8_t *k, size_t n, uint8_t out[32]) { return se050_derive(g_dev.pin_object, k, n, out); }
+/* The SE050's slot in use. The vault record says which one is the wallet's; the device
+ * state keeps the highest one known, only to know where to look for a free number. */
+static uint32_t g_slot;
+static int se_derive(const uint8_t *k, size_t n, uint8_t out[32]) { return se050_derive(g_slot, k, n, out); }
+static uint32_t se_slot(void) { return g_slot; }
+static void se_select(uint32_t slot)
+{
+    g_slot = slot;
+    if (slot <= g_dev.pin_object) { return; }
+    cv_device_t d = g_dev;
+    d.pin_object = slot;
+    if (store_save(STORE_DEVICE, &d, sizeof(d)) == 0) { g_dev = d; }
+    cv_secure_zeroize(&d, sizeof(d));
+}
 static int se_enroll(const uint8_t *k, size_t n)
 {
-    /* A new pair of objects for every wallet. The number is stored first, so a
-     * power cut can only waste one, never reuse it. */
-    cv_device_t d = g_dev;
-    d.pin_object++;
-    int rc = store_save(STORE_DEVICE, &d, sizeof(d));
-    if (rc == 0) { (void)se050_forget(g_dev.pin_object); g_dev = d; rc = se050_enroll(d.pin_object, k, n); }
-    cv_secure_zeroize(&d, sizeof(d));
-    return rc;
+    /* Every PIN gets a new number. A PIN object can never be erased, so one that exists
+     * marks its number as used, also after a power cut: then only its secrets go. */
+    uint32_t slot = (g_slot > g_dev.pin_object) ? g_slot : g_dev.pin_object;
+    for (unsigned t = 0U; t < 64U; t++) {
+        int used = se050_used(++slot);
+        if (used < 0 || (used == 1 && se050_forget(slot) != 0)) { return -1; }
+        if (used == 1) { continue; }
+        if (se050_enroll(slot, k, n) != 0) { (void)se050_forget(slot); return -1; }
+        g_slot = slot;
+        return 0;
+    }
+    return -1;
 }
 static int at_derive(const uint8_t *k, size_t n, uint8_t out[32]) { return (n == 32U) ? atecc_mac(k, out) : -1; }
-static int box_put(const uint8_t *in, size_t n) { return se050_box_put(g_dev.pin_object, in, n); }
-static int box_get(const uint8_t *k, size_t kn, uint8_t *out, size_t n) { return se050_box_get(g_dev.pin_object, k, kn, out, n); }
+static int box_put(const uint8_t *in, size_t n) { return se050_box_put(g_slot, in, n); }
+static int box_get(const uint8_t *k, size_t kn, uint8_t *out, size_t n) { return se050_box_get(g_slot, k, kn, out, n); }
 static int counter_read(uint32_t *v) { return atecc_counter(false, v); }
 static int counter_inc(uint32_t *v) { return atecc_counter(true, v); }
-static int chips_wipe(void) { return se050_forget(g_dev.pin_object); }
+static int chips_wipe(void) { return se050_forget(g_slot); }
 static int se_ready(void) { uint8_t r[8]; return se050_random(r, sizeof(r)); }
 static int device_uid(uint8_t out[8])
 {
@@ -63,7 +80,7 @@ static int v_erase(void) { return store_erase(STORE_VAULT); }
 static const cv_trng_hal_t g_rng = { se050_random, atecc_random };
 static const cv_vault_hal_t g_hal = { se_derive, at_derive, counter_read, counter_inc, chips_wipe, device_uid,
                                       sys_ms64, &g_rng, v_load, v_save, v_erase, se_enroll, se_ready,
-                                      session_key_put, session_key_get, session_key_drop, box_put, box_get };
+                                      session_key_put, session_key_get, session_key_drop, box_put, box_get, se_slot, se_select, se050_forget };
 
 static void enter_update(void)
 {
@@ -233,6 +250,7 @@ int main(void)
     if (rc < 0) { stop("The device keys are damaged."); }
     if (rc == 1) { memset(&g_dev, 0, sizeof(g_dev)); }
     if (g_dev.stage != 4U) { factory(); }
+    g_slot = g_dev.pin_object;
 #ifdef CV_RELEASE
     /* Certified after it was sealed, so a certified unit that looks open is under attack. */
     if (g_dev.certified == 1U && !flash_is_sealed()) { stop("This unit is no longer sealed. Do not use it."); }

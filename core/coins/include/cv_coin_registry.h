@@ -1,7 +1,7 @@
 /**
  * @file cv_coin_registry.h
  * @brief Extensible multi-coin adapter registry and clear-signing transaction
- *        summary model for ColdVault's 240x240 ST7789 display.
+ *        summary model for Azael's 240x240 ST7789 display.
  *
  * Adding a new coin:
  *   Implement a cv_coin_adapter_t struct (parse_tx, derive_address, sign_tx)

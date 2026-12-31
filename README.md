@@ -1,6 +1,6 @@
-# ColdVault for STM32U585
+# Azael for STM32U585
 
-Firmware and companion app for the ColdVault hardware wallet: STM32U585CIU6, NXP SE050C1, Microchip ATECC608B, ST7789 display, nRF52840 radio.
+Firmware and companion app for the Azael hardware wallet (called ColdVault before): STM32U585CIU6, NXP SE050C1, Microchip ATECC608B, ST7789 display, nRF52840 radio.
 
 > **Firmware 1.4.0 is complete but has only run on an emulated board.** Test it on real hardware before any real money. See `docs/AUDIT.md`.
 
@@ -13,7 +13,7 @@ Firmware and companion app for the ColdVault hardware wallet: STM32U585CIU6, NXP
 | `firmware/drv`, `port` | STM32U585 drivers and the glue for NXP's library. |
 | `app/cmd/azael` | Companion app for Windows. Balances, receive, send, firmware updates. Never sees words, PIN or keys. |
 | `app/cmd/azael-simulator` | Runs `core/` compiled to WebAssembly, with a screen and three buttons. |
-| `app/cmd/coldvault-sign` | Makes your keys, signs firmware, certifies devices. |
+| `app/cmd/azael-sign` | Makes your keys, signs firmware, certifies devices. |
 | `hardware/case` | Case for a 3D printer, with a check that every part fits. |
 | `tests/board` | Runs the real images on an emulated board. |
 | `docs/` | [Audit](docs/AUDIT.md), [manufacturing](docs/MANUFACTURING.md), [board review](docs/BOARD.md), [pin map](docs/PINMAP.md). |
@@ -59,7 +59,7 @@ Customer builds: `docs/MANUFACTURING.md`.
 On Ubuntu 24.04 (in Windows: WSL), with `clang`, `lld` and `llvm` from Ubuntu, `git`, `make`, `cmake`, `python3` and Go. Check out the source of the version you want to check, then:
 
     scripts/get-libs.sh
-    make check FILE=coldvault-X.Y.Z.cvf     # or a -factory.bin file
+    make check FILE=azael-X.Y.Z.cvf     # or a -factory.bin file
 
 `MATCH` means that the file is exactly what this source builds and that the maker signed it. Customer firmware can be checked once the maker's public keys are in `firmware/keys`. The check covers the file, not what is inside a device you hold.
 
@@ -69,7 +69,7 @@ On Ubuntu 24.04 (in Windows: WSL), with `clang`, `lld` and `llvm` from Ubuntu, `
                             --> ATECC608B: MAC of (S, pin key) with a key that never leaves it
     pin key + S + MAC --HKDF--> AES-256-GCM key --> encrypted seed, kept in the SE050 behind the PIN
 
-PINs have 4 to 50 digits.
+PINs have 8 to 50 digits. Home, Change PIN sets a new one.
 
 While the wallet is open, the seed stays encrypted in memory. Its key sits in registers that the chip erases when its alarm goes off, and it is decrypted only for the moment a key is needed.
 
@@ -86,6 +86,7 @@ Firmware updates carry a second, quantum-safe signature (SLH-DSA, FIPS 205) besi
 - The chip's alarm for voltage, temperature and internal faults locks and restarts the device, and the screen says why. The wallet is kept
 - Checks that decide something are done twice, a random moment apart. The signing key is worked out twice, and the payment is compared with what was shown
 - Optional passphrase
+- The PIN can be changed on the device, and new PINs have at least 8 digits
 - Quantum-safe signatures beside the old ones on firmware updates and the maker's certificate, and a quantum-safe key exchange on Bluetooth. Apps have to pair again
 - 1.4 is the first version meant for a board. It does not open wallets made by 1.3, and there is no way back to 1.3 once it is installed
 

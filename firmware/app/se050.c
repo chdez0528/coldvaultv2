@@ -282,6 +282,14 @@ static bool forget_one(uint32_t id)
     }
     return false;
 }
+int se050_used(uint32_t obj)
+{
+    uint8_t c[6] = { 0x41U, 4U }, r[8];
+    size_t rn = sizeof(r);
+    put32(c + 2, ID_U(obj));
+    if (!ready() || send(0x80U, 0x04U, 0x00U, 0x27U, c, 6U, r, &rn) != SM_OK || rn != 3U || r[0] != 0x41U) { return -1; }
+    return (r[2] == 1U) ? 1 : ((r[2] == 2U) ? 0 : -1);
+}
 int se050_forget(uint32_t obj)
 {
     bool s = forget_one(ID_S(obj)), box = forget_one(ID_BOX(obj));    /* S first: without it the box is noise */

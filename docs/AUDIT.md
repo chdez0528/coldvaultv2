@@ -72,8 +72,9 @@ A large quantum computer, which does not exist today, would break Ed25519, X2551
 
 ## New in 1.4.0
 
-- The encrypted seed moved from the main chip's flash into the SE050: a 128-byte file, readable only in a session opened with the PIN. The SE050 alone cannot decrypt it. It is written once per wallet and read back before the wallet counts as made, so a power cut during setup leaves an empty device. No new way to lose a wallet: without its SE050 a wallet could not be opened before either. A fault of the chip after it accepted the PIN costs no try. While the wallet is open, the main chip still has to work with the seed: this SE050 cannot derive the coins' keys.
+- The encrypted seed moved from the main chip's flash into the SE050: a 128-byte file, readable only in a session opened with the PIN. The SE050 alone cannot decrypt it. It is written once per PIN and read back before the wallet counts as made, so a power cut during setup leaves an empty device. No new way to lose a wallet: without its SE050 a wallet could not be opened before either. A fault of the chip after it accepted the PIN costs no try. While the wallet is open, the main chip still has to work with the seed: this SE050 cannot derive the coins' keys.
 - The seed is held in memory only encrypted, under a key made for each unlock. The key sits in the main chip's backup registers, which the chip erases on an alarm. It is decrypted into the stack for one key derivation, then wiped.
+- The PIN can be changed on the device. The new PIN gets its own PIN object, secret and encrypted seed in the SE050; saving the vault record switches over in one step, then the old ones are erased. A PIN object itself can never be erased, so every change keeps a few bytes of the chip's 50 KB for good. A wrong current PIN counts as a try and locks the device. PINs have at least 8 digits.
 - Internal alarms: supply voltage, temperature, crypto fault, and the debug port on customer builds. The device locks, restarts and says why. It never erases the wallet. The alarm is armed at the start, or after the next unlock if the last restart was an alarm, so it cannot restart forever.
 - The bootloader clears an alarm before it touches memory. The app arms the alarm only if the bootloader has said that it can do this. **Sealing freezes the bootloader, so a unit sealed with an older version works but never gets the alarm.**
 - Random waits between the two halves of double checks. The signing key is derived twice and compared. A digest taken when a payment is shown is checked before signing. A certified customer unit that is no longer sealed stops.
@@ -93,12 +94,13 @@ A large quantum computer, which does not exist today, would break Ed25519, X2551
 
 | Check | Result |
 |---|---|
-| Core tests under ASan and UBSan (`make test`) | 498 checks pass, 40 payments match |
-| Fuzzing hostile USB input (`make fuzz`) | 1.1.0: 3.2 million inputs, no failure. 1.3.0, with all 24 coin types: about 165,000 inputs, no failure. 1.4.0: about 454,000 inputs, no failure. Signatures are made only after every page was shown and OK was held |
+| Core tests under ASan and UBSan (`make test`) | 668 checks pass, 40 payments match |
+| Fuzzing hostile USB input (`make fuzz`) | 1.1.0: 3.2 million inputs, no failure. 1.3.0, with all 24 coin types: about 165,000 inputs, no failure. 1.4.0: about 485,000 inputs, no failure. Signatures are made only after every page was shown and OK was held |
 | Published test phrase on the ARM image | Bitcoin, Ethereum and Solana addresses match. An independent program recovers the right signer. |
 | Changed code, header or either signature; one signature missing, from another key or from another version; damaged file; downgrade | All refused |
 | SLH-DSA against NIST's test cases and ML-KEM against NIST's test cases (`tests/pq-vectors.txt`) | All as NIST says |
 | Power cut at 11 points of an update, 11 of a PIN entry and 4 while a wallet is made | Always starts, wallet always opens. A half-made wallet is an empty device, and setup works again |
+| Power cut at 17 points of a PIN change on the ARM image | Exactly one of the two PINs opens the wallet, and nothing of the other is left after the next change |
 | Restoring flash and faking the counter between guesses | No extra tries |
 | Secrets in RAM after locking, and on both chips' wires, the stretched PIN included | None |
 | Seed in RAM while unlocked and idle | Not found |

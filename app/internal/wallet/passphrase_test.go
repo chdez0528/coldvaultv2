@@ -10,7 +10,7 @@ func TestPassphraseWallet(t *testing.T) {
 	const addr = "127.0.0.1:47996"
 	p := newPerson(t, t.TempDir(), addr)
 	defer p.port.Unplug()
-	p.restore(strings.Fields(strings.Repeat("abandon ", 11)+"about"), "1357")
+	p.restore(strings.Fields(strings.Repeat("abandon ", 11)+"about"), "13571357")
 	s := service(t, addr, &node{chainID: "0xaa36a7"})
 	const normal = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94"
 	eth := func() string {
@@ -48,7 +48,7 @@ func TestPassphraseWallet(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.want("Enter PIN")
-	p.pin("1357")
-	p.want("ColdVault")
+	p.pin("13571357")
+	p.want("Azael")
 	until(t, "normal wallet again", func() bool { return eth() == normal })
 }

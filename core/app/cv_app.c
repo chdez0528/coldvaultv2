@@ -71,10 +71,13 @@ static struct {
 } A;
 
 static uint64_t now(void) { return A.pf->vault->get_uptime_ms(); }
+/* A PIN screen while the wallet is open is part of changing the PIN. */
+static bool changing(void) { return A.scr == S_PIN && A.fsm.state == CV_STATE_IDLE; }
 static bool on_pass(scr_t s) { return s == S_PASS || s == S_PASS_CHECK; }
 static void to(scr_t s)
 {
     if (!on_pass(s)) { cv_memzero(A.pass, sizeof(A.pass)); }       /* however the screen is left */
+    if (s != S_PIN) { cv_memzero(A.pin, sizeof(A.pin)); A.pin_len = 0U; cv_fsm_change_pin_cancel(&A.fsm); }
     A.scr = s;
     A.dirty = true;
 }
@@ -143,8 +146,8 @@ static void frame(const char *title, uint16_t c, const char *l, const char *ok, 
 static void menu(const char *const *items, unsigned n)
 {
     for (unsigned i = 0U; i < n; i++) {
-        int y = (n > 4U) ? 50 + ((int)i * 34) : 62 + ((int)i * 40);
-        if (i == A.sel) { cv_gfx_rect(12, y - 9, 216, 32, AMBER); }
+        int y = (n > 5U) ? 48 + ((int)i * 29) : (n > 4U) ? 50 + ((int)i * 34) : 62 + ((int)i * 40);
+        if (i == A.sel) { cv_gfx_rect(12, (n > 5U) ? y - 6 : y - 9, 216, (n > 5U) ? 26 : 32, AMBER); }
         cv_gfx_center(y, 2, items[i], (i == A.sel) ? BLACK : WHITE);
     }
 }
@@ -275,9 +278,10 @@ static void draw(void)
             break;
         case S_WELCOME: {
             static const char *const m[2] = { "New wallet", "Restore wallet" };
-            frame("ColdVault", AMBER, "<", "OK", ">");
+            frame("Azael", AMBER, "<", "OK", ">");
             menu(m, 2U);
             if (A.pf->notice != NULL) { (void)cv_gfx_wrap(18, 160, 1, 208, A.pf->notice, RED); }
+            else { cv_logo(95, 154); }
             break;
         }
         case S_INTRO:
@@ -325,8 +329,9 @@ static void draw(void)
         }
         case S_PIN: {
             const char *title = (A.purpose == CV_PIN_PURPOSE_UNLOCK) ? "Enter PIN"
-                              : (A.purpose == CV_PIN_PURPOSE_SETUP_NEW) ? "Choose a PIN" : "Repeat PIN";
-            frame(title, AMBER, "hold < undo", (A.pin_len >= 4U) ? "hold OK done" : NULL, "< >");
+                              : (A.purpose == CV_PIN_PURPOSE_CHANGE_VERIFY) ? "Current PIN"
+                              : (A.purpose == CV_PIN_PURPOSE_SETUP_NEW) ? (A.fsm.changing_pin ? "New PIN" : "Choose a PIN") : "Repeat PIN";
+            frame(title, AMBER, (changing() && A.pin_len == 0U) ? "hold < back" : "hold < undo", (A.pin_len >= CV_PIN_MIN_LEN) ? "hold OK done" : NULL, "< >");
             if (A.deferred == D_PIN) { cv_gfx_center(110, 3, "Checking", WHITE); break; }
             uint64_t n = now();
             if (A.wait_until > n) {
@@ -349,18 +354,19 @@ static void draw(void)
                 }
             }
             if (A.pin_msg[0] != '\0') { cv_gfx_center(190, 1, A.pin_msg, RED); }
-            else if (A.purpose != CV_PIN_PURPOSE_UNLOCK) { cv_gfx_center(190, 1, "4 to 50 digits. OK adds a digit.", GREY); }
+            else if (A.purpose == CV_PIN_PURPOSE_SETUP_NEW || A.purpose == CV_PIN_PURPOSE_SETUP_CONFIRM) { cv_gfx_center(190, 1, "8 to 50 digits. OK adds a digit.", GREY); }
             break;
         }
         case S_HOME: {
-            static const char *const m[5] = { "Ready", "Lock now", "Bluetooth", "Passphrase", "Erase device" };
-            frame(A.fsm.hidden ? "Passphrase wallet" : "ColdVault", AMBER, "<", (A.sel == 0U) ? NULL : "OK", ">");
+            static const char *const m[6] = { "Ready", "Lock now", "Bluetooth", "Passphrase", "Change PIN", "Erase device" };
+            frame(A.fsm.hidden ? "Passphrase wallet" : "Azael", AMBER, "<", (A.sel == 0U) ? NULL : "OK", ">");
             if (A.sel == 0U) {
-                cv_gfx_center(92, 4, "Ready", GREEN);
-                cv_gfx_center(146, 1, "Use the ColdVault app to send", GREY);
+                cv_logo(95, 42);
+                cv_gfx_center(100, 4, "Ready", GREEN);
+                cv_gfx_center(146, 1, "Use the Azael app to send", GREY);
                 cv_gfx_center(160, 1, "and receive", GREY);
                 cv_gfx_center(190, 1, "Hold > to switch off", GREY);
-            } else { menu(m, 5U); }
+            } else { menu(m, 6U); }
             if (A.sel == 0U && A.radio == CV_RADIO_CONNECTED) { cv_gfx_center(206, 1, "Bluetooth connected", GREEN); }
             else if (A.sel == 0U && A.radio != CV_RADIO_OFF) { cv_gfx_center(206, 1, "Bluetooth on", GREY); }
             break;
@@ -377,7 +383,7 @@ static void draw(void)
         }
         case S_BT_PAIR:
             frame("Pair an app", AMBER, "hold < cancel", NULL, NULL);
-            (void)cv_gfx_wrap(18, 60, 2, 208, (A.radio == CV_RADIO_STARTING || A.radio == CV_RADIO_LOADING) ? "Preparing. Keep the power on." : "In the ColdVault app, choose Pair by Bluetooth.", WHITE);
+            (void)cv_gfx_wrap(18, 60, 2, 208, (A.radio == CV_RADIO_STARTING || A.radio == CV_RADIO_LOADING) ? "Preparing. Keep the power on." : "In the Azael app, choose Pair by Bluetooth.", WHITE);
             break;
         case S_BT_CODE:
             frame("Same code?", AMBER, "hold < differs", "hold OK same", NULL);
@@ -534,13 +540,23 @@ static void pin_submit(void)
         for (uint8_t k = 0U; k < 10U; k++) { if (A.fsm.pin_matrix.digits[k] == A.pin[i]) { pos[i] = k; } }
     }
     unsigned n = A.pin_len;
+    const bool was_open = A.fsm.state == CV_STATE_IDLE;
     cv_memzero(A.pin, sizeof(A.pin));
     A.pin_len = 0U;
     cv_vault_err_t rc = cv_fsm_pin_matrix_submit(&A.fsm, A.purpose, pos, n, rng, now(), &left, &wait);
     cv_memzero(pos, sizeof(pos));
     A.pin_msg[0] = '\0';
-    if (A.purpose == CV_PIN_PURPOSE_UNLOCK) {
-        if (rc == CV_VAULT_OK || rc == CV_VAULT_ERR_WIPED) { enter_state(); return; }
+    const bool change = A.fsm.state == CV_STATE_IDLE && was_open;
+    if (A.purpose == CV_PIN_PURPOSE_CHANGE_VERIFY && rc == CV_VAULT_OK) {
+        pin_start(CV_PIN_PURPOSE_SETUP_NEW);
+    } else if (change && A.purpose == CV_PIN_PURPOSE_SETUP_CONFIRM && rc != CV_VAULT_ERR_WRONG_PIN) {
+        A.sel = 0U;
+        if (rc == CV_VAULT_OK) { note("PIN changed", "Only the new PIN opens this device now.", GREEN, S_HOME); }
+        else { note("Not changed", "The new PIN could not be saved. The old one still works.", RED, S_HOME); }
+    } else if (change && A.purpose == CV_PIN_PURPOSE_SETUP_NEW && rc != CV_VAULT_OK) {
+        note("Error", "Could not start. The old PIN still works.", RED, S_HOME);
+    } else if (A.purpose == CV_PIN_PURPOSE_UNLOCK || A.purpose == CV_PIN_PURPOSE_CHANGE_VERIFY) {   /* a wrong current PIN locks */
+        if (A.fsm.state != CV_STATE_LOCKED) { enter_state(); return; }
         A.wait_until = now() + wait;
         if (rc == CV_VAULT_ERR_WRONG_PIN) {
             snprintf(A.pin_msg, sizeof(A.pin_msg), "Wrong PIN. %lu tries left.", (unsigned long)left);
@@ -707,11 +723,12 @@ static void press(cv_key_t k)        /* short press */
         }
         case S_PIN:
             if (A.wait_until > now() || A.deferred != D_NONE) { break; }
+            if (changing()) { A.fsm.last_activity_ms = now(); }
             if (!ok) { A.digit = (A.digit + 10U + (unsigned)step) % 10U; break; }
             if (A.pin_len < sizeof(A.pin)) { A.pin[A.pin_len++] = (uint8_t)A.digit; A.pin_msg[0] = '\0'; new_digit(); }
             break;
         case S_HOME:
-            if (!ok) { A.sel = (A.sel + 5U + (unsigned)step) % 5U; }
+            if (!ok) { A.sel = (A.sel + 6U + (unsigned)step) % 6U; }
             else if (A.sel == 1U) { event(CV_EVT_LOCK_NOW, 0U); enter_state(); }
             else if (A.sel == 2U) { A.sel = 0U; if (A.pf->radio != NULL) { to(S_BT); } else { note("Bluetooth", "Not available here.", AMBER, S_HOME); } }
             else if (A.sel == 3U) {
@@ -719,7 +736,13 @@ static void press(cv_key_t k)        /* short press */
                 if (A.fsm.hidden) { note("Already open", "Lock the device to go back to your normal wallet.", AMBER, S_HOME); }
                 else { A.pass_set = 0U; A.fsm.last_activity_ms = now(); to(S_PASS); }
             }
-            else if (A.sel == 4U) { to(S_ERASE); }
+            else if (A.sel == 4U) {
+                A.sel = 0U;
+                A.pin_msg[0] = '\0';
+                if (A.fsm.hidden) { note("Lock first", "Lock the device, open your normal wallet, then change the PIN.", AMBER, S_HOME); }
+                else { A.fsm.last_activity_ms = now(); pin_start(CV_PIN_PURPOSE_CHANGE_VERIFY); }
+            }
+            else if (A.sel == 5U) { to(S_ERASE); }
             break;
         case S_PASS: {
             unsigned n = pass_count(), set = 0U;
@@ -766,7 +789,11 @@ static void hold(cv_key_t k, uint32_t ms)
             case S_INTRO: case S_COUNT: setup_abort(); break;
             case S_UPDATE: enter_state(); break;
             case S_TYPE: type_undo(); break;
-            case S_PIN: if (A.pin_len > 0U) { A.pin[--A.pin_len] = 0U; } break;
+            case S_PIN:
+                if (A.deferred != D_NONE) { break; }
+                if (A.pin_len > 0U) { A.pin[--A.pin_len] = 0U; }
+                else if (changing()) { A.pin_msg[0] = '\0'; A.sel = 0U; to(S_HOME); }
+                break;
             case S_PASS: {
                 size_t l = strlen(A.pass);
                 A.fsm.last_activity_ms = now();
@@ -786,7 +813,7 @@ static void hold(cv_key_t k, uint32_t ms)
     } else if (k == CV_KEY_OK) {
         switch (A.scr) {
             case S_PIN:
-                if (A.pin_len >= 4U && A.wait_until <= now()) { A.deferred = D_PIN; A.defer_ticks = 0U; }
+                if (A.pin_len >= CV_PIN_MIN_LEN && A.wait_until <= now()) { A.deferred = D_PIN; A.defer_ticks = 0U; }
                 break;
             case S_PASS: if (A.pass[0] != '\0') { A.fsm.last_activity_ms = now(); to(S_PASS_CHECK); } break;
             case S_PASS_CHECK: if (A.deferred == D_NONE) { A.deferred = D_PASS; A.defer_ticks = 0U; } break;
@@ -895,7 +922,7 @@ static void host_message(const cv_wire_msg_t *m)
     if (A.scr == S_OFF) { refuse(-7, "The device is switched off. Hold its right button to start it"); return; }
     bool unlocked = (A.fsm.state == CV_STATE_IDLE || A.fsm.state == CV_STATE_REVIEW_TX) && A.fsm.seed_loaded;
     /* Between two wallets: reported as locked, so that the app forgets the addresses of the first. */
-    bool choosing = on_pass(A.scr) || A.scr == S_PASS_CODE;
+    bool choosing = on_pass(A.scr) || A.scr == S_PASS_CODE || changing();
     if (m->cmd_id == CV_APP_PING) {
         uint8_t r[15] = { CV_APP_PROTO };
         r[1] = (uint8_t)((A.pf->simulated ? 1U : 0U) | (cv_vault_is_provisioned() ? 2U : 0U) |

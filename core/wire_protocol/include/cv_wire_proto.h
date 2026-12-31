@@ -1,6 +1,6 @@
 /**
  * @file cv_wire_proto.h
- * @brief ColdVault Wire Protocol v1 — 64-byte USB HID chunked framing,
+ * @brief Azael Wire Protocol v1 — 64-byte USB HID chunked framing,
  *        CRC-32 integrity verification. USB only.
  *
  * Framing format (ARCHITECTURE.md Section 4.2):

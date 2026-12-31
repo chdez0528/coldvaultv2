@@ -309,7 +309,7 @@ void cv_ui_setup_render(
                 "Shamir SLIP-39 (3-of-5)",
                 "Restore Existing Wallet"
             };
-            snprintf(out_screen->title, sizeof(out_screen->title), "ColdVault Setup");
+            snprintf(out_screen->title, sizeof(out_screen->title), "Azael Setup");
             snprintf(out_screen->body, sizeof(out_screen->body), "%s", LABELS[(unsigned int)setup->mode]);
             snprintf(out_screen->footer, sizeof(out_screen->footer), "SW1/2: Select | SW3: OK");
             break;
@@ -362,7 +362,7 @@ void cv_ui_setup_render(
             out_screen->style = CV_UI_STYLE_CONFIRM;
             snprintf(out_screen->title, sizeof(out_screen->title), "Wallet Ready");
             snprintf(out_screen->body, sizeof(out_screen->body), "Backup & PIN active");
-            snprintf(out_screen->footer, sizeof(out_screen->footer), "ColdVault PCB_Rev1");
+            snprintf(out_screen->footer, sizeof(out_screen->footer), "Azael PCB_Rev1");
             break;
     }
 }
@@ -612,7 +612,7 @@ void cv_seed_verify_render(const cv_seed_verify_t *v, cv_ui_screen_t *out_screen
 }
 
 /* =========================================================================
- * 4. Trezor-Style Scrambled 0-9 Blind PIN Matrix (4-50 digits)
+ * 4. Trezor-Style Scrambled 0-9 Blind PIN Matrix (8-50 digits)
  * ========================================================================= */
 void cv_pin_matrix_zeroize(cv_pin_matrix_t *m)
 {
@@ -705,7 +705,7 @@ void cv_pin_matrix_render(const cv_pin_matrix_t *m, cv_ui_screen_t *out_screen)
     }
     const char *title = "Enter PIN";
     if (m->purpose == CV_PIN_PURPOSE_SETUP_NEW) {
-        title = "Set New PIN (4-50)";
+        title = "Set New PIN (8-50)";
     } else if (m->purpose == CV_PIN_PURPOSE_SETUP_CONFIRM) {
         title = "Confirm New PIN";
     }
