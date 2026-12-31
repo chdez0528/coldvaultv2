@@ -21,7 +21,7 @@ secrets = {'seed': seed, 'half seed': seed[:16], 'words': b'abandon abandon', 'l
            'Solana key': solk, 'SE050 secret': file, 'encrypted seed': box[12:44], 'SE050 PIN value': pinv}
 # The PIN key, as anyone holding a copy of the flash and the right PIN would work it out.
 rec = next(bytes(b.flash[a + 32:a + 256]) for a in range(0xF0000, 0xF4000, 256) if bytes(b.flash[a:a + 4]) == b'CVR1')
-version, iters = struct.unpack('<II', rec[:8]); assert version == 3 and not any(rec[48:60]) and not any(rec[92:208]), 'the flash must not hold the encrypted seed'
+version, iters = struct.unpack('<II', rec[:8]); assert version == 3 and struct.unpack('<III', rec[48:60]) == (1, 0, 0) and not any(rec[92:208]), 'the flash must not hold the encrypted seed'
 secrets['PIN key'] = hashlib.pbkdf2_hmac('sha512', b'86428642', rec[16:48], iters, 32)
 assert hmac.new(secrets['PIN key'], b'ColdVault-SE050-PIN-v1', hashlib.sha256).digest()[:16] == pinv, 'not the key the device uses'
 def find(where, skip=()): return [k for k, v in secrets.items() if k not in skip and v in where]
