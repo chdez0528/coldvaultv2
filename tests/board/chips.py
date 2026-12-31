@@ -164,7 +164,11 @@ class SE050:
         if (ins, p2) == (4, 0x28):
             o = self.obj.get(oid)
             if not o or not self.allowed(o, self.DELETE, who): return no
-            del self.obj[oid]; return ok
+            hook = getattr(self, 'on_delete', None)
+            if hook: hook(oid, False)
+            del self.obj[oid]
+            if hook: hook(oid, True)
+            return ok
         if (ins, p2) == (4, 0x27): return b'\x41\x01' + (b'\x01' if oid in self.obj else b'\x02') + ok
         return b'\x6d\0'
 

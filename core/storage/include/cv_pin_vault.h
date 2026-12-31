@@ -39,7 +39,7 @@ extern "C" {
 #define CV_VAULT_SE_SECRET_LEN      (32U)
 #define CV_VAULT_DEVICE_UID_LEN     (8U)
 #define CV_VAULT_SCHEMA_VERSION     (2U)    /**< 1 was firmware up to 1.3 and is not read any more */
-#define CV_VAULT_SCHEMA_IN_SE       (3U)    /**< as 2, but iv, ciphertext and tag are in the secure element and zero here */
+#define CV_VAULT_SCHEMA_IN_SE       (3U)    /**< as 2, but iv, ciphertext and tag are in the secure element */
 
 /**
  * What the vault protects: the seed, and the entropy the words stand for. The
@@ -118,12 +118,18 @@ typedef struct {
     int (*session_key_get)(uint8_t key[32]);
     void (*session_key_drop)(void);
     /**
-     * Optional, both or none. Keeps the encrypted secret inside the secure element
-     * instead of the vault record: written once per wallet, right after se_enroll,
-     * and given out only for the right PIN. se_wipe_slots must erase it too.
+     * Optional, all five or none. Keeps the encrypted secret inside the secure element
+     * instead of the vault record: written once per PIN, right after se_enroll, and
+     * given out only for the right PIN. Every se_enroll fills a new slot with a number
+     * never used before and makes it the current one; se050_derive_secret,
+     * se_vault_put, se_vault_get and se_wipe_slots work on the current slot. The vault
+     * record says which slot is the wallet's, so saving the record is what changes a PIN.
      */
     int (*se_vault_put)(const uint8_t *in, size_t len);
     int (*se_vault_get)(const uint8_t *pin_key, size_t pin_key_len, uint8_t *out, size_t len);
+    uint32_t (*se_slot)(void);
+    void (*se_select)(uint32_t slot);
+    int (*se_forget)(uint32_t slot);         /**< 0 only if its secret and box are surely gone */
 } cv_vault_hal_t;
 
 /** The secret while unlocked: AES-256-GCM under a random key made for this unlock. */
@@ -141,7 +147,10 @@ typedef struct {
     uint32_t counter_baseline;               /**< ATECC608B counter at last valid unlock */
     uint32_t nvs_fail_count;                 /**< Mirror failure count (defense-in-depth) */
     uint8_t  salt[CV_VAULT_SALT_LEN];
-    uint8_t  iv[CV_VAULT_IV_LEN];
+    union {
+        uint8_t iv[CV_VAULT_IV_LEN];
+        struct { uint32_t slot, stale, zero; } se;  /**< version 3: the wallet's slot; the one of an old PIN, still to be erased, or 0 */
+    };
     uint8_t  pin_verifier[CV_VAULT_VERIFIER_LEN];
     uint8_t  ciphertext[CV_BIP39_SEED_LEN];
     uint8_t  gcm_tag[CV_VAULT_TAG_LEN];
@@ -183,6 +192,14 @@ cv_vault_err_t cv_vault_provision(
     const char *pin,
     size_t pin_len,
     const cv_secret_t *secret);
+
+/**
+ * @brief Give the wallet a new PIN. The caller has just opened it with the old one and
+ *        passes what that gave. On any error, and after a power cut at any moment,
+ *        the wallet opens with exactly one of the two PINs: the old one until the new
+ *        record is saved, the new one from then on.
+ */
+cv_vault_err_t cv_vault_change_pin(const char *pin, size_t pin_len, const cv_secret_t *secret);
 
 /**
  * @brief Verify user PIN and decrypt the secret into secret_out.

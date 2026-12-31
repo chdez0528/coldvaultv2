@@ -203,7 +203,8 @@ void cv_seed_verify_zeroize(cv_seed_verify_t *v);
 typedef enum {
     CV_PIN_PURPOSE_UNLOCK        = 0,
     CV_PIN_PURPOSE_SETUP_NEW     = 1,
-    CV_PIN_PURPOSE_SETUP_CONFIRM = 2
+    CV_PIN_PURPOSE_SETUP_CONFIRM = 2,
+    CV_PIN_PURPOSE_CHANGE_VERIFY = 3     /**< the current PIN, before a new one is chosen */
 } cv_pin_purpose_t;
 
 typedef struct {

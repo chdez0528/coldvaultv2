@@ -126,6 +126,7 @@ typedef struct {
     char                     onboarding_mnemonic[CV_BIP39_MAX_MNEMONIC_LEN];
     char                     pending_pin[CV_PIN_MATRIX_MAX_DIGITS + 1U];
     size_t                   pending_pin_len;
+    bool                     changing_pin;         /**< the current PIN was just given: a new one may be set */
 } cv_wallet_fsm_t;
 
 /**
@@ -147,6 +148,8 @@ void cv_fsm_lock_and_wipe_ram(cv_wallet_fsm_t *fsm);
 cv_crypto_err_t cv_fsm_derive(const cv_wallet_fsm_t *fsm, cv_curve_t curve, const uint32_t *path, size_t path_len, cv_hd_key_t *out);
 
 /** True in the normal wallet, if it was set up by firmware 1.4 or later. */
+/** Give up changing the PIN. The old one stays. */
+void cv_fsm_change_pin_cancel(cv_wallet_fsm_t *fsm);
 bool cv_fsm_can_use_passphrase(const cv_wallet_fsm_t *fsm);
 
 /**
