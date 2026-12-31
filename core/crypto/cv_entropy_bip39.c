@@ -337,6 +337,24 @@ cv_crypto_err_t cv_bip39_validate_mnemonic(const char *mnemonic)
 #endif
 }
 
+size_t cv_bip39_entropy(const char *mnemonic, uint8_t out[CV_ENTROPY_256_BYTES])
+{
+    size_t len = 0U;
+    memset(out, 0, CV_ENTROPY_256_BYTES);
+#if defined(CV_USE_TREZOR_CRYPTO)
+    uint8_t bits[CV_ENTROPY_256_BYTES + 1U];       /* entropy, then its checksum */
+    if (cv_bip39_validate_mnemonic(mnemonic) == CV_CRYPTO_OK) {
+        size_t n = (size_t)mnemonic_to_bits(mnemonic, bits);
+        len = (n == 132U) ? CV_ENTROPY_128_BYTES : ((n == 264U) ? CV_ENTROPY_256_BYTES : 0U);
+        memcpy(out, bits, len);
+    }
+    cv_secure_zeroize(bits, sizeof(bits));
+#else
+    (void)mnemonic;
+#endif
+    return len;
+}
+
 cv_crypto_err_t cv_bip39_mnemonic_to_seed(
     const char *mnemonic,
     const char *passphrase,

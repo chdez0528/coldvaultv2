@@ -8,7 +8,7 @@ from radio import Radio
 
 RCC, PWR, FLASHR, RNG, I2C1, I2C2, SPI1, ICACHE, EXTI, OTG, CRS = (0x46020C00, 0x46020800, 0x40022000, 0x420C0800, 0x40005400,
     0x40005800, 0x40013000, 0x40030400, 0x46022000, 0x42040000, 0x40006000)
-USART2, GPIOH = 0x40004400, 0x42021C00
+USART2, GPIOH, TAMP = 0x40004400, 0x42021C00, 0x46007C00
 GPIO = {0x42020000 + 0x400 * i: 'ABCDEFGH'[i] for i in range(8)}
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,12 +34,13 @@ class Board:
         self.sym = {'boot': symbols(boot_elf), 'app': symbols(app_elf)}
         self.fast, self.ram, self.trace, self.ms_total = fast_lcd, None, [], 0
         self.usb_rx, self.cut_at_write, self.writes, self.host = [], None, 0, None
-        self.stops = 0; self.nrf = Radio()
+        self.stops = 0; self.nrf = Radio(); self.tamp, self.brownout = {}, False
         self.power_on()
 
     # ------------------------------------------------------------ lifecycle
     def power_on(self, keep_ram=False):
         self.pins = {}; self.nrf.set_power(False)
+        if not keep_ram: self.tamp = {}                       # the alarm unit survives a restart, not a power cut
         self.uc = u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         u.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M33)
         ram = self.ram if keep_ram and self.ram else os.urandom(0xC0000)
@@ -157,6 +158,8 @@ class Board:
             o = a - RCC
             if o == 0: v = r & ~0x02002400; r = v | (0x400 if v & 0x100 else 0) | (0x2000 if v & 0x1000 else 0) | (0x02000000 if v & 0x01000000 else 0)
             elif o == 0x1C: r = (r & ~0xC) | (r & 3) << 2
+            elif o == 0xF4: r = 1 << 27 if self.brownout else 0
+        elif pg == TAMP: r = self.tamp.get(a - TAMP, 0) if self._tamp_on() and not (a - TAMP >= 0x100 and self.tamp.get(0x30)) else 0
         elif pg == PWR and a - PWR == 0x0C: r = (r & ~0xC000) | (0x8000 if r & 0x30000 else 0) | (0x4000 if r & 0x40000 else 0)
         elif pg == FLASHR:
             o = a - FLASHR
@@ -186,6 +189,13 @@ class Board:
         if a == SPI1 + 0x20: self._spi(v & 0xFF); return
         if a == USART2 + 0x28: self.nrf.from_main(v & 0xFF); return
         if OTG <= a < OTG + 0x20000: self.usb.write(a - OTG, v); return
+        if pg == TAMP:
+            o = a - TAMP
+            if not self._tamp_on() or not self.regs.get(PWR + 0x28, 0) & 1: return
+            if o == 0x3C: self.tamp[0x30] = self.tamp.get(0x30, 0) & ~v
+            elif o < 0x100 or not self.tamp.get(0x30): self.tamp[o] = v     # keys stay blocked while an alarm is on
+            return
+        if a == RCC + 0xF4: self.brownout = self.brownout and not v & 1 << 23; return
         if pg in GPIO and a & 0x3FF == 0x18: self._bsrr(GPIO[pg], v); return
         self.regs[a & ~3] = v
         if pg == FLASHR: self._flash_reg(a - FLASHR, v)
@@ -196,6 +206,15 @@ class Board:
         elif 0xE000E100 <= a < 0xE000E140: self.nvic |= {(a - 0xE000E100) * 8 + i for i in range(32) if v >> i & 1}
         elif 0xE000E180 <= a < 0xE000E1C0: self.nvic -= {(a - 0xE000E180) * 8 + i for i in range(32) if v >> i & 1}
         elif a == 0xE000ED10 and v & 4: self.stops += 1
+    def _tamp_on(self): return self.regs.get(RCC + 0x94, 0) & 4 and self.regs.get(RCC + 0xA8, 0) & 1 << 21
+    def alarm(self, n, brownout=False):
+        """Internal tamper n goes off, as the chip would do it: flag, keys and SRAM2 erased, interrupt."""
+        bit = 1 << (15 + n)
+        if not self.tamp.get(0, 0) & bit or n <= 2 and not self.regs.get(PWR + 0x20, 0) & 16: return False
+        self.tamp = {k: v for k, v in self.tamp.items() if k < 0x100}; self.tamp[0x30] = bit; self.brownout = brownout
+        self.uc.mem_write(0x20030000, bytes(0x10000))
+        if self.tamp.get(0x2C, 0) & bit and 4 in self.nvic: self.pend.insert(0, 4)
+        return True
     def uart_irq(self): c = self.regs.get(USART2, 0); return c & 1 and (c & 0x20 and self.nrf.rx or c & 0x80)
     def _flash_reg(self, o, v):
         if o == 8: self.keyseq = (getattr(self, 'keyseq', []) + [v])[-2:]; self.locked = self.locked and self.keyseq != [0x45670123, 0xCDEF89AB]

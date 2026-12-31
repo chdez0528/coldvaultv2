@@ -8,7 +8,8 @@ cd "$(dirname "$0")/.."; S="${SRC:-$PWD/build/src}"; N=$S/libsodium/src/libsodiu
 [ -d "$S/mbedtls" ] || { echo "Run scripts/get-libs.sh first"; exit 1; }
 MODE="${1:-dev}"; O="$PWD/build/fw-$MODE"; rm -rf "$O"; mkdir -p "$O/a" "$O/b"
 V="$(sed -n 's/.*_\(MAJOR\|MINOR\|PATCH\) \([0-9]*\)U/\2/p' core/app/include/cv_version.h | paste -sd.)"
-FLOOR="${FLOOR:-1.0.0}"
+# Firmware before 1.4 cannot read the wallet record of 1.4, so there is no way back below it.
+FLOOR="${FLOOR:-1.4.0}"
 (cd app && go build -o "$O/sign" ./cmd/coldvault-sign)
 if [ "$MODE" = release ]; then
   [ -n "$2" ] && [ -f "${PUB:=firmware/keys/release_key.c}" ] || { echo "Make your key first:  coldvault-sign keygen <private file> firmware/keys/release_key.c"; exit 1; }

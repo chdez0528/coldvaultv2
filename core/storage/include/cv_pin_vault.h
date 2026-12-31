@@ -38,7 +38,19 @@ extern "C" {
 #define CV_VAULT_VERIFIER_LEN       (32U)
 #define CV_VAULT_SE_SECRET_LEN      (32U)
 #define CV_VAULT_DEVICE_UID_LEN     (8U)
-#define CV_VAULT_SCHEMA_VERSION     (1U)
+#define CV_VAULT_SCHEMA_VERSION     (2U)    /**< 1: up to firmware 1.3, seed only. Still opens. */
+
+/**
+ * What the vault protects: the seed, and the entropy the words stand for. The
+ * entropy is needed only to open a passphrase wallet.
+ */
+typedef struct {
+    uint8_t seed[CV_BIP39_SEED_LEN];
+    uint8_t entropy[CV_ENTROPY_256_BYTES];
+    uint8_t entropy_len;                     /**< 16 or 32; 0 if unknown (made by firmware up to 1.3) */
+    uint8_t zero[3];
+} cv_secret_t;
+#define CV_SECRET_REST              (sizeof(cv_secret_t) - CV_BIP39_SEED_LEN)
 
 
 typedef enum {
@@ -96,7 +108,21 @@ typedef struct {
     int (*se_enroll)(const uint8_t *pin_key, size_t pin_key_len);
     /** Optional. 0 if the secure element answers. Asked before a try is counted. */
     int (*se_ready)(void);
+    /**
+     * Optional, all three or none. Where the key of the unlocked session lives,
+     * away from the ciphertext in RAM. On the board: registers the chip itself
+     * erases on a tamper event. Without them it is kept in ordinary memory.
+     */
+    int (*session_key_put)(const uint8_t key[32]);
+    int (*session_key_get)(uint8_t key[32]);
+    void (*session_key_drop)(void);
 } cv_vault_hal_t;
+
+/** The secret while unlocked: AES-256-GCM under a random key made for this unlock. */
+typedef struct {
+    uint8_t ciphertext[sizeof(cv_secret_t)];
+    uint8_t tag[CV_VAULT_TAG_LEN];
+} cv_session_t;
 
 /**
  * @brief Serialized encrypted vault record persisted in encrypted vault_nvs.
@@ -111,7 +137,9 @@ typedef struct {
     uint8_t  pin_verifier[CV_VAULT_VERIFIER_LEN];
     uint8_t  ciphertext[CV_BIP39_SEED_LEN];
     uint8_t  gcm_tag[CV_VAULT_TAG_LEN];
+    uint8_t  rest[CV_SECRET_REST];           /**< since version 2: ciphertext of the entropy, same tag */
 } cv_vault_record_t;
+#define CV_VAULT_RECORD_V1_LEN      (offsetof(cv_vault_record_t, rest))
 
 /**
  * @brief Initialize the PIN vault subsystem and bind hardware SE callbacks.
@@ -133,16 +161,16 @@ cv_vault_err_t cv_vault_status(void);
 uint32_t cv_vault_backoff_ms(uint32_t failed_attempts);
 
 /**
- * @brief Provision a new wallet: encrypt the 64-byte master seed with
+ * @brief Provision a new wallet: encrypt the secret with
  *        AES-256-GCM bound to PIN + SE050 + ATECC608B and store in vault_nvs.
  */
 cv_vault_err_t cv_vault_provision(
     const char *pin,
     size_t pin_len,
-    const uint8_t master_seed[CV_BIP39_SEED_LEN]);
+    const cv_secret_t *secret);
 
 /**
- * @brief Verify user PIN and decrypt the 64-byte master seed into seed_out.
+ * @brief Verify user PIN and decrypt the secret into secret_out.
  *
  * Security invariants:
  *  - Pre-checks hardware monotonic counter; wipes immediately if already >= 8.
@@ -154,7 +182,7 @@ cv_vault_err_t cv_vault_provision(
 cv_vault_err_t cv_vault_unlock(
     const char *pin,
     size_t pin_len,
-    uint8_t seed_out[CV_BIP39_SEED_LEN],
+    cv_secret_t *secret_out,
     uint32_t *remaining_attempts,
     uint32_t *backoff_ms_out);
 
@@ -162,6 +190,13 @@ cv_vault_err_t cv_vault_unlock(
  * @brief Immediately and irreversibly wipe encrypted vault_nvs and SE vault slots.
  */
 cv_vault_err_t cv_vault_wipe(void);
+
+/** Encrypt the secret for the time the wallet is unlocked. The caller wipes its copy. */
+bool cv_session_seal(cv_session_t *s, const cv_secret_t *secret);
+/** Decrypt it for one use. Fails if anything was changed. The caller wipes the result at once. */
+bool cv_session_open(const cv_session_t *s, cv_secret_t *out);
+/** Forget the key, then the ciphertext. */
+void cv_session_drop(cv_session_t *s);
 
 #ifdef __cplusplus
 }

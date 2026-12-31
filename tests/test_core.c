@@ -434,8 +434,10 @@ static void test_coins_and_signing(void)
  * ========================================================================= */
 static void test_pin_vault(void)
 {
-    cv_trng_hal_t trng = { .se050_get_random = mock_se050_rng, .atecc_get_random = mock_atecc_rng };
-    cv_vault_hal_t hal = {
+    static cv_trng_hal_t trng;
+    trng = (cv_trng_hal_t) { .se050_get_random = mock_se050_rng, .atecc_get_random = mock_atecc_rng };
+    static cv_vault_hal_t hal;                      /* later tests lock wallets through it */
+    hal = (cv_vault_hal_t){
         .se050_derive_secret    = mock_se050_derive,
         .atecc_derive_secret    = mock_atecc_derive,
         .atecc_read_pin_counter = mock_counter_read,
@@ -458,36 +460,36 @@ static void test_pin_vault(void)
     CHECK(cv_vault_init(&hal) == CV_VAULT_OK);
     CHECK(!cv_vault_is_provisioned());
 
-    uint8_t master_seed[64], out_seed[64];
-    randombytes_buf(master_seed, sizeof(master_seed));
+    cv_secret_t master, opened;
+    randombytes_buf(&master, sizeof(master));
 
-    CHECK(cv_vault_provision("123456", 6U, master_seed) == CV_VAULT_OK);
+    CHECK(cv_vault_provision("123456", 6U, &master) == CV_VAULT_OK);
     CHECK(cv_vault_is_provisioned());
 
     /* Valid unlock */
     uint32_t rem = 0U, backoff = 0U;
-    CHECK(cv_vault_unlock("123456", 6U, out_seed, &rem, &backoff) == CV_VAULT_OK);
-    CHECK(memcmp(master_seed, out_seed, 64U) == 0);
+    CHECK(cv_vault_unlock("123456", 6U, &opened, &rem, &backoff) == CV_VAULT_OK);
+    CHECK(memcmp(&master, &opened, sizeof(master)) == 0);
     CHECK(rem == CV_PIN_MAX_ATTEMPTS && backoff == 0U);
     CHECK(g_mock_counter == 101U); /* Counter incremented even on valid unlock */
 
     /* Wrong PIN #1 -> 1000 ms backoff */
-    CHECK(cv_vault_unlock("000000", 6U, out_seed, &rem, &backoff) == CV_VAULT_ERR_WRONG_PIN);
+    CHECK(cv_vault_unlock("000000", 6U, &opened, &rem, &backoff) == CV_VAULT_ERR_WRONG_PIN);
     CHECK(rem == 7U && backoff == 1000U);
 
     /* Immediate retry blocked by backoff */
-    CHECK(cv_vault_unlock("123456", 6U, out_seed, &rem, &backoff) == CV_VAULT_ERR_BACKOFF_ACTIVE);
+    CHECK(cv_vault_unlock("123456", 6U, &opened, &rem, &backoff) == CV_VAULT_ERR_BACKOFF_ACTIVE);
 
     /* Simulate reboot (cv_vault_init resets RAM backoff, uptime resets to 100 ms):
      * Reboot backoff MUST still block until >= 1000 ms! */
     g_mock_time_ms = 100U;
     CHECK(cv_vault_init(&hal) == CV_VAULT_OK);
-    CHECK(cv_vault_unlock("123456", 6U, out_seed, &rem, &backoff) == CV_VAULT_ERR_BACKOFF_ACTIVE);
+    CHECK(cv_vault_unlock("123456", 6U, &opened, &rem, &backoff) == CV_VAULT_ERR_BACKOFF_ACTIVE);
 
     /* Fail 7 more times (total 8) -> automatic cryptographic wipe */
     for (uint32_t attempt = 2U; attempt <= 8U; attempt++) {
         g_mock_time_ms += 120000U;
-        cv_vault_err_t rc = cv_vault_unlock("999999", 6U, out_seed, &rem, &backoff);
+        cv_vault_err_t rc = cv_vault_unlock("999999", 6U, &opened, &rem, &backoff);
         if (attempt < 8U) {
             CHECK(rc == CV_VAULT_ERR_WRONG_PIN);
             CHECK(rem == CV_PIN_MAX_ATTEMPTS - attempt);
@@ -502,14 +504,14 @@ static void test_pin_vault(void)
     /* Power-cut-after-8th-increment attack: hardware counter jumps +8 externally */
     g_mock_se_wiped = false;
     g_mock_time_ms = 500000U;
-    CHECK(cv_vault_provision("654321", 6U, master_seed) == CV_VAULT_OK);
+    CHECK(cv_vault_provision("654321", 6U, &master) == CV_VAULT_OK);
     g_mock_counter += 8U;
     /* Even with the CORRECT PIN, pre-check MUST wipe immediately! */
-    CHECK(cv_vault_unlock("654321", 6U, out_seed, &rem, &backoff) == CV_VAULT_ERR_WIPED);
+    CHECK(cv_vault_unlock("654321", 6U, &opened, &rem, &backoff) == CV_VAULT_ERR_WIPED);
     CHECK(!cv_vault_is_provisioned() && g_mock_se_wiped);
 
-    cv_secure_zeroize(master_seed, sizeof(master_seed));
-    cv_secure_zeroize(out_seed, sizeof(out_seed));
+    cv_secure_zeroize(&master, sizeof(master));
+    cv_secure_zeroize(&opened, sizeof(opened));
 }
 
 /* =========================================================================
@@ -859,7 +861,7 @@ static void test_interactive_setup_and_blind_pin(void)
         mock_counter_read, mock_counter_inc,
         mock_se_wipe, mock_uid, mock_uptime, &trng,
         mock_nvs_load, mock_nvs_save, mock_nvs_erase, NULL,
-        NULL
+        NULL, NULL, NULL, NULL
     };
     CHECK(cv_vault_init(&vhal) == CV_VAULT_OK);
 
@@ -1017,7 +1019,7 @@ static void test_regressions(void)
 
     /* The vault must not start without storage */
     cv_vault_hal_t h = { mock_se050_derive, mock_atecc_derive, mock_counter_read, mock_counter_inc,
-                         mock_se_wipe, mock_uid, mock_uptime, &trng, NULL, NULL, NULL, NULL, NULL };
+                         mock_se_wipe, mock_uid, mock_uptime, &trng, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
     CHECK(cv_vault_init(&h) == CV_VAULT_ERR_INVALID_ARG);
 }
 
@@ -1060,43 +1062,43 @@ static void test_audit_v1(void)
     cv_trng_hal_t trng = { mock_se050_rng, mock_atecc_rng };
     cv_vault_hal_t h = { chip_derive, mock_atecc_derive, mock_counter_read, mock_counter_inc,
                          mock_se_wipe, mock_uid, mock_uptime, &trng,
-                         mock_nvs_load, mock_nvs_save, mock_nvs_erase, chip_enroll, chip_ready };
-    uint8_t seed[64], out[64];
+                         mock_nvs_load, mock_nvs_save, mock_nvs_erase, chip_enroll, chip_ready, NULL, NULL, NULL };
+    cv_secret_t seed, out;
     uint32_t rem = 0U, wait = 0U;
-    randombytes_buf(seed, sizeof(seed));
+    randombytes_buf(&seed, sizeof(seed));
     mock_nvs_erase();
     g_mock_time_ms = 1000000U;
     CHECK(cv_vault_init(&h) == CV_VAULT_OK);
     CHECK(cv_vault_status() == CV_VAULT_ERR_NOT_PROVISIONED);
-    CHECK(cv_vault_provision("8302", 4U, seed) == CV_VAULT_OK);
-    CHECK(cv_vault_unlock("8302", 4U, out, &rem, &wait) == CV_VAULT_OK && memcmp(seed, out, 64U) == 0);
+    CHECK(cv_vault_provision("8302", 4U, &seed) == CV_VAULT_OK);
+    CHECK(cv_vault_unlock("8302", 4U, &out, &rem, &wait) == CV_VAULT_OK && memcmp(&seed, &out, sizeof(seed)) == 0);
 
     /* A dead chip is reported and costs nothing, however often the right PIN is entered */
     uint32_t c0 = 0U, c1 = 0U;
     (void)mock_counter_read(&c0);
     g_chip_dead = -1;
-    for (int i = 0; i < 20; i++) { CHECK(cv_vault_unlock("8302", 4U, out, &rem, &wait) == CV_VAULT_ERR_SE_FAIL); }
+    for (int i = 0; i < 20; i++) { CHECK(cv_vault_unlock("8302", 4U, &out, &rem, &wait) == CV_VAULT_ERR_SE_FAIL); }
     g_chip_dead = 0;
     (void)mock_counter_read(&c1);
     CHECK(c0 == c1);
-    CHECK(cv_vault_unlock("8302", 4U, out, &rem, &wait) == CV_VAULT_OK);
+    CHECK(cv_vault_unlock("8302", 4U, &out, &rem, &wait) == CV_VAULT_OK);
 
     /* The chip refusing a PIN is a wrong PIN, not a chip fault */
-    CHECK(cv_vault_unlock("8303", 4U, out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN && rem == 7U && wait == 1000U);
+    CHECK(cv_vault_unlock("8303", 4U, &out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN && rem == 7U && wait == 1000U);
 
     /* Someone who can rewrite flash resets our count; the chip must still stop them */
     cv_vault_record_t good;
     CHECK(cv_vault_wipe() == CV_VAULT_OK);
-    CHECK(cv_vault_provision("8302", 4U, seed) == CV_VAULT_OK);
+    CHECK(cv_vault_provision("8302", 4U, &seed) == CV_VAULT_OK);
     memcpy(&good, g_mock_nvs_blob, sizeof(good));
     for (unsigned i = 0U; i < 8U; i++) {
         g_mock_time_ms += 200000U;
-        CHECK(cv_vault_unlock("8303", 4U, out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN);
+        CHECK(cv_vault_unlock("8303", 4U, &out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN);
         good.counter_baseline = g_mock_counter;
         memcpy(g_mock_nvs_blob, &good, sizeof(good));
     }
     g_mock_time_ms += 200000U;
-    CHECK(cv_vault_unlock("8302", 4U, out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN);
+    CHECK(cv_vault_unlock("8302", 4U, &out, &rem, &wait) == CV_VAULT_ERR_WRONG_PIN);
 
     /* A damaged record is not an empty device */
     g_mock_nvs_blob[0] ^= 0xFFU;
@@ -1105,9 +1107,9 @@ static void test_audit_v1(void)
     /* An erase that did not finish must not be reported as done */
     h.se_wipe_slots = wipe_fails;
     CHECK(cv_vault_init(&h) == CV_VAULT_OK);
-    CHECK(cv_vault_provision("8302", 4U, seed) == CV_VAULT_OK);
+    CHECK(cv_vault_provision("8302", 4U, &seed) == CV_VAULT_OK);
     g_mock_counter += 8U;
-    CHECK(cv_vault_unlock("8302", 4U, out, &rem, &wait) == CV_VAULT_ERR_WIPE_FAIL);
+    CHECK(cv_vault_unlock("8302", 4U, &out, &rem, &wait) == CV_VAULT_ERR_WIPE_FAIL);
 
     /* Approvals one unit short of "everything" need the same warning */
     const cv_coin_adapter_t *eth = cv_coin_find_by_id(CV_COIN_ID_ETH);
@@ -1140,6 +1142,138 @@ static void test_audit_v1(void)
     g_passed++;
 }
 
+/* =========================================================================
+ * 11. Version 1.4: the unlocked secret, older wallets, passphrases
+ * ========================================================================= */
+/* Written by the 1.3 code: wallet "abandon ... about", PIN 8302, the mock chips, count 40. */
+static const char RECORD_V1[] =
+    "01000000a086010028000000000000005eb414e03014ee9e6aba8723b8ace4d8b3561478b452f4469d7170"
+    "50eda15353a9ea800f1bbc3e0c4bc782efc00494fffe375bcb8c5e7b5a8732a99e24c9bb8c5cf0b182ca38"
+    "759fc701f30366f5fa8c2ed149bfceb41832fefd624991d90d2dac7b2f8f0501c938b0d532d521dd0cc14d"
+    "d54d342eb8d2e2920b3b02d18e2dd2178c5429340a8920ae50d9528387a91fe180d68a8c8b294b7ecf9c12";
+static const char ABANDON[] = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+static unsigned g_v14_sigs;
+static void v14_sig(uint16_t coin, const uint8_t *sig, size_t n) { (void)coin; (void)sig; if (n == 65U) { g_v14_sigs++; } }
+static cv_vault_err_t enter_pin(cv_wallet_fsm_t *fsm, cv_trng_hal_t *trng, const char *pin)
+{
+    uint8_t pos[CV_PIN_MATRIX_MAX_DIGITS];
+    uint32_t rem = 0U, wait = 0U;
+    CHECK(cv_fsm_pin_matrix_start(fsm, CV_PIN_PURPOSE_UNLOCK, trng));
+    find_pin_positions(&fsm->pin_matrix, pin, pos);
+    return cv_fsm_pin_matrix_submit(fsm, CV_PIN_PURPOSE_UNLOCK, pos, strlen(pin), trng, g_mock_time_ms, &rem, &wait);
+}
+static void test_v14(void)
+{
+    static cv_trng_hal_t trng = { mock_se050_rng, mock_atecc_rng };
+    static const cv_vault_hal_t h = { mock_se050_derive, mock_atecc_derive, mock_counter_read, mock_counter_inc,
+                         mock_se_wipe, mock_uid, mock_uptime, &trng,
+                         mock_nvs_load, mock_nvs_save, mock_nvs_erase, NULL, NULL, NULL, NULL, NULL };
+    CHECK(cv_vault_init(&h) == CV_VAULT_OK);
+    g_mock_time_ms = 5000000U;
+
+    /* Sealed secret: opens unchanged, and any changed bit is refused */
+    static cv_session_t ss;
+    cv_secret_t sec, back;
+    memset(&sec, 0, sizeof(sec));
+    CHECK(cv_bip39_mnemonic_to_seed(ABANDON, "", sec.seed) == CV_CRYPTO_OK);
+    CHECK(cv_session_seal(&ss, &sec) && cv_session_open(&ss, &back) && memcmp(&sec, &back, sizeof(sec)) == 0);
+    for (size_t i = 0U; i < sizeof(ss); i++) {
+        ((uint8_t *)&ss)[i] ^= 4U;
+        CHECK_QUIET(!cv_session_open(&ss, &back) && is_all_zero(&back, sizeof(back)));
+        ((uint8_t *)&ss)[i] ^= 4U;
+    }
+    static cv_session_t first;
+    first = ss;
+    CHECK(cv_session_seal(&ss, &sec) && memcmp(&first, &ss, sizeof(ss)) != 0 && !cv_session_open(&first, &back));
+    cv_session_drop(&ss);
+    CHECK(is_all_zero(&ss, sizeof(ss)) && !cv_session_open(&ss, &back));
+    g_mock_mcu_rng_fail = true;
+    CHECK(!cv_session_seal(&ss, &sec) && is_all_zero(&ss, sizeof(ss)));
+    g_mock_mcu_rng_fail = false;
+
+    /* A wallet made by 1.3 opens, keeps its record as it is, and says it has no words for a passphrase */
+    static uint8_t v1[CV_VAULT_RECORD_V1_LEN];
+    CHECK(sizeof(RECORD_V1) == (2U * sizeof(v1)) + 1U);
+    for (size_t i = 0U; i < sizeof(v1); i++) { unsigned x = 0U; CHECK_QUIET(sscanf(RECORD_V1 + (2U * i), "%2x", &x) == 1); v1[i] = (uint8_t)x; }
+    CHECK(mock_nvs_save(v1, sizeof(v1)) == 0);
+    g_mock_counter = 40U;
+    static cv_wallet_fsm_t fsm;
+    cv_fsm_init(&fsm, NULL);
+    fsm.state = CV_STATE_LOCKED;
+    char pass[51] = "x";
+    uint8_t code[4], code2[4];
+    CHECK(enter_pin(&fsm, &trng, "0000") == CV_VAULT_ERR_WRONG_PIN);
+    g_mock_time_ms += 5000U;
+    CHECK(enter_pin(&fsm, &trng, "8302") == CV_VAULT_OK && fsm.state == CV_STATE_IDLE);
+    CHECK(cv_session_open(&fsm.session, &back) && memcmp(back.seed, sec.seed, 64U) == 0 && back.entropy_len == 0U);
+    CHECK(g_mock_nvs_len == sizeof(v1));
+    CHECK(!cv_fsm_can_use_passphrase(&fsm) && !cv_fsm_open_passphrase(&fsm, pass, sizeof(pass), code, g_mock_time_ms));
+    CHECK(is_all_zero(pass, sizeof(pass)) && fsm.state == CV_STATE_IDLE);
+    cv_fsm_lock_and_wipe_ram(&fsm);
+    g_mock_nvs_blob[100] ^= 1U;
+    CHECK(enter_pin(&fsm, &trng, "8302") != CV_VAULT_OK && fsm.state == CV_STATE_LOCKED);
+
+    /* Entropy round trip for both lengths, nothing for a bad phrase */
+    uint8_t ent[32], got[32];
+    char words[CV_BIP39_MAX_MNEMONIC_LEN];
+    randombytes_buf(ent, sizeof(ent));
+    CHECK(cv_bip39_generate_mnemonic(ent, 32U, words, sizeof(words)) == CV_CRYPTO_OK && cv_bip39_entropy(words, got) == 32U && memcmp(ent, got, 32U) == 0);
+    CHECK(cv_bip39_generate_mnemonic(ent, 16U, words, sizeof(words)) == CV_CRYPTO_OK && cv_bip39_entropy(words, got) == 16U && memcmp(ent, got, 16U) == 0);
+    CHECK(cv_bip39_entropy("abandon abandon abandon", got) == 0U && is_all_zero(got, sizeof(got)));
+
+    /* A new wallet, then the published "TREZOR" test seed behind a passphrase */
+    sec.entropy_len = (uint8_t)cv_bip39_entropy(ABANDON, sec.entropy);
+    CHECK(cv_vault_provision("8302", 4U, &sec) == CV_VAULT_OK && g_mock_nvs_len == sizeof(cv_vault_record_t));
+    g_mock_time_ms += 200000U;
+    CHECK(enter_pin(&fsm, &trng, "8302") == CV_VAULT_OK && cv_fsm_can_use_passphrase(&fsm));
+    snprintf(pass, sizeof(pass), "TREZOR");
+    CHECK(cv_fsm_open_passphrase(&fsm, pass, sizeof(pass), code, g_mock_time_ms) && fsm.hidden && is_all_zero(pass, sizeof(pass)));
+    uint8_t want[64];
+    CHECK(cv_bip39_mnemonic_to_seed(ABANDON, "TREZOR", want) == CV_CRYPTO_OK && want[0] == 0xc5U && want[1] == 0x52U && want[63] == 0x04U);
+    CHECK(cv_session_open(&fsm.session, &back) && memcmp(back.seed, want, 64U) == 0 && back.entropy_len == 0U && is_all_zero(back.entropy, 32U));
+    snprintf(pass, sizeof(pass), "TREZOR");
+    CHECK(!cv_fsm_open_passphrase(&fsm, pass, sizeof(pass), code2, g_mock_time_ms));       /* not from inside another */
+    /* Locking goes back to the normal wallet; the same text gives the same code, another text another */
+    cv_fsm_lock_and_wipe_ram(&fsm);
+    CHECK(!fsm.hidden && enter_pin(&fsm, &trng, "8302") == CV_VAULT_OK);
+    CHECK(cv_session_open(&fsm.session, &back) && memcmp(back.seed, sec.seed, 64U) == 0);
+    snprintf(pass, sizeof(pass), "TREZOR");
+    CHECK(cv_fsm_open_passphrase(&fsm, pass, sizeof(pass), code2, g_mock_time_ms) && memcmp(code, code2, 4U) == 0);
+    cv_fsm_lock_and_wipe_ram(&fsm);
+    CHECK(enter_pin(&fsm, &trng, "8302") == CV_VAULT_OK);
+    snprintf(pass, sizeof(pass), "Trezor");
+    CHECK(cv_fsm_open_passphrase(&fsm, pass, sizeof(pass), code2, g_mock_time_ms) && memcmp(code, code2, 4U) != 0);
+
+    /* A payment changed after it was shown is not signed */
+    static cv_tx_request_t req;
+    memset(&req, 0, sizeof(req));
+    req.coin_id = CV_COIN_ID_ETH;
+    static const uint32_t path[5] = { 0x8000002CU, 0x8000003CU, 0x80000000U, 0U, 0U };
+    memcpy(req.path, path, sizeof(path));
+    req.path_len = 5U;
+    req.raw_tx_len = approve_tx(req.raw_tx, 5U, 31U);
+    for (unsigned change = 0U; change < 2U; change++) {
+        g_fsm_err_count = 0; g_v14_sigs = 0U;
+        cv_fsm_event_t e;
+        memset(&e, 0, sizeof(e));
+        static const cv_fsm_callbacks_t cb = { .host_send_signature = v14_sig, .host_send_error = cb_err };
+        fsm.cb = &cb;
+        e.type = CV_EVT_HOST_TX_REQUEST; e.now_ms = g_mock_time_ms; e.data.tx_req = &req;
+        cv_fsm_handle_event(&fsm, &e);
+        CHECK(fsm.state == CV_STATE_REVIEW_TX);
+        memset(&e, 0, sizeof(e));
+        e.type = CV_EVT_BTN_DOWN; e.now_ms = g_mock_time_ms;
+        for (unsigned i = 0U; i < 8U; i++) { cv_fsm_handle_event(&fsm, &e); }
+        CHECK(fsm.all_fields_viewed);
+        if (change != 0U) { fsm.pending_tx.raw_tx[40] ^= 1U; }
+        e.type = CV_EVT_BTN_CONFIRM_HOLD; e.data.hold_duration_ms = 2000U;
+        cv_fsm_handle_event(&fsm, &e);
+        CHECK((g_v14_sigs == 1U) == (change == 0U) && (g_fsm_err_count == 0) == (change == 0U));
+    }
+    cv_fsm_lock_and_wipe_ram(&fsm);
+}
+
 unsigned vectors(const char *file);
 int main(void)
 {
@@ -1154,6 +1288,7 @@ int main(void)
     test_interactive_setup_and_blind_pin();
     test_regressions();
     test_audit_v1();
+    test_v14();
     unsigned n = vectors("tests/vectors.txt");
     CHECK(n > 10U);
     printf("%u payments match the networks' own software\n", n);

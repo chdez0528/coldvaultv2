@@ -21,4 +21,8 @@
 #define BOOT_FLAG_ADDR 0x20000000U
 #define BOOT_FLAG_A    0x55504454U
 #define BOOT_FLAG_B    (~BOOT_FLAG_A)
+
+/* Word 2 and 3: the alarms the bootloader found and cleared, and the same XOR the mark. */
+#define TAMP_SEEN_ADDR 0x20000008U
+#define TAMP_SEEN_MARK 0x504D4154U
 #endif

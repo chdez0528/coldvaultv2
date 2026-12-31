@@ -19,7 +19,7 @@ And the key that marks devices as yours:
 ## Each version
 
 1. Raise the number in `core/app/include/cv_version.h`.
-2. `make release KEY=coldvault-private.key`. Set `FLOOR=1.2.0` before it when older versions must no longer install, for example after a security fix.
+2. `make release KEY=coldvault-private.key`. The oldest version a device still accepts afterwards is 1.4.0. Set `FLOOR=1.5.0`, for example, before it to raise that after a security fix.
 3. You get `coldvault-X.Y.Z.cvf` for customers' updates and `coldvault-X.Y.Z-factory.bin` for new boards.
 
 ## Each board
@@ -31,6 +31,8 @@ And the key that marks devices as yours:
 5. The device shows New wallet. Pack it. Never set up a wallet for a customer.
 
 The Bluetooth chip needs nothing: the main chip loads it the first time Bluetooth is switched on, and again after an update. The switch SW4 at the edge must be on for that.
+
+Do not seal a board with firmware older than 1.4: its bootloader stays for good, and only the one from 1.4 supports the alarm.
 
 **Do steps 2 to 4 on a few boards first and test them fully.** Development builds (`make`) never seal, show DEVELOPMENT on screen, and run the same code otherwise.
 

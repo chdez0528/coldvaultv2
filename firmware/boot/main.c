@@ -237,13 +237,14 @@ int main(void)
     flag[0] = 0U; flag[1] = 0U;
     sys_init();
     board_init();
+    (void)rng_init();                                  /* only times the double checks: without it they still run */
     sys_delay_ms(5U);
     bool key = buttons_read() == CV_BTN_SW3;
     uint32_t floor = floor_get();
 
     if (!asked && !key) {
         if (image_ok(FL_APP, floor) == CV_FI_TRUE) {
-            cv_fi_barrier();
+            cv_fi_delay();
             if (image_ok(FL_APP, floor) == CV_FI_TRUE) { start_app(); }
         }
         /* The app is broken but a complete, confirmed update is waiting: finish it. */

@@ -2,7 +2,7 @@
 
 Firmware and companion app for the ColdVault hardware wallet: STM32U585CIU6, NXP SE050C1, Microchip ATECC608B, ST7789 display, nRF52840 radio.
 
-> **Firmware 1.3.0 is complete but has only run on an emulated board.** Test it on real hardware before any real money. See `docs/AUDIT.md`.
+> **Firmware 1.4.0 is complete but has only run on an emulated board.** Test it on real hardware before any real money. See `docs/AUDIT.md`.
 
 | Path | What it is |
 |---|---|
@@ -49,7 +49,7 @@ Needs Windows 10 or 11 with the WebView2 runtime.
     sim/wasm/build.sh        # rebuild the simulated device after changing core/
     cd app && go test ./...  # app and simulator, end to end
 
-Board tests take several minutes each: `test_board`, `test_update`, `test_leaks`, `test_radio`, `test_coins` and, on a customer build, `test_release`.
+Board tests take several minutes each: `test_board`, `test_update`, `test_leaks`, `test_hardening`, `test_radio`, `test_coins` and, on a customer build, `test_release`.
 
 Customer builds: `docs/MANUFACTURING.md`.
 
@@ -59,9 +59,21 @@ Customer builds: `docs/MANUFACTURING.md`.
                             --> ATECC608B: MAC with a key that never leaves it
     pin key + S + MAC --HKDF--> AES-256-GCM key --> encrypted seed in flash
 
-PINs have 4 to 50 digits. Passphrases are deliberately not supported.
+PINs have 4 to 50 digits.
 
-## What is new in 1.3.0
+While the wallet is open, the seed stays encrypted in memory. Its key sits in registers that the chip erases when its alarm goes off, and it is decrypted only for the moment a key is needed.
+
+A passphrase is optional: Home, Passphrase, typed on the device only. It is the standard BIP-39 passphrase, up to 50 characters. Every spelling opens a different wallet, so the device shows a code by which to recognise the right one. Locking returns to the normal wallet.
+
+## What is new in 1.4.0
+
+- The seed stays encrypted in memory while the wallet is open
+- The chip's alarm for voltage, temperature and internal faults locks and restarts the device, and the screen says why. The wallet is kept
+- Checks that decide something are done twice, a random moment apart. The signing key is worked out twice, and the payment is compared with what was shown
+- Optional passphrase. A wallet set up by 1.3 or older opens as before, but must be erased and restored from its words before it can use one
+- There is no way back to 1.3 once 1.4 is installed
+
+## What was new in 1.3.0
 
 - 19 more coins with their own network, six more Ethereum-type networks, and tokens on Solana and Tron
 - Memo, comment and destination tag fields for the networks that use them

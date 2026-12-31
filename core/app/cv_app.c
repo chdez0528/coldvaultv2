@@ -20,14 +20,16 @@
 #define BACK_HOLD_MS 900U
 #define OFF_HOLD_MS  2000U          /* right button, off and on */
 #define RADIO_IDLE_MS 600000U       /* nobody connected: save the battery */
+#define PASS_MAX 50U
 #define SETUP_TIMEOUT_MS 900000U    /* words must not stay on a forgotten screen */
 
 typedef enum {
     S_HALT, S_WELCOME, S_INTRO, S_WORD, S_VERIFY, S_COUNT, S_TYPE, S_PIN, S_HOME, S_ERASE,
     S_REVIEW, S_ADDRESS, S_NOTE, S_WIPED, S_DAMAGED, S_UPDATE, S_OFF,
-    S_BT, S_BT_PAIR, S_BT_CODE, S_BT_FORGET
+    S_BT, S_BT_PAIR, S_BT_CODE, S_BT_FORGET,
+    S_PASS, S_PASS_CHECK, S_PASS_CODE
 } scr_t;
-typedef enum { D_NONE, D_PIN } deferred_t;
+typedef enum { D_NONE, D_PIN, D_PASS } deferred_t;
 
 static struct {
     const cv_app_platform_t *pf;
@@ -52,6 +54,9 @@ static struct {
     char pin_msg[40];
     deferred_t deferred;
     unsigned defer_ticks;
+    /* passphrase */
+    char pass[PASS_MAX + 1U];
+    unsigned pass_set;
     /* host */
     uint16_t pending;
     bool link, owner;               /* false USB, true radio: of this message, of the open request */
@@ -66,7 +71,13 @@ static struct {
 } A;
 
 static uint64_t now(void) { return A.pf->vault->get_uptime_ms(); }
-static void to(scr_t s) { A.scr = s; A.dirty = true; }
+static bool on_pass(scr_t s) { return s == S_PASS || s == S_PASS_CHECK; }
+static void to(scr_t s)
+{
+    if (!on_pass(s)) { cv_memzero(A.pass, sizeof(A.pass)); }       /* however the screen is left */
+    A.scr = s;
+    A.dirty = true;
+}
 
 /* ---------------------------------------------------------------- replies */
 static uint8_t g_packets[40U * CV_WIRE_PKT_SIZE];      /* the longest answer is 20 Bitcoin signatures */
@@ -132,7 +143,7 @@ static void frame(const char *title, uint16_t c, const char *l, const char *ok, 
 static void menu(const char *const *items, unsigned n)
 {
     for (unsigned i = 0U; i < n; i++) {
-        int y = 62 + ((int)i * 40);
+        int y = (n > 4U) ? 50 + ((int)i * 34) : 62 + ((int)i * 40);
         if (i == A.sel) { cv_gfx_rect(12, y - 9, 216, 32, AMBER); }
         cv_gfx_center(y, 2, items[i], (i == A.sel) ? BLACK : WHITE);
     }
@@ -167,6 +178,43 @@ static unsigned choices(char out[26][12], bool *whole)
         if (letters == 26U) { break; }
     }
     return letters;
+}
+/* Typing a passphrase: the characters of one set, then ways to the space and the other sets. */
+#define PASS_SETS 4U
+static const char *const PASS_CHARS[PASS_SETS] = {
+    "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789", "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+};
+static const char *const PASS_NAMES[PASS_SETS] = { "abc", "ABC", "123", "#+=" };
+static unsigned pass_count(void) { return (unsigned)strlen(PASS_CHARS[A.pass_set]) + PASS_SETS; }
+/* What choice i does: a character to add, or 0 and the set to switch to. */
+static char pass_choice(unsigned i, unsigned *set)
+{
+    unsigned n = (unsigned)strlen(PASS_CHARS[A.pass_set]);
+    if (i < n) { return PASS_CHARS[A.pass_set][i]; }
+    if (i == n + PASS_SETS - 1U) { return ' '; }               /* one step left of the first character */
+    i -= n;
+    *set = (i >= A.pass_set) ? i + 1U : i;
+    return '\0';
+}
+static void pass_label(unsigned i, char out[8])
+{
+    unsigned set = 0U;
+    char c = pass_choice(i, &set);
+    if (c == '\0') { snprintf(out, 8U, "%s", PASS_NAMES[set]); }
+    else if (c == ' ') { snprintf(out, 8U, "space"); }
+    else { out[0] = c; out[1] = '\0'; }
+}
+/* 17 characters a line; a space is drawn as a low bar, so that it can be seen and counted. */
+static void pass_text(int y, bool cursor)
+{
+    size_t n = strlen(A.pass);
+    for (size_t i = 0U; i < n + (cursor ? 1U : 0U); i++) {
+        int x = 18 + ((int)(i % 17U) * 12), row = y + ((int)(i / 17U) * 20);
+        char c[2] = { (i < n) ? A.pass[i] : '\0', '\0' };
+        if (i == n) { cv_gfx_rect(x, row + 16, 10, 2, GREY); }
+        else if (c[0] == ' ') { cv_gfx_rect(x, row + 10, 10, 4, AMBER); }
+        else { (void)cv_gfx_text(x, row, 2, c, WHITE); }
+    }
 }
 static unsigned pages(void) { return A.fsm.review_total_pages; }
 
@@ -305,14 +353,14 @@ static void draw(void)
             break;
         }
         case S_HOME: {
-            static const char *const m[4] = { "Ready", "Lock now", "Bluetooth", "Erase device" };
-            frame("ColdVault", AMBER, "<", (A.sel == 0U) ? NULL : "OK", ">");
+            static const char *const m[5] = { "Ready", "Lock now", "Bluetooth", "Passphrase", "Erase device" };
+            frame(A.fsm.hidden ? "Passphrase wallet" : "ColdVault", AMBER, "<", (A.sel == 0U) ? NULL : "OK", ">");
             if (A.sel == 0U) {
                 cv_gfx_center(92, 4, "Ready", GREEN);
                 cv_gfx_center(146, 1, "Use the ColdVault app to send", GREY);
                 cv_gfx_center(160, 1, "and receive", GREY);
                 cv_gfx_center(190, 1, "Hold > to switch off", GREY);
-            } else { menu(m, 4U); }
+            } else { menu(m, 5U); }
             if (A.sel == 0U && A.radio == CV_RADIO_CONNECTED) { cv_gfx_center(206, 1, "Bluetooth connected", GREEN); }
             else if (A.sel == 0U && A.radio != CV_RADIO_OFF) { cv_gfx_center(206, 1, "Bluetooth on", GREY); }
             break;
@@ -340,6 +388,36 @@ static void draw(void)
         case S_BT_FORGET:
             frame("Forget all?", AMBER, "hold < back", "hold OK yes", NULL);
             (void)cv_gfx_wrap(18, 60, 2, 208, "Every paired app must be paired again.", WHITE);
+            break;
+        case S_PASS: {
+            char l[8];
+            unsigned n = pass_count(), s = A.sel % n;
+            snprintf(t, sizeof(t), "Passphrase %u/%u", (unsigned)strlen(A.pass), PASS_MAX);
+            frame(t, AMBER, "hold < undo", (A.pass[0] != '\0') ? "hold OK done" : "OK", "< >");
+            pass_text(44, true);
+            pass_label(s, l);
+            cv_gfx_rect(60, 118, 120, 48, AMBER);
+            cv_gfx_center((strlen(l) > 1U) ? 134 : 122, (strlen(l) > 1U) ? 2 : 5, l, BLACK);
+            pass_label((s + n - 1U) % n, l);
+            (void)cv_gfx_text(28 - ((int)strlen(l) * 3), 138, 1, l, GREY);
+            pass_label((s + 1U) % n, l);
+            (void)cv_gfx_text(212 - ((int)strlen(l) * 3), 138, 1, l, GREY);
+            cv_gfx_center(186, 1, "OK adds. < from the start: space,", GREY);
+            cv_gfx_center(200, 1, "then capitals, digits, symbols", GREY);
+            break;
+        }
+        case S_PASS_CHECK:
+            frame("Is this right?", AMBER, "hold < change", NULL, "hold OK open");
+            if (A.deferred == D_PASS) { cv_gfx_center(110, 3, "Opening", WHITE); break; }
+            pass_text(48, false);
+            (void)cv_gfx_wrap(18, 122, 1, 208, "A low bar is a space.", GREY);
+            (void)cv_gfx_wrap(18, 142, 1, 208, "Any other spelling opens a different, empty wallet. Nobody can recover a lost passphrase. Write it down, away from your words.", WHITE);
+            break;
+        case S_PASS_CODE:
+            frame("Wallet code", AMBER, NULL, "OK", NULL);
+            cv_gfx_center(62, 4, A.note1, WHITE);
+            (void)cv_gfx_wrap(18, 116, 1, 208, "Write this code down. The same passphrase always shows the same code. If it is not the one you know, lock the device and type again.", WHITE);
+            (void)cv_gfx_wrap(18, 180, 1, 208, "Locking returns to your normal wallet.", GREY);
             break;
         case S_ERASE:
             frame("Erase device?", RED, "hold < back", NULL, "hold OK erase");
@@ -519,6 +597,25 @@ static void type_undo(void)
     if (sp != NULL) { *sp = '\0'; } else { A.phrase[0] = '\0'; }
     A.words_done--;
 }
+static void pass_open(void)
+{
+    uint8_t code[4];
+    if (A.scr != S_PASS_CHECK) { return; }                     /* locked in the meantime */
+    if (!cv_fsm_open_passphrase(&A.fsm, A.pass, sizeof(A.pass), code, now())) {
+        cv_fsm_lock_and_wipe_ram(&A.fsm);
+        enter_state();
+        note("Not opened", "The passphrase wallet could not be opened. Unlock and try again.", RED, A.scr);
+        return;
+    }
+    for (unsigned i = 0U, p = 0U; i < 4U; i++) {
+        if (i == 2U) { A.note1[p++] = ' '; }
+        A.note1[p++] = "0123456789ABCDEF"[code[i] >> 4];
+        A.note1[p++] = "0123456789ABCDEF"[code[i] & 15U];
+        A.note1[p] = '\0';
+    }
+    A.sel = 0U;
+    to(S_PASS_CODE);
+}
 static void radio(bool on)
 {
     if (A.pf->radio == NULL) { return; }
@@ -614,11 +711,29 @@ static void press(cv_key_t k)        /* short press */
             if (A.pin_len < sizeof(A.pin)) { A.pin[A.pin_len++] = (uint8_t)A.digit; A.pin_msg[0] = '\0'; new_digit(); }
             break;
         case S_HOME:
-            if (!ok) { A.sel = (A.sel + 4U + (unsigned)step) % 4U; }
+            if (!ok) { A.sel = (A.sel + 5U + (unsigned)step) % 5U; }
             else if (A.sel == 1U) { event(CV_EVT_LOCK_NOW, 0U); enter_state(); }
             else if (A.sel == 2U) { A.sel = 0U; if (A.pf->radio != NULL) { to(S_BT); } else { note("Bluetooth", "Not available here.", AMBER, S_HOME); } }
-            else if (A.sel == 3U) { to(S_ERASE); }
+            else if (A.sel == 3U) {
+                A.sel = 0U;
+                if (A.fsm.hidden) { note("Already open", "Lock the device to go back to your normal wallet.", AMBER, S_HOME); }
+                else if (!cv_fsm_can_use_passphrase(&A.fsm)) { note("Restore first", "Set up by older firmware. Erase, then restore with your words, to use a passphrase.", AMBER, S_HOME); }
+                else { A.pass_set = 0U; A.fsm.last_activity_ms = now(); to(S_PASS); }
+            }
+            else if (A.sel == 4U) { to(S_ERASE); }
             break;
+        case S_PASS: {
+            unsigned n = pass_count(), set = 0U;
+            A.fsm.last_activity_ms = now();
+            if (!ok) { A.sel = (A.sel + n + (unsigned)step) % n; break; }
+            char c = pass_choice(A.sel, &set);
+            size_t l = strlen(A.pass);
+            if (c == '\0') { A.pass_set = set; }
+            else if (l < PASS_MAX) { A.pass[l] = c; A.pass[l + 1U] = '\0'; }
+            A.sel = 0U;
+            break;
+        }
+        case S_PASS_CODE: if (ok) { A.fsm.last_activity_ms = now(); to(S_HOME); } break;
         case S_BT:
             if (!ok) { A.sel = (A.sel + 3U + (unsigned)step) % 3U; break; }
             if (A.sel == 0U) { radio(A.radio == CV_RADIO_OFF || A.radio >= CV_RADIO_NO_POWER); break; }
@@ -653,6 +768,14 @@ static void hold(cv_key_t k, uint32_t ms)
             case S_UPDATE: enter_state(); break;
             case S_TYPE: type_undo(); break;
             case S_PIN: if (A.pin_len > 0U) { A.pin[--A.pin_len] = 0U; } break;
+            case S_PASS: {
+                size_t l = strlen(A.pass);
+                A.fsm.last_activity_ms = now();
+                A.sel = 0U;
+                if (l > 0U) { A.pass[l - 1U] = '\0'; } else { to(S_HOME); }
+                break;
+            }
+            case S_PASS_CHECK: if (A.deferred == D_NONE) { A.sel = 0U; to(S_PASS); } break;
             case S_ERASE: case S_BT: A.sel = 0U; to(S_HOME); break;
             case S_BT_PAIR: cv_ble_allow_pairing(false); A.sel = 1U; to(S_BT); break;
             case S_BT_CODE: cv_ble_confirm(false); note("Not paired", "Try again somewhere else. Someone nearby may be interfering.", RED, S_BT); break;
@@ -666,6 +789,8 @@ static void hold(cv_key_t k, uint32_t ms)
             case S_PIN:
                 if (A.pin_len >= 4U && A.wait_until <= now()) { A.deferred = D_PIN; A.defer_ticks = 0U; }
                 break;
+            case S_PASS: if (A.pass[0] != '\0') { A.fsm.last_activity_ms = now(); to(S_PASS_CHECK); } break;
+            case S_PASS_CHECK: if (A.deferred == D_NONE) { A.deferred = D_PASS; A.defer_ticks = 0U; } break;
             case S_ERASE: case S_DAMAGED: erase(); break;
             case S_BT_CODE:
                 cv_ble_confirm(true);
@@ -715,7 +840,7 @@ static void host_address(const uint8_t *d, size_t n)
         return;
     }
     cv_hd_key_t key;
-    bool ok = cv_hd_derive_path(A.fsm.session_seed, coin->curve, A.req.path, A.req.path_len, &key) == CV_CRYPTO_OK &&
+    bool ok = cv_fsm_derive(&A.fsm, coin->curve, A.req.path, A.req.path_len, &key) == CV_CRYPTO_OK &&
               coin->derive_address(&key, 44U, A.address, sizeof(A.address)) == CV_COIN_OK;
     cv_hd_key_zeroize(&key);
     if (!ok) { fail(-1, "Could not derive the address"); return; }
@@ -731,7 +856,7 @@ static void host_account(const uint8_t *d, size_t n)
     if (coin == NULL || coin->parse_keyed == NULL) { fail(-1, "Bad request"); return; }
     const uint32_t path[3] = { coin->purpose | CV_BIP32_HARDENED, coin->slip44_coin_type | CV_BIP32_HARDENED, CV_BIP32_HARDENED };
     cv_hd_key_t k;
-    bool ok = cv_hd_derive_path(A.fsm.session_seed, coin->curve, path, 3U, &k) == CV_CRYPTO_OK && cv_btc_account(&k, out) == CV_COIN_OK;
+    bool ok = cv_fsm_derive(&A.fsm, coin->curve, path, 3U, &k) == CV_CRYPTO_OK && cv_btc_account(&k, out) == CV_COIN_OK;
     cv_hd_key_zeroize(&k);
     if (!ok) { fail(-1, "Could not derive the account"); return; }
     begin(CV_APP_ACCOUNT);
@@ -770,10 +895,12 @@ static void host_message(const cv_wire_msg_t *m)
 {
     if (A.scr == S_OFF) { refuse(-7, "The device is switched off. Hold its right button to start it"); return; }
     bool unlocked = (A.fsm.state == CV_STATE_IDLE || A.fsm.state == CV_STATE_REVIEW_TX) && A.fsm.seed_loaded;
+    /* Between two wallets: reported as locked, so that the app forgets the addresses of the first. */
+    bool choosing = on_pass(A.scr) || A.scr == S_PASS_CODE;
     if (m->cmd_id == CV_APP_PING) {
         uint8_t r[15] = { CV_APP_PROTO };
         r[1] = (uint8_t)((A.pf->simulated ? 1U : 0U) | (cv_vault_is_provisioned() ? 2U : 0U) |
-                         (unlocked ? 4U : 0U) | (A.pending != 0U ? 8U : 0U));
+                         ((unlocked && !choosing) ? 4U : 0U) | (A.pending != 0U ? 8U : 0U));
         r[2] = (uint8_t)A.fsm.state;
         r[3] = CV_VERSION_MAJOR; r[4] = CV_VERSION_MINOR; r[5] = CV_VERSION_PATCH;
         (void)A.pf->vault->get_device_uid(r + 6);
@@ -822,7 +949,7 @@ static void host_message(const cv_wire_msg_t *m)
         return;
     }
     if (m->cmd_id != CV_APP_ADDRESS && m->cmd_id != CV_APP_SIGN && m->cmd_id != CV_APP_ACCOUNT && m->cmd_id != CV_APP_PREV) { refuse(-1, "Unknown command"); return; }
-    if (A.fsm.state != CV_STATE_IDLE || !A.fsm.seed_loaded || A.scr == S_ERASE || A.scr == S_UPDATE || A.scr == S_ADDRESS ||
+    if (A.fsm.state != CV_STATE_IDLE || !A.fsm.seed_loaded || A.scr == S_ERASE || A.scr == S_UPDATE || A.scr == S_ADDRESS || choosing ||
         (A.scr > S_BT && A.scr <= S_BT_FORGET)) {
         refuse(-5, unlocked ? "The device is busy" : "Unlock the device first");
         return;
@@ -856,6 +983,7 @@ bool cv_app_init(const cv_app_platform_t *p)
     cv_fsm_init(&A.fsm, &g_cb);
     event(ok ? CV_EVT_BOOT_OK : CV_EVT_BOOT_FAIL, 0U);
     enter_state();
+    if (ok && p->alarm != NULL) { note("Alarm", p->alarm, RED, A.scr); }
     return ok;
 }
 void cv_app_key(cv_key_t key, bool down)
@@ -894,6 +1022,7 @@ void cv_app_tick(void)
         if (s != A.wait_shown) { A.wait_shown = s; A.dirty = true; }
     }
     if (A.deferred == D_PIN && ++A.defer_ticks > 2U) { A.deferred = D_NONE; pin_submit(); }
+    if (A.deferred == D_PASS && ++A.defer_ticks > 2U) { A.deferred = D_NONE; pass_open(); }
 }
 void cv_app_radio_rx(const uint8_t pkt[64]) { if (A.scr != S_OFF && A.radio != CV_RADIO_OFF) { cv_ble_rx(pkt, now()); } }
 void cv_app_radio_event(cv_radio_t s)
@@ -923,6 +1052,7 @@ bool cv_app_can_sleep(void)
     if (A.scr == S_OFF) { return !A.down[0] && !A.down[1] && !A.down[2]; }
     if (A.pending != 0U || A.deferred != D_NONE || A.down[0] || A.down[1] || A.down[2]) { return false; }
     return A.scr == S_WELCOME || A.scr == S_WIPED || A.scr == S_HALT || A.scr == S_DAMAGED ||
+           (A.scr == S_NOTE && A.fsm.state == CV_STATE_LOCKED) ||
            (A.scr == S_PIN && A.fsm.state == CV_STATE_LOCKED && A.pin_len == 0U && A.wait_until <= now());
 }
 const uint16_t *cv_app_framebuffer(void) { return cv_fb; }

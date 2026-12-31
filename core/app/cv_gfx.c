@@ -2,8 +2,8 @@
 #include <stddef.h>
 #include <string.h>
 uint16_t cv_fb[240U * 240U];
-/* 5x7 column font, ' '..'z'. Mixed case matters: addresses are case sensitive. */
-static const uint8_t F[91][5] = {
+/* 5x7 column font, ' '..'~'. Mixed case matters: addresses are case sensitive. */
+static const uint8_t F[95][5] = {
 {0,0,0,0,0},
 {0,0,0x5F,0,0},
 {0,7,0,7,0},
@@ -94,7 +94,11 @@ static const uint8_t F[91][5] = {
 {0x3C,0x40,0x30,0x40,0x3C},
 {0x44,0x28,0x10,0x28,0x44},
 {0x0C,0x50,0x50,0x50,0x3C},
-{0x44,0x64,0x54,0x4C,0x44}
+{0x44,0x64,0x54,0x4C,0x44},
+{0,8,0x36,0x41,0},
+{0,0,0x7F,0,0},
+{0,0x41,0x36,8,0},
+{8,4,8,0x10,8}
 };
 void cv_gfx_rect(int x, int y, int w, int h, uint16_t c)
 {
@@ -109,7 +113,7 @@ static int text_n(int x, int y, int k, const char *s, size_t n, uint16_t c)
 {
     for (size_t q = 0U; q < n; q++, x += 6 * k) {
         unsigned ch = (unsigned char)s[q];
-        if (ch < 32U || ch > 122U) { ch = '?'; }
+        if (ch < 32U || ch > 126U) { ch = '?'; }
         for (int i = 0; i < 5; i++) {
             for (int r = 0; r < 7; r++) {
                 if (((F[ch - 32U][i] >> r) & 1U) != 0U) { cv_gfx_rect(x + (i * k), y + (r * k), k, k, c); }

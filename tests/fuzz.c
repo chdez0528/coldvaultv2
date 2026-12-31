@@ -75,7 +75,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
     static bool up_;
     if (!up_) { up_ = true; (void)cv_app_init(&P); }
     if (A.fsm.state != CV_STATE_IDLE && A.fsm.state != CV_STATE_REVIEW_TX) {
-        A.fsm.state = CV_STATE_IDLE; A.fsm.seed_loaded = true; memset(A.fsm.session_seed, 7, 64U); A.fsm.last_activity_ms = g_t; enter_state();
+        A.fsm.state = CV_STATE_IDLE; A.fsm.seed_loaded = true; cv_secret_t sec; memset(&sec, 0, sizeof(sec)); memset(sec.seed, 7, 64U); if (!cv_session_seal(&A.fsm.session, &sec)) { abort(); } A.fsm.last_activity_ms = g_t; enter_state();
     }
     if (mode >= 248U) {                                /* by radio, sometimes with pairing open */
         uint8_t p[64]; static uint8_t pk[64U * 64U]; size_t cnt = 0U;

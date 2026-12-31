@@ -13,7 +13,7 @@ uint32_t image_header_ok(const cv_image_header_t *h, uint32_t floor)
         h->version < floor || h->floor > h->version) { return CV_FI_FALSE; }
     for (size_t i = 0U; i < sizeof(h->reserved); i++) { if (h->reserved[i] != 0U) { return CV_FI_FALSE; } }
     volatile int a = crypto_sign_ed25519_verify_detached(h->signature, (const uint8_t *)h, IMG_SIGNED, cv_release_key);
-    cv_fi_barrier();
+    cv_fi_delay();
     volatile int b = crypto_sign_ed25519_verify_detached(h->signature, (const uint8_t *)h, IMG_SIGNED, cv_release_key);
     if (a != 0 || b != 0) { return CV_FI_FALSE; }
     return CV_FI_TRUE;
@@ -25,7 +25,7 @@ uint32_t image_ok(uint32_t base, uint32_t floor)
     uint8_t d[32];
     if (mbedtls_sha256((const uint8_t *)(base + IMG_HDR), h->size, d, 0) != 0) { return CV_FI_FALSE; }
     volatile int a = memcmp(d, h->sha256, 32U);
-    cv_fi_barrier();
+    cv_fi_delay();
     volatile int b = memcmp(d, h->sha256, 32U);
     if (a != 0 || b != 0) { return CV_FI_FALSE; }
     return CV_FI_TRUE;

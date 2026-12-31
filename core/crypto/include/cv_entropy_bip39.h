@@ -97,6 +97,21 @@ typedef struct {
  */
 int cv_platform_random(uint8_t *out, size_t len);
 
+/**
+ * Between two copies of the same check: a wait of random length, so that one
+ * glitch aimed at the first cannot be repeated at a known distance for the second.
+ */
+static inline void cv_fi_delay(void)
+{
+    uint8_t r[2] = { 0U, 0U };
+    (void)cv_platform_random(r, sizeof(r));
+    for (volatile uint32_t n = ((uint32_t)r[0] << 4) | (r[1] & 15U); n > 0U; n--) { }
+    cv_fi_barrier();
+}
+
+/** The entropy behind a valid BIP-39 phrase. Returns its length, 16 or 32, or 0. */
+size_t cv_bip39_entropy(const char *mnemonic, uint8_t out[CV_ENTROPY_256_BYTES]);
+
 /** Children of an already derived secp256k1 or Cardano key. Wipe the result. */
 cv_crypto_err_t cv_hd_derive_child(const cv_hd_key_t *parent, const uint32_t *path, size_t n, cv_hd_key_t *out);
 

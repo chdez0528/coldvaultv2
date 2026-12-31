@@ -1,11 +1,12 @@
 """End-to-end test of the images that go on the board. Usage: test_board.py <build/fw-dev>"""
-import os, sys, struct, subprocess, hashlib
+import os, re, sys, struct, subprocess, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from board import *
 D = sys.argv[1]; only = sys.argv[2:]
 def f(n): return os.path.join(D, n)
-IMG = open(f('coldvault-1.3.0-factory.bin'), 'rb').read()
-CVF = open(f('coldvault-1.3.0.cvf'), 'rb').read()
+VER = tuple(int(x) for x in re.findall(r'_(?:MAJOR|MINOR|PATCH) (\d+)U', open(os.path.join(HERE, '../../core/app/include/cv_version.h')).read())); V = '%d.%d.%d' % VER
+IMG = open(f(f'coldvault-{V}-factory.bin'), 'rb').read()
+CVF = open(f(f'coldvault-{V}.cvf'), 'rb').read()
 def new(image=IMG, **k): return Board(image, f('boot.elf'), f('app.elf'), **k)
 L, OK, R = 1, 2, 3
 
@@ -86,7 +87,7 @@ def t_known_wallet_and_signing():
     b = new(); factory(b); restore(b, ABANDON, '8642')
     b.until(lambda: b.usb.mounted, 5000, 'USB to enumerate')
     assert b.usb.desc['8006000100001200'][8:12] == struct.pack('<HH', 0x1209, 0xC01D)
-    c, r = b.ask(1); assert c == 0x8001 and r[0] == 2 and r[1] & 0x87 == 6 and r[3:6] == b'\1\3\0', (c, r)
+    c, r = b.ask(1); assert c == 0x8001 and r[0] == 2 and r[1] & 0x87 == 6 and r[3:6] == bytes(VER), (c, r)
     c, r = b.ask(0x10, b'\0\2\0' + PATH_ETH); assert (c, r) == (0x8010, b'0x9858EfFD232B4033E47d90003D41EC34EcaEda94'), (c, r)
     c, r = b.ask(0x10, b'\0\3\0' + PATH_SOL); assert (c, r) == (0x8010, b'HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk'), (c, r)
     # send 0.01 ETH on Sepolia; every page must be seen before the hold counts

@@ -38,6 +38,13 @@ uint32_t cv_vault_backoff_ms(uint32_t failed_attempts)
     return (1000U << (failed_attempts - 1U));
 }
 
+/** Stored length of a record, by its version. 0 for a version this firmware does not know. */
+static size_t record_len(const cv_vault_record_t *rec)
+{
+    return (rec->version == CV_VAULT_SCHEMA_VERSION) ? sizeof(*rec)
+         : ((rec->version == 1U) ? CV_VAULT_RECORD_V1_LEN : 0U);
+}
+
 static cv_vault_err_t vault_load_record(cv_vault_record_t *rec)
 {
     memset(rec, 0, sizeof(*rec));
@@ -48,8 +55,12 @@ static cv_vault_err_t vault_load_record(cv_vault_record_t *rec)
         if (rc == 1) {
             return CV_VAULT_ERR_NOT_PROVISIONED;
         }
-        if (rc != 0 || len != sizeof(*rec) ||
-            rec->version != CV_VAULT_SCHEMA_VERSION ||
+        if (rc != 0) {                       /* storage that wants the exact length: try the older one */
+            memset(rec, 0, sizeof(*rec));
+            len = CV_VAULT_RECORD_V1_LEN;
+            rc = g_hal->nvs_load_blob(rec, &len);
+        }
+        if (rc != 0 || len != record_len(rec) ||
             rec->pbkdf2_iters < CV_PIN_PBKDF2_ITERS) {
             cv_secure_zeroize(rec, sizeof(*rec));
             return CV_VAULT_ERR_STORAGE_FAIL;
@@ -63,7 +74,7 @@ static cv_vault_err_t vault_load_record(cv_vault_record_t *rec)
 static cv_vault_err_t vault_save_record(const cv_vault_record_t *rec)
 {
     if (g_hal != NULL && g_hal->nvs_save_blob != NULL) {
-        return (g_hal->nvs_save_blob(rec, sizeof(*rec)) == 0)
+        return (g_hal->nvs_save_blob(rec, record_len(rec)) == 0)
                    ? CV_VAULT_OK
                    : CV_VAULT_ERR_STORAGE_FAIL;
     }
@@ -220,9 +231,9 @@ static cv_vault_err_t wipe_result(void)
 cv_vault_err_t cv_vault_provision(
     const char *pin,
     size_t pin_len,
-    const uint8_t master_seed[CV_BIP39_SEED_LEN])
+    const cv_secret_t *secret)
 {
-    if (g_hal == NULL || pin == NULL || master_seed == NULL ||
+    if (g_hal == NULL || pin == NULL || secret == NULL ||
         pin_len < CV_PIN_MIN_LEN || pin_len > CV_PIN_MAX_LEN) {
         return CV_VAULT_ERR_INVALID_ARG;
     }
@@ -233,6 +244,7 @@ cv_vault_err_t cv_vault_provision(
     uint8_t kek[CV_KEK_LEN];
     uint8_t aad[12];
     uint8_t iv_entropy[CV_ENTROPY_128_BYTES];
+    uint8_t ct[sizeof(cv_secret_t)];
     mbedtls_gcm_context gcm;
     mbedtls_gcm_init(&gcm);
     cv_vault_err_t ret = CV_VAULT_ERR_CRYPTO_FAIL;
@@ -275,14 +287,17 @@ cv_vault_err_t cv_vault_provision(
 
     if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, kek, CV_KEK_LEN * 8U) != 0 ||
         mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT,
-                                  CV_BIP39_SEED_LEN,
+                                  sizeof(ct),
                                   rec.iv, sizeof(rec.iv),
                                   aad, sizeof(aad),
-                                  master_seed, rec.ciphertext,
+                                  (const uint8_t *)secret, ct,
                                   sizeof(rec.gcm_tag), rec.gcm_tag) != 0) {
         ret = CV_VAULT_ERR_CRYPTO_FAIL;
         goto cleanup;
     }
+
+    memcpy(rec.ciphertext, ct, sizeof(rec.ciphertext));
+    memcpy(rec.rest, ct + sizeof(rec.ciphertext), sizeof(rec.rest));
 
     ret = vault_save_record(&rec);
 
@@ -325,11 +340,11 @@ static cv_vault_err_t handle_failed_unlock(
 cv_vault_err_t cv_vault_unlock(
     const char *pin,
     size_t pin_len,
-    uint8_t seed_out[CV_BIP39_SEED_LEN],
+    cv_secret_t *secret_out,
     uint32_t *remaining_attempts,
     uint32_t *backoff_ms_out)
 {
-    if (g_hal == NULL || pin == NULL || seed_out == NULL ||
+    if (g_hal == NULL || pin == NULL || secret_out == NULL ||
         pin_len < CV_PIN_MIN_LEN || pin_len > CV_PIN_MAX_LEN) {
         return CV_VAULT_ERR_INVALID_ARG;
     }
@@ -353,6 +368,7 @@ cv_vault_err_t cv_vault_unlock(
     uint8_t kek[CV_KEK_LEN];
     uint8_t computed_verifier[CV_VAULT_VERIFIER_LEN];
     uint8_t aad[12];
+    uint8_t ct[sizeof(cv_secret_t)];
     mbedtls_gcm_context gcm;
     mbedtls_gcm_init(&gcm);
 
@@ -468,7 +484,7 @@ cv_vault_err_t cv_vault_unlock(
         (cv_ct_memcmp(computed_verifier, rec.pin_verifier, CV_VAULT_VERIFIER_LEN) == 0)
             ? CV_FI_TRUE
             : CV_FI_FALSE;
-    cv_fi_barrier();
+    cv_fi_delay();
     volatile uint32_t match_2 =
         (cv_ct_memcmp(computed_verifier, rec.pin_verifier, CV_VAULT_VERIFIER_LEN) == 0)
             ? CV_FI_TRUE
@@ -480,7 +496,10 @@ cv_vault_err_t cv_vault_unlock(
         goto cleanup;
     }
 
-    /* PIN verified: authenticate & decrypt the 64-byte master seed with AES-256-GCM */
+    /* PIN verified: authenticate & decrypt the secret with AES-256-GCM */
+    memset(secret_out, 0, sizeof(*secret_out));
+    memcpy(ct, rec.ciphertext, sizeof(rec.ciphertext));
+    memcpy(ct + sizeof(rec.ciphertext), rec.rest, sizeof(rec.rest));
     ret = build_vault_aad(rec.version, aad);
     if (ret != CV_VAULT_OK) {
         goto cleanup;
@@ -488,12 +507,12 @@ cv_vault_err_t cv_vault_unlock(
 
     if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, kek, CV_KEK_LEN * 8U) != 0 ||
         mbedtls_gcm_auth_decrypt(&gcm,
-                                 CV_BIP39_SEED_LEN,
+                                 (rec.version == 1U) ? CV_BIP39_SEED_LEN : sizeof(ct),
                                  rec.iv, sizeof(rec.iv),
                                  aad, sizeof(aad),
                                  rec.gcm_tag, sizeof(rec.gcm_tag),
-                                 rec.ciphertext, seed_out) != 0) {
-        cv_secure_zeroize(seed_out, CV_BIP39_SEED_LEN);
+                                 ct, (uint8_t *)secret_out) != 0) {
+        cv_secure_zeroize(secret_out, sizeof(*secret_out));
         ret = handle_failed_unlock(effective_fails, CV_VAULT_ERR_AUTH_FAIL,
                                    remaining_attempts, backoff_ms_out);
         goto cleanup;
@@ -504,7 +523,7 @@ cv_vault_err_t cv_vault_unlock(
     rec.nvs_fail_count = 0U;
     g_next_allowed_unlock_ms = 0U;
     if (vault_save_record(&rec) != CV_VAULT_OK) {
-        cv_secure_zeroize(seed_out, CV_BIP39_SEED_LEN);
+        cv_secure_zeroize(secret_out, sizeof(*secret_out));
         ret = CV_VAULT_ERR_STORAGE_FAIL;
         goto cleanup;
     }
@@ -544,4 +563,67 @@ cv_vault_err_t cv_vault_wipe(void)
         return CV_VAULT_ERR_STORAGE_FAIL;
     }
     return CV_VAULT_OK;
+}
+
+/* ------------------------------------------------------- unlocked session */
+static uint8_t g_session_key[32];            /* only where the platform has no better place */
+
+static int key_put(const uint8_t k[32])
+{
+    if (g_hal != NULL && g_hal->session_key_put != NULL) { return g_hal->session_key_put(k); }
+    memcpy(g_session_key, k, sizeof(g_session_key));
+    return 0;
+}
+static int key_get(uint8_t k[32])
+{
+    if (g_hal != NULL && g_hal->session_key_get != NULL) { return g_hal->session_key_get(k); }
+    memcpy(k, g_session_key, sizeof(g_session_key));
+    return 0;
+}
+
+/* Every key encrypts exactly one message, so a fixed nonce is safe. */
+static const uint8_t SESSION_IV[CV_VAULT_IV_LEN] = "cv-session";
+
+bool cv_session_seal(cv_session_t *s, const cv_secret_t *secret)
+{
+    uint8_t k[32];
+    cv_secret_t check;
+    mbedtls_gcm_context gcm;
+    if (s == NULL || secret == NULL) { return false; }
+    cv_session_drop(s);
+    mbedtls_gcm_init(&gcm);
+    bool ok = cv_platform_random(k, sizeof(k)) == 0 &&
+              mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, k, 256U) == 0 &&
+              mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, sizeof(*secret), SESSION_IV, sizeof(SESSION_IV), NULL, 0U,
+                                        (const uint8_t *)secret, s->ciphertext, sizeof(s->tag), s->tag) == 0 &&
+              key_put(k) == 0;
+    mbedtls_gcm_free(&gcm);
+    cv_secure_zeroize(k, sizeof(k));
+    /* Read back through the same way every later use takes. */
+    ok = ok && cv_session_open(s, &check) && cv_ct_memcmp((const uint8_t *)&check, (const uint8_t *)secret, sizeof(check)) == 0;
+    cv_secure_zeroize(&check, sizeof(check));
+    if (!ok) { cv_session_drop(s); }
+    return ok;
+}
+
+bool cv_session_open(const cv_session_t *s, cv_secret_t *out)
+{
+    uint8_t k[32];
+    mbedtls_gcm_context gcm;
+    if (s == NULL || out == NULL) { return false; }
+    mbedtls_gcm_init(&gcm);
+    bool ok = key_get(k) == 0 && mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, k, 256U) == 0 &&
+              mbedtls_gcm_auth_decrypt(&gcm, sizeof(*out), SESSION_IV, sizeof(SESSION_IV), NULL, 0U,
+                                       s->tag, sizeof(s->tag), s->ciphertext, (uint8_t *)out) == 0;
+    mbedtls_gcm_free(&gcm);
+    cv_secure_zeroize(k, sizeof(k));
+    if (!ok) { cv_secure_zeroize(out, sizeof(*out)); }
+    return ok;
+}
+
+void cv_session_drop(cv_session_t *s)
+{
+    if (g_hal != NULL && g_hal->session_key_drop != NULL) { g_hal->session_key_drop(); }
+    cv_secure_zeroize(g_session_key, sizeof(g_session_key));
+    if (s != NULL) { cv_secure_zeroize(s, sizeof(*s)); }
 }

@@ -30,7 +30,7 @@ import (
 type person struct {
 	t    *testing.T
 	port *simdev.Port
-	font [91][5]byte
+	font [95][5]byte
 }
 
 func newPerson(t *testing.T, dir, addr string) *person {
@@ -39,8 +39,8 @@ func newPerson(t *testing.T, dir, addr string) *person {
 	if err != nil {
 		t.Fatal(err)
 	}
-	table := string(src)[strings.Index(string(src), "F[91][5]"):]
-	for i, m := range regexp.MustCompile(`\{([^{};]+,[^{};]+)\}`).FindAllStringSubmatch(table, 91) {
+	table := string(src)[strings.Index(string(src), "F[95][5]"):]
+	for i, m := range regexp.MustCompile(`\{([^{};]+,[^{};]+)\}`).FindAllStringSubmatch(table, 95) {
 		for j, v := range strings.Split(m[1], ",") {
 			fmt.Sscan(strings.TrimSpace(v), &p.font[i][j])
 		}

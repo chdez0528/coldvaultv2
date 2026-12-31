@@ -51,6 +51,14 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 | Another program on the computer answers in place of the device | A local connection may only be the simulator, which gets test networks only. Certifying a device works by USB only. |
 | A library file placed beside the app | The app loads Windows libraries from the system folder only. |
 
+## New in 1.4.0
+
+- The seed is held in memory only encrypted, under a key made for each unlock. The key sits in the main chip's backup registers, which the chip erases on an alarm. It is decrypted into the stack for one key derivation, then wiped.
+- Internal alarms: supply voltage, temperature, crypto fault, and the debug port on customer builds. The device locks, restarts and says why. It never erases the wallet. The alarm is armed at the start, or after the next unlock if the last restart was an alarm, so it cannot restart forever.
+- The bootloader clears an alarm before it touches memory. The app arms the alarm only if the bootloader has said that it can do this. **Sealing freezes the bootloader, so a unit sealed with an older version works but never gets the alarm.**
+- Random waits between the two halves of double checks. The signing key is derived twice and compared. A digest taken when a payment is shown is checked before signing. A certified customer unit that is no longer sealed stops.
+- Optional BIP-39 passphrase, typed on the device. The stored record now also holds the words' entropy, under the same encryption. Records from 1.3 still open.
+
 ## New in 1.3.0
 
 19 coins with their own network, six more Ethereum-type networks, and tokens on Solana and Tron.
@@ -65,13 +73,17 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 
 | Check | Result |
 |---|---|
-| Core tests under ASan and UBSan (`make test`) | 440 checks pass, 40 payments match |
-| Fuzzing hostile USB input (`make fuzz`) | 1.1.0: 3.2 million inputs, no failure. 1.3.0, with all 24 coin types: about 165,000 inputs, no failure. Signatures are made only after every page was shown and OK was held |
+| Core tests under ASan and UBSan (`make test`) | 505 checks pass, 40 payments match |
+| Fuzzing hostile USB input (`make fuzz`) | 1.1.0: 3.2 million inputs, no failure. 1.3.0, with all 24 coin types: about 165,000 inputs, no failure. 1.4.0: about 544,000 inputs, no failure. Signatures are made only after every page was shown and OK was held |
 | Published test phrase on the ARM image | Bitcoin, Ethereum and Solana addresses match. An independent program recovers the right signer. |
 | Changed code, header or signature; wrong key; damaged file; downgrade | All refused |
 | Power cut at 11 points of an update and 11 of a PIN entry | Always starts, wallet always opens |
 | Restoring flash and faking the counter between guesses | No extra tries |
 | Secrets in RAM after locking, and on both chips' wires | None |
+| Seed in RAM while unlocked and idle | Not found |
+| Alarms on the ARM image (modelled) | Locks, restarts, says why, keeps the wallet. A flat battery is not reported as an alarm |
+| Passphrase on the ARM image | Same wallet as an independent program gives, same code each time, nothing left in memory |
+| A wallet made by 1.3.0, opened by 1.4.0 | Opens with the same addresses |
 | Bitcoin on the ARM image | Both signatures verified by an independent library. Unproven amounts refused. |
 | Bluetooth on the ARM image | Pairing, payment, reconnecting and forgetting work. Changed, repeated and man-in-the-middle messages refused. The Bluetooth chip itself was modelled: its program was built but never run. |
 | Companion app updating the real image over the emulated USB port | Works, same wallet afterwards |
@@ -93,7 +105,10 @@ Reference points: [Trezor boot stages](https://docs.trezor.io/trezor-firmware/co
 | O9 | Low | Each paired app sends the same identity when it reconnects, so someone nearby could recognise it. The content stays private. |
 | O10 | Low | On Base, an extra network fee cannot be known by the device. The app mentions it. |
 | O11 | Low | Real servers were not used in payment tests. The answers of about ten were compared with what the app expects. Balances and sending on every network must be tried with small amounts. |
-| O12 | By choice | No passphrases and no Shamir shares. |
+| O12 | By choice | No Shamir shares. |
+| O13 | Must do | The alarm has only met a model of the chip. On a real board, check which alarm each number stands for, that no alarm comes in normal use (cold, warm, flat battery, plugging in USB, waking from sleep), and that the registers are erased. The limits are the chip's own, so slower or finer attacks can stay below them. |
+| O14 | Medium | The alarm has no power of its own: with the battery out it does not watch. A switch that notices an opened case needs a new board. |
+| O15 | Low | The main chip can also erase SRAM2 at every restart, a permanent setting. Not used until tried on a board. |
 
 ## The older ESP32 code (`chdez0528/coldvault`)
 

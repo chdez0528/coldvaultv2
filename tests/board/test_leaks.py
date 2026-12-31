@@ -21,9 +21,9 @@ secrets = {'seed': seed, 'half seed': seed[:16], 'words': b'abandon abandon', 'l
            'Solana key': solk, 'SE050 secret': file, 'SE050 PIN value': pinv}
 def find(where, skip=()): return [k for k, v in secrets.items() if k not in skip and v in where]
 b.until(lambda: b.usb.mounted, 5000, 'USB'); b.ask(0x10, b'\0\2\0' + PATH_ETH); b.ask(0x10, b'\0\3\0' + PATH_SOL)
-print('unlocked, RAM holds:', find(ram())); assert ram().count(seed) == 1 and not find(ram(), ('seed', 'half seed')), find(ram())
+print('unlocked, RAM holds:', find(ram())); assert not find(ram()), find(ram())
 b.press(R); b.press(OK); b.want('Enter PIN'); b.run(200); print('locked, RAM holds:', find(ram())); assert not find(ram())
-unlock(b, '8642'); b.want('Ready', 60000); assert not find(ram(), ('seed', 'half seed')), find(ram())
+unlock(b, '8642'); b.want('Ready', 60000); assert not find(ram()), find(ram())
 flash = bytes(b.flash); assert not find(flash, ('words',)) and b'abandon abandon' not in flash[0xF0000:0x100000]
 for n, w in wire.items(): assert not find(w), (n, find(w)); print(n, 'wires,', len(w), 'bytes: no secret in the clear')
 assert b.at.slot0 in wire['ATECC']; print('ATECC key crosses its bus once, during factory setup only:', wire['ATECC'].count(b.at.slot0))

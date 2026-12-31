@@ -45,6 +45,7 @@ typedef struct {
     int (*pairs_save)(const void *in, size_t n);
     int (*identity)(const uint8_t nonce[32], uint8_t out[CV_IDENTITY_MAX], size_t *n);   /* or NULL */
     int (*certify)(const uint8_t certificate[64]);                                      /* or NULL */
+    const char *alarm;              /* why the device restarted itself, shown once, or NULL */
 } cv_app_platform_t;
 
 bool cv_app_init(const cv_app_platform_t *p);

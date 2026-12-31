@@ -58,7 +58,8 @@ static int v_save(const void *o, size_t n) { return store_save(STORE_VAULT, o, n
 static int v_erase(void) { return store_erase(STORE_VAULT); }
 static const cv_trng_hal_t g_rng = { se050_random, atecc_random };
 static const cv_vault_hal_t g_hal = { se_derive, at_derive, counter_read, counter_inc, chips_wipe, device_uid,
-                                      sys_ms64, &g_rng, v_load, v_save, v_erase, se_enroll, se_ready };
+                                      sys_ms64, &g_rng, v_load, v_save, v_erase, se_enroll, se_ready,
+                                      session_key_put, session_key_get, session_key_drop };
 
 static void enter_update(void)
 {
@@ -207,11 +208,15 @@ int main(void)
     uint8_t probe[4];
     if (cv_platform_random(probe, 4U) != 0) { stop("The random generator failed."); }
 
+    g_pf.alarm = tamper_reason();
+    if (g_pf.alarm == NULL) { tamper_arm(); }          /* after an alarm only once unlocked: no endless restarts */
     int rc = store_load(STORE_DEVICE, &g_dev, sizeof(g_dev));
     if (rc < 0) { stop("The device keys are damaged."); }
     if (rc == 1) { memset(&g_dev, 0, sizeof(g_dev)); }
     if (g_dev.stage != 4U) { factory(); }
 #ifdef CV_RELEASE
+    /* Certified after it was sealed, so a certified unit that looks open is under attack. */
+    if (g_dev.certified == 1U && !flash_is_sealed()) { stop("This unit is no longer sealed. Do not use it."); }
     seal();
 #endif
     if (se050_open((const uint8_t (*)[16])g_dev.scp) != 0) { stop("Security chip SE050 failed its check."); }
