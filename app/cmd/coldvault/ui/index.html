@@ -1,11 +1,27 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="dark">
 <title>ColdVault</title><link rel="stylesheet" href="app.css">
 <aside>
-  <div id="unit" aria-live="polite"><div id="lcd"></div><div id="pads"><i></i><i></i><i></i></div></div>
-  <p id="where"></p>
-  <nav><button data-v="wallet">Wallet</button><button data-v="activity">Activity</button><button data-v="settings">Settings</button></nav>
-  <button id="lock" hidden>Lock device</button>
+  <img id="logo" src="logo.png" alt="ColdVault">
+  <nav>
+    <button data-v="wallet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H17v3M4 7.5V17a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2H4.5M16 13.5h.01"/></svg>Wallet</button>
+    <button data-v="activity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Activity</button>
+    <button data-v="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m5 0h2M4 17h2m5 0h9M13 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0ZM6 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0Z"/></svg>Settings</button>
+  </nav>
+  <div id="device">
+    <div id="unit" aria-live="polite"><div id="lcd"></div><div id="pads"><i></i><i></i><i></i></div></div>
+    <p id="where"></p>
+    <button id="lock" class="btn" hidden>Lock device</button>
+  </div>
 </aside>
-<main id="main"></main>
+<div id="page">
+  <header>
+    <span id="net" hidden></span>
+    <button id="eye" class="round" aria-pressed="false" aria-label="Privacy Mode" title="Privacy Mode: hide balances">
+      <svg class="open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+      <svg class="shut" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l16 16M9.9 5.7A9.7 9.7 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.7 3.4M6.2 7.3A16.5 16.5 0 0 0 2.5 12S6 18.5 12 18.5a9.6 9.6 0 0 0 4.7-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+    </button>
+  </header>
+  <main id="main"></main>
+</div>
 <script src="app.js"></script></html>
