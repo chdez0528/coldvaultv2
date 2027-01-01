@@ -77,9 +77,9 @@ Azael app, Settings, Update firmware. If the app on the device does not start: h
 
 ## Case and battery
 
-`hardware/case/make_case.py` writes the three parts for a 3D printer: 45.2 x 45.7 x 13.1 mm, with the battery behind the board. `check_fit.py` puts every part into it and looks for collisions.
+`hardware/case/make_case.py` writes the three parts for a 3D printer: 45.2 x 45.7 x 11.3 mm, with the battery behind the board. **It only fits a 0.8 mm thick board: choose 0.8 mm, not 1.6 mm, when ordering.** `ColdVault-Case-Diagram.png` still shows the earlier 13.1 mm case. `check_fit.py` puts every part into it and looks for collisions.
 
-- **Battery:** 303030 LiPo, 3.7 V, 210 to 300 mAh depending on the maker, with a protection circuit, at most 3.0 x 30 x 32 mm including that circuit. The charger is set to 100 mA, so a full charge takes 3 to 4 hours. Check that the cell allows 100 mA charging.
+- **Battery:** 203030 LiPo, 3.7 V, about 160 mAh, with a protection circuit, at most 2.0 x 30 x 32 mm including that circuit. The charger is set to 100 mA, so a full charge takes about 2 hours. Check that the cell allows 100 mA charging.
 - **Between battery and board:** a 0.2 mm insulating sheet over the parts, for example Kapton or fish paper. Fix the battery to the back, not to the board. Leave the 0.3 mm gap free: cells swell with age. No solder point or wire end may press on it.
 - **Antenna:** keep the battery and its wires below the frame in the back. The top 10 mm of the case belong to the Bluetooth antenna.
 - **Leave CN1 off** and solder the battery wires to its pads. The connector is taller than anything else on the back and would add more than 2 mm.

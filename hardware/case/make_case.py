@@ -4,7 +4,7 @@
   python3 make_case.py [output folder]      needs numpy and scikit-image
 
 All sizes in millimetres, seen from the front: X to the right, Y up, Z towards you.
-The board is 42 x 42 and lies at X 0..42, Y 0..42, Z 0..1.6, screen side up.
+The board is 42 x 42 and lies at X 0..42, Y 0..42, Z 0..0.8, screen side up.
 Positions come from the placement file: X = x - 7, Y = 129 - y.
 """
 import struct, sys
@@ -12,7 +12,7 @@ import numpy as np
 from skimage.measure import marching_cubes
 
 # ---- measure these on the real parts before printing in quantity
-PCB = 1.6               # board thickness as ordered
+PCB = 0.8               # board thickness as ordered
 FPC = 2.0               # height of the screen connector FPC1
 GLASS = 1.5             # thickness of the ST7789 panel with its tape
 PANEL = (31.52, 33.72)  # its outline
@@ -22,7 +22,7 @@ USB = 3.26              # height of the USB-C socket
 BUTTON = 1.5            # height of the switches TS-1187A
 PARTS = 2.4             # tallest part on the back that the battery covers (diodes D1, D2)
 SHEET = 0.2             # insulating sheet between the parts and the battery
-CELL = (32.0, 30.0, 3.0)  # battery 303030 with its protection circuit: across, up, thick
+CELL = (32.0, 30.0, 2.0)  # battery 203030 with its protection circuit: across, up, thick
 SWELL = 0.3             # room for the cell to swell as it ages
 CELL_AT = (7.9, 1.0)    # its lower left corner: clear of USB-C, and far below the antenna
 # ---- the case
@@ -60,6 +60,7 @@ BUT = [(13.0, 6.0), (21.0, 6.0), (29.0, 6.0)]
 PY = (42.4 - PANEL[1], 42.4); CY = (PY[0] + PY[1]) / 2 + WINDOW_UP
 WX = (21 - WINDOW[0] / 2, 21 + WINDOW[0] / 2); WY = (CY - WINDOW[1] / 2, CY + WINDOW[1] / 2)
 USB_Y, SW_Y = 14.5, 35.0
+USB_LEGS = (USB_Y - 4.32, USB_Y + 4.32)
 def openings(P):
     return [side(P, (USB_Y - 4.7, USB_Y + 4.7), (-USB - 0.12, 0.22), (-9, 1), 1.6),              # USB-C
             box(P, (OX[0] - 9, OX[0] + 0.6), (USB_Y - 6.4, USB_Y + 6.4), (-5.3, 1.9), 0.0),        # room for the plug's sleeve
@@ -76,6 +77,7 @@ def front(P):
             box(P, (21 - PANEL[0] / 2 - 1.05, 21 - PANEL[0] / 2 - 0.25), (12, 41), (PCB + FPC + 0.3, Z1 + 0.2)),                 # guide the screen
             box(P, (21 + PANEL[0] / 2 + 0.25, 21 + PANEL[0] / 2 + 1.05), (12, 41), (PCB + FPC + 0.3, Z1 + 0.2))]
     s = add(s, *[np.maximum(r, inside) for r in ribs])
+    s = cut(s, *[box(P, (0.1, 2.5), (y - 1.3, y + 1.3), (PCB - 0.1, PCB + 1.4)) for y in USB_LEGS])   # the legs of USB-C come through a 0.8 mm board
     win = slab(rect(P, WX, WY, 0.8) - np.maximum(P[2] - Z1 - 0.3, 0) * 1.2, P, (Z1 - 0.5, 20))    # opens outwards, so fingers do not catch
     return cut(s, win, *[rod(P, c, 2.4, (Z1 - 1, 20)) for c in BUT], *openings(P),
                side(P, (SW_Y - 3.2, SW_Y + 3.2), (-20, 0.3), (IX[1] - 0.1, 60), 0.0))                 # open to the back, so the switch can slide in
@@ -86,7 +88,8 @@ def back(P):
     lip = slab(ring, P, (SPLIT - 0.3, SPLIT + 1.5))
     lip = cut(lip, box(P, (39, 50), (17, 29), (-20, 20)))                                             # room for the battery wires
     posts = [box(P, (x - 0.9, x + 0.9), (y - 0.9, y + 0.9), (SPLIT - 0.3, -0.1)) for x, y in ((1.3, 1.1), (41.1, 0.8), (1.3, 40.9), (40.8, 41.0))]
-    x, y, z = CELL_AT[0], CELL_AT[1], (SPLIT - 0.3, SPLIT + 1.8)
+    posts += [box(P, (9, 33), (IY[0] + c, 0.8), (SPLIT - 0.3, -0.1))]                                 # carries the board's edge below the buttons, so a firm press does not bend it
+    x, y, z = CELL_AT[0], CELL_AT[1], (SPLIT - 0.3, min(SPLIT + 1.8, -USB - 0.15))
     frame = [box(P, (x - 1.0, x - 0.2), (y + 1, y + CELL[1] - 1), z), box(P, (x + 1, x + CELL[0] - 1), (y + CELL[1] + 0.2, y + CELL[1] + 1.0), z),
              box(P, (x + CELL[0] + 0.2, x + CELL[0] + 1.0), (y + 3, 17), z)]                          # keeps the battery in place; its wires leave above
     tongue = np.maximum(box(P, (IX[1] + 0.05, 60), (SW_Y - 3.0, SW_Y + 3.0), (SPLIT - 0.3, -2.0)), rect(P, OX, OY, 3.0))   # closes the front's slot below the switch
