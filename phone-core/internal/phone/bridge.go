@@ -18,6 +18,7 @@ const (
 	Off
 	Denied
 	Failed
+	NoLocation // Android 11 and older
 )
 
 // Host is the phone's side. Open and Send wait until they are done. Every call
@@ -70,9 +71,11 @@ func (b *Bridge) Radio(search time.Duration) (device.Link, error) {
 	case NotFound:
 		return nil, errors.New("no Azael found. Turn on Bluetooth on the device and bring it closer")
 	case Off:
-		return nil, errors.New("Bluetooth is off. Switch it on in Control Center or in Settings")
+		return nil, errors.New("Bluetooth is off. Switch it on in your phone's settings")
 	case Denied:
-		return nil, errors.New("this app may not use Bluetooth. Allow it in Settings, Apps, Azael")
+		return nil, errors.New("this app may not use Bluetooth. Allow it in your phone's settings, under Apps, Azael")
+	case NoLocation:
+		return nil, errors.New("location is off. This version of Android finds Bluetooth devices only with location switched on. Azael does not use your location")
 	}
 	return nil, errors.New("the Bluetooth connection failed. Try again")
 }

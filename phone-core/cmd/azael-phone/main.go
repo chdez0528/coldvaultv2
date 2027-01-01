@@ -1,5 +1,6 @@
-// The Go half of the iPhone app, built as a C library: see ios/. The Swift half
-// shows the pages, runs Bluetooth and the camera, and holds no wallet logic.
+// The Go half of the phone apps, built as a C library: see ios/ and android/. The
+// other half, in Swift or Kotlin, shows the pages, runs Bluetooth and the camera,
+// and holds no wallet logic. jni.c connects Kotlin to the functions below.
 package main
 
 /*

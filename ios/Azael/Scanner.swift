@@ -1,11 +1,11 @@
 import AVFoundation
 import UIKit
 
-/// The camera, for the QR code of a receiver. What the code means is decided in app/internal/wallet/scan.go.
+/// The camera, for the QR code of a receiver. What the code means is decided in phone-core/internal/wallet/scan.go.
 final class Scanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     struct Problem: LocalizedError {
         let errorDescription: String?
-        static let denied = Problem(errorDescription: "this app may not use the camera. Allow it in Settings, Apps, Azael")
+        static let denied = Problem(errorDescription: "this app may not use the camera. Allow it in your phone's settings, under Apps, Azael")
         static let none = Problem(errorDescription: "the camera cannot be used now. Type or paste the address")
     }
 

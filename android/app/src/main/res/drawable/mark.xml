@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Azael mark, as in the iPhone icon. Android shows the middle 66 of 108. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="256" android:viewportHeight="256">
+    <group android:scaleX="0.62" android:scaleY="0.62" android:pivotX="128" android:pivotY="128">
+        <path android:pathData="M128,41L128,124L86,207L42.5,207Z">
+            <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="0" android:startY="41" android:endX="0" android:endY="207" android:startColor="#69F0BE" android:endColor="#34E6A0" /></aapt:attr>
+        </path>
+        <path android:pathData="M128,41L213.5,207L170,207L128,124Z">
+            <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="0" android:startY="41" android:endX="0" android:endY="207" android:startColor="#26D7A0" android:endColor="#38D7F0" /></aapt:attr>
+        </path>
+        <path android:fillColor="#FFFFFF" android:pathData="M114.5,168.5A13.5,13.5 0,1 1,141.5 168.5A13.5,13.5 0,1 1,114.5 168.5ZM123,178L133,178L139.5,207L116.5,207Z" />
+    </group>
+</vector>

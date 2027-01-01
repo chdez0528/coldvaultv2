@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// Shows the pages of app/internal/companion. They load from inside the app, over a scheme that only this view
+/// Shows the pages of phone-core/internal/companion. They load from inside the app, over a scheme that only this view
 /// knows: there is no local web server, and no page from the internet can open here.
 struct WebView: UIViewRepresentable {
     static let home = URL(string: "azael://app/")!

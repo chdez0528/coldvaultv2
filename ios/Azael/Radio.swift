@@ -11,7 +11,7 @@ final class Radio: NSObject {
     private static let toDevice = CBUUID(string: "7F1C0002-9A35-4C0E-8D0C-C01DC01DC01D")
     private static let fromDevice = CBUUID(string: "7F1C0003-9A35-4C0E-8D0C-C01DC01DC01D")
 
-    /// As in app/internal/phone/bridge.go.
+    /// As in phone-core/internal/phone/bridge.go.
     private enum Result { static let ok: Int32 = 0, notFound: Int32 = 1, off: Int32 = 2, denied: Int32 = 3, failed: Int32 = 4 }
 
     /// One result that another thread waits for. Only the first one counts.

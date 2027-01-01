@@ -1,8 +1,17 @@
 'use strict';
 const $ = s => document.querySelector(s);
+// Android hands requests over by itself, because its web view does not pass on what a request holds.
+const android = window.AzaelAndroid, PHONE = android ? 'phone' : 'iPhone', asked = new Map();
+let asks = 0;
+window.azaelAnswer = (id, status, text) => { const f = asked.get(id); asked.delete(id); if (f) f({ ok: status === 200, text }); };
+async function raw(path, body) {
+  const text = body === undefined ? '' : JSON.stringify(body), method = path === 'state' ? 'GET' : 'POST';
+  if (android) return new Promise(f => { asked.set(++asks, f); android.request(asks, method, '/api/' + path, text); });
+  const r = await fetch('/api/' + path, { method, body: method === 'GET' ? undefined : text });
+  return { ok: r.ok, text: await r.text() };
+}
 async function api(path, body) {
-  const r = await fetch('/api/' + path, { method: path === 'state' ? 'GET' : 'POST', body: path === 'state' ? undefined : JSON.stringify(body || {}) });
-  const j = await r.json();
+  const r = await raw(path, path === 'state' ? undefined : body || {}), j = JSON.parse(r.text);
   if (!r.ok) throw new Error(j.error);
   return j;
 }
@@ -50,7 +59,7 @@ const screens = {
   connect: () => [h('h1', {}, 'Connect your Azael'),
     ...S.paired ? [h('p', {}, 'Keep your Azael close. This app connects by itself once Bluetooth is on there.'), h('ol', {}, ...['Unlock your Azael.', 'Choose Bluetooth, then Turn on.'].map(t => h('li', {}, t))), h('p.soft.hint', {}, 'Your Azael works with one app at a time. Close the Azael app on your computer first.')]
       : [h('p', {}, 'Everything goes over an encrypted Bluetooth connection.'), h('ol', {}, ...['Unlock your Azael. If it is new, set up the wallet on it first.', 'On it, choose Bluetooth, then Pair an app.', 'Start pairing here and compare the number on both screens.'].map(t => h('li', {}, t))),
-        h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, pair) }, 'Pair my Azael')), h('p.soft.hint', {}, 'Do not pair it in the Bluetooth settings of your iPhone.')]],
+        h('div.foot', {}, h('button.btn.main', { onclick: e => act(e, pair) }, 'Pair my Azael')), h('p.soft.hint', {}, 'Do not pair it in the Bluetooth settings of your ' + PHONE + '.')]],
   setup: () => [h('h1', {}, 'Set up your wallet on the device'), h('p', {}, 'Everything secret happens there. This app never sees your words or your PIN.'),
     h('ol', {}, ...['Choose New wallet, or Restore wallet if you already have your words.', 'Write the 24 words on paper, in order. Do not photograph them.', 'Pick the right word three times to prove your copy is good.', 'Choose a PIN of 8 to 50 digits. Longer is safer. Eight wrong tries erase the device.'].map(t => h('li', {}, t)))],
   unlock: () => [h('h1', {}, 'Unlock your Azael'), h('p', {}, 'Enter your PIN on the device. Left and right change the digit, OK adds it, and holding OK finishes.')],
@@ -60,7 +69,7 @@ const screens = {
 
   receive: () => {
     const a = asset(view.id), img = h('img', { alt: 'QR code of the address' }), note = h('div', { role: 'status' });
-    fetch('/api/qr', { method: 'POST', body: JSON.stringify({ Text: a.address }) }).then(r => r.text()).then(t => img.src = 'data:image/svg+xml,' + encodeURIComponent(t));
+    raw('qr', { Text: a.address }).then(r => { if (r.ok) img.src = 'data:image/svg+xml,' + encodeURIComponent(r.text); });
     return [h('h1', {}, 'Receive ' + a.symbol), h('p', {}, `Send only ${a.symbol} on ${a.network} to this address.`),
       a.coin === 'eth' && h('p.soft', {}, 'The same address works on every Ethereum-style network shown here. Other tokens appear by themselves once they arrive, if Azael knows them.'),
       a.note && h('p.soft', {}, a.note),
@@ -114,7 +123,7 @@ const screens = {
     S.connected && S.device.simulated && h('p.soft', {}, 'The simulator always uses test networks.')),
     h('section.card', {}, h('h2', {}, 'Firmware'), S.connected && h('p', {}, 'This Azael runs version ' + S.device.firmware + '.'), h('p.soft', {}, 'Firmware updates need a cable and a computer.')),
     h('section.card', {}, h('h2', {}, 'Genuine check'), S.genuine ? h('p.' + GENUINE[S.genuine][0], {}, S.genuine === 'genuine' && icon('shield'), GENUINE[S.genuine][1]) : h('p.soft', {}, S.connected && S.device.simulated ? 'A simulator has no security chip to check.' : 'Runs by itself when you connect your Azael.')),
-    h('section.card', {}, h('h2', {}, 'Bluetooth'), S.paired ? h('div', {}, h('p', {}, S.wireless ? 'Connected without a cable.' : 'This iPhone is paired with an Azael.'), h('p.soft', {}, 'To remove it, forget it here and choose Forget all on the device.'),
+    h('section.card', {}, h('h2', {}, 'Bluetooth'), S.paired ? h('div', {}, h('p', {}, S.wireless ? 'Connected without a cable.' : 'This ' + PHONE + ' is paired with an Azael.'), h('p.soft', {}, 'To remove it, forget it here and choose Forget all on the device.'),
       h('div.foot', {}, h('button.btn.danger', { onclick: e => act(e, async () => { await api('unpair'); await tick(); }) }, 'Forget this device')))
       : h('div', {}, h('p.soft', {}, 'On the device: unlock it, choose Bluetooth, then Pair an app. Everything is encrypted between this app and the main chip.'), h('div.foot', {}, h('button.btn', { onclick: e => act(e, pair) }, 'Pair by Bluetooth')))),
     h('section.card', {}, h('h2', {}, 'Privacy'), h('p', {}, 'To show balances, this app asks public servers. They can see your addresses and your internet address, but never your words, PIN or keys.'),
@@ -134,7 +143,7 @@ screens.pairing = () => {
       : h('p', {}, 'If it shows another number, or no number, choose No: someone nearby may be interfering.')),
     p.stage === 'code' && h('div.foot', {}, !p.same && h('button.btn.main', { onclick: e => act(e, say(true)) }, 'Yes, my device shows this number'),
       h('button.btn.danger', { onclick: e => act(e, say(false)) }, p.same ? 'Stop pairing' : 'No, stop pairing')),
-    p.stage === 'done' && h('p', {}, 'This iPhone can now connect without a cable. You still approve every payment on the device.'),
+    p.stage === 'done' && h('p', {}, 'This ' + PHONE + ' can now connect without a cable. You still approve every payment on the device.'),
     p.stage === 'failed' && h('p.err', {}, cap(p.error)),
     ['done', 'failed'].includes(p.stage) && h('div.foot', {}, h('button.btn.main', { onclick: close }, 'Close'))];
 };
@@ -153,7 +162,7 @@ const row = a => h('div.row', {}, coin(a.symbol, a.id, a.network),
       h('div.bal', {}, a.balance ? mask(a.balance) : '…', h('small', {}, a.symbol)),
       h('div.acts', {}, h('button.round', { title: 'Receive', 'aria-label': 'Receive ' + a.name, onclick: () => go({ name: 'receive', id: a.id }) }, icon('down')),
         h('button.round', { title: 'Send', 'aria-label': 'Send ' + a.name, disabled: !a.balance || a.balance === '0', onclick: () => go({ name: 'send', id: a.id }) }, icon('up'))));
-let more = false;
+let more = false, draft = null;
 // What has money or is always wanted comes first. The other coins wait behind one line.
 const lists = () => {
   const l = order(S.assets), top = a => S.test || ['btc', 'eth', 'sol'].includes(a.id) || +a.balance > 0, rest = l.filter(a => !top(a)), bad = rest.filter(a => a.error).length;
@@ -180,8 +189,14 @@ function paint() {
   $('#lock').hidden = !ready;
   const free = view.name === 'settings' || view.name === 'nope' || view.name === 'sent' || view.name === 'signing';
   let name = view.name;
+  // A payment that was being typed comes back after a short loss of the connection.
+  if (view.name === 'send' && !ready && $('#to')) draft = { at: Date.now(), view: { ...view, to: $('#to').value, memo: $('#memo') ? $('#memo').value : '', amount: $('#amt').value } };
   if (!free && !ready) { name = !S.connected ? 'connect' : !S.device.initialized ? 'setup' : 'unlock'; if (view.name !== 'activity') view = { name: 'wallet' }; }
   if (view.id && !asset(view.id) && !free) { view = { name: 'wallet' }; name = ready ? 'wallet' : name; }
+  if (draft && ready && S.assets.length) {
+    if (Date.now() - draft.at < 3e5 && view.name === 'wallet' && asset(draft.view.id)) { view = draft.view; name = 'send'; }
+    draft = null;
+  }
   // Redraw only when something on this screen changed, so typing is never lost.
   if (S.pairing) name = 'pairing';
   else if (S.connected && S.device.updater && name !== 'activity') { view = { name: 'settings' }; name = 'settings'; }
@@ -193,6 +208,8 @@ function paint() {
   $('#main').replaceChildren(...screens[name]().flat().filter(Boolean));
 }
 async function tick() { try { S = await api('state'); } catch { S = { connected: false, assets: [], activity: [], waiting: '', problem: 'The app stopped. Close it and open it again' }; } paint(); }
+// Android's Back: true if it was used up here.
+window.azaelBack = () => { if (view.name === 'signing' || (S && S.pairing)) return true; if (view.name === 'wallet') return false; go({ name: 'wallet' }); return true; };
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => { if (view.name !== 'signing') go({ name: b.dataset.v }); });
 // Only what is shown changes. Nothing is stored, so balances are visible again after a restart.
 $('#eye').onclick = () => $('#eye').setAttribute('aria-pressed', String(document.body.classList.toggle('private')));

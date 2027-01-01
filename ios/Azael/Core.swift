@@ -1,6 +1,6 @@
 import UIKit
 
-/// The wallet itself: the same Go code as in the Windows app, see app/cmd/azael-ios.
+/// The wallet itself: Go code, see phone-core/cmd/azael-phone.
 enum Core {
     /// Requests can wait minutes for the person at the device, so never on the main thread.
     private static let queue = DispatchQueue(label: "azael.requests", qos: .userInitiated, attributes: .concurrent)

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Azael</string>
+    <string name="scan">Point the camera at the receiver\'s QR code</string>
+    <color name="background">#0B0B0E</color>
+    <style name="Azael" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:statusBarColor">@color/background</item>
+        <item name="android:navigationBarColor">@color/background</item>
+        <item name="android:colorAccent">#10B981</item>
+    </style>
+</resources>
