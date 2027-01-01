@@ -30,7 +30,7 @@ class SE050:
     FACTORY = [bytes.fromhex(x) for x in ('852B5962E9CCE5D0BE746B833BCC6287', 'DB0AA319A408696C8E107AB4E3C26B47', '4C2F75C6A278A4AEE5C9AF7C50EEA80C')]
     READ, DELETE, SIGN = 0x00200000, 0x00040000, 0x10000000
     def __init__(self):
-        self.keys, self.obj, self.log, self.dead, self.cut_after_putkey = list(self.FACTORY), {}, [], False, None
+        self.keys, self.obj, self.log, self.dead, self.cut_after_putkey, self.required = list(self.FACTORY), {}, [], False, None, False
         self.reset()
     def reset(self):
         self.out, self.chain, self.tx_seq, self.sel, self.scp, self.sess = b'', b'', 0, None, None, {}
@@ -82,7 +82,9 @@ class SE050:
             m = cmac(self.S[1], bytes(16) + a[:5] + body[:-8])
             if body[-8:] != m[:8] or body[:8] != self.crypt(1) or p1 != 0x33: self.scp = None; return b'\x63\0'
             self.scp = {'mcv': m, 'ctr': 1}; return b'\x90\0'
-        if not self.scp: return b'\x69\x82'                     # nothing works outside the channel here
+        if not self.scp:                                        # outside the channel, as AN12413 SetPlatformSCPRequest says
+            if self.sel != 'applet' or self.required: return b'\x69\x85'
+            self.plain = getattr(self, 'plain', 0) + 1; return self.cmd(ins, p1, p2, body, None)
         assert cla & 4, 'plain command inside the channel'
         s = self.scp
         m = cmac(self.S[1], s['mcv'] + a[:5] + body[:-8])
@@ -114,6 +116,12 @@ class SE050:
         t = tlvs(d); T = dict(t); oid = T.get(0x41, b'').hex()
         ok, no = b'\x90\0', b'\x69\x86'
         if self.sel != 'applet': return b'\x6d\0'
+        if (ins, p2) == (4, 0x52):
+            if who != '7fff0207' or T[0x41] not in (b'\1', b'\2'): return no
+            self.required = T[0x41] == b'\1' and not getattr(self, 'liar', False)
+            hook = getattr(self, 'cut_after_required', None)
+            if hook: hook()
+            return ok
         if (ins, p2) == (4, 0x49):
             n = int.from_bytes(T[0x41], 'big'); return b'\x41\x82' + struct.pack('>H', n) + os.urandom(n) + ok
         if (ins & 0x1F) == 1:
@@ -127,7 +135,7 @@ class SE050:
                 if getattr(self, 'cut_after_identity', None): self.cut_after_identity()
             elif p1 == 7:
                 assert ins == 0x41 and 4 <= len(T[0x42]) <= 16
-                self.obj[oid] = {'kind': 'pin', 'v': T[0x42], 'max': int.from_bytes(T[0x12], 'big'), 'bad': 0, 'policy': pol}
+                self.obj[oid] = {'kind': 'pin', 'v': T[0x42], 'max': int.from_bytes(T.get(0x12, b''), 'big') or 1 << 15, 'bad': 0, 'policy': pol}
             else:
                 assert p1 == 6 and len(T[0x44]) == int.from_bytes(T[0x43], 'big') and len(T[0x44]) % 16 == 0
                 hook = getattr(self, 'on_file', None)

@@ -29,6 +29,7 @@ class Board:
     def __init__(self, image, boot_elf, app_elf, fast_lcd=True):
         self.flash = bytearray(b'\xff' * 0x200000); self.flash[:len(image)] = image
         self.optr, self.wrp, self.sealed = 0x1FEFF8AA, 0xFF80FF7F & 0xFFFFFFFF, False
+        self.start_at = 0x0800007F                              # NSBOOTADD0R
         self.se, self.at = SE050(), ATECC()
         self.keys, self.vbus = set(), True
         self.sym = {'boot': symbols(boot_elf), 'app': symbols(app_elf)}
@@ -58,7 +59,7 @@ class Board:
         self.i2c = {I2C1: self._i2c(self.se), I2C2: self._i2c(self.at)}
         self.lcd = {'cs': 1, 'dc': 1, 'cmd': 0, 'buf': bytearray(), 'x': (0, 239), 'y': (0, 239)}
         self.usb = Usb(self); self.texts, self.fb, self.exc_exit, self.nvic = [], None, False, set()
-        self.key_seq = []
+        self.key_seq = []; self.mpu, self.mpu_on, self.fenced = {}, 0, False
         for which in ('boot', 'app'):
             s = self.sym[which]; lo = 0x08000000 if which == 'boot' else 0x08010000
             for n, f in (('cv_gfx_clear', self._h_clear), ('cv_gfx_center', self._h_center), ('cv_gfx_text', self._h_text), ('cv_gfx_wrap', self._h_wrap), ('lcd_show', self._h_show)):
@@ -73,6 +74,10 @@ class Board:
     def step(self):
         """About one millisecond."""
         u = self.uc
+        if self.mpu_on and not self.fenced:
+            self.fenced = True
+            for a, n in ((0x080F0000, 0x110000), (0x20000000, 0xC0000)):
+                if not self.may(a, 'x'): u.mem_protect(a, n, UC_PROT_READ | UC_PROT_WRITE)
         if self.tick and 'tick' not in self.pend: self.pend.append('tick')
         self.usb.poll()
         if self.usb.irq() and 73 in self.nvic and 'usb' not in self.pend: self.pend.append('usb')
@@ -137,6 +142,7 @@ class Board:
         why = None
         if size != 4 or not cr & 1 or self.locked: why = 'flash write while locked'
         elif any(b != 0xFF for b in self.flash[off:off + 4]): why = f'write to unerased flash {addr:#x}'
+        elif not self.may(addr, 'w'): why = f'flash write the MPU forbids {addr:#x}'
         elif self.protected(off): why = f'write to protected flash {addr:#x}'
         if why: self.dead = AssertionError(why + f' pc {u.reg_read(UC_ARM_REG_PC):#x}'); u.emu_stop(); return
         if off % 16 == 0:
@@ -144,6 +150,12 @@ class Board:
             if self.cut_at_write is not None and self.writes >= self.cut_at_write:
                 self.cut_at_write = None; self.dead = PowerCut(); u.emu_stop(); return
         self.flash[off:off + 4] = struct.pack('<I', val & 0xFFFFFFFF)
+    def may(self, addr, what):
+        """Does the MPU allow a write ('w') or running code ('x') there? No default map: outside every region, nothing."""
+        if not self.mpu_on: return True
+        r = [(a, l) for a, l in self.mpu.values() if l & 1 and a & ~31 <= addr <= l | 31]
+        assert len(r) <= 1, f'regions overlap at {addr:#x}'
+        return bool(r) and (r[0][0] >> 1 & 3 == 0 if what == 'w' else not r[0][0] & 1)
     def protected(self, off):
         a, b = self.wrp & 0x7F, self.wrp >> 16 & 0x7F
         return a <= off // 0x2000 <= b
@@ -167,6 +179,7 @@ class Board:
             elif o == 0x28: r = (r & ~(3 << 30)) | (1 << 31 if self.locked else 0) | (1 << 30 if self.optlocked else 0)
             elif o == 0x40: r = self.regs.get(a, self.optr)
             elif o == 0x58: r = self.regs.get(a, self.wrp)
+            elif o == 0x44: r = self.regs.get(a, self.start_at)
         elif a == RNG + 4: r = 1
         elif a == RNG + 8: r = random.getrandbits(32) | 1
         elif a == RNG: r &= ~(1 << 30)
@@ -206,6 +219,9 @@ class Board:
         elif 0xE000E100 <= a < 0xE000E140: self.nvic |= {(a - 0xE000E100) * 8 + i for i in range(32) if v >> i & 1}
         elif 0xE000E180 <= a < 0xE000E1C0: self.nvic -= {(a - 0xE000E180) * 8 + i for i in range(32) if v >> i & 1}
         elif a == 0xE000ED10 and v & 4: self.stops += 1
+        elif a == 0xE000ED9C: self.mpu[self.regs.get(0xE000ED98, 0)] = [v, 0]
+        elif a == 0xE000EDA0: self.mpu[self.regs.get(0xE000ED98, 0)][1] = v
+        elif a == 0xE000ED94: self.mpu_on = v & 1
     def _tamp_on(self): return self.regs.get(RCC + 0x94, 0) & 4 and self.regs.get(RCC + 0xA8, 0) & 1 << 21
     def alarm(self, n, brownout=False):
         """Internal tamper n goes off, as the chip would do it: flag, keys and SRAM2 erased, interrupt."""
@@ -228,7 +244,7 @@ class Board:
                 self.flash[p * 0x2000:(p + 1) * 0x2000] = b'\xff' * 0x2000
                 self.uc.mem_write(0x08000000 + p * 0x2000, b'\xff' * 0x2000)
             elif v & 1 << 17 and not self.optlocked:
-                self.optr = self.regs.get(FLASHR + 0x40, self.optr); self.wrp = self.regs.get(FLASHR + 0x58, self.wrp); self.regs[FLASHR + 0x28] = v & ~(1 << 17)
+                self.optr = self.regs.get(FLASHR + 0x40, self.optr); self.wrp = self.regs.get(FLASHR + 0x58, self.wrp); self.start_at = self.regs.get(FLASHR + 0x44, self.start_at); self.regs[FLASHR + 0x28] = v & ~(1 << 17)
             elif v & 1 << 27: self.reset_req = True; self.uc.emu_stop()
     def _i2c_wr(self, i, o, v):
         c = i['chip']

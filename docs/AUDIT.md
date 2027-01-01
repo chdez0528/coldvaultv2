@@ -23,7 +23,7 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 | F6 | Medium | PIN digits stayed in RAM after unlocking. | Wiped before the PIN is checked. A test searches all RAM. |
 | F7 | Medium | Leaving setup with "back" kept the 24 words in RAM, and the words could stay on screen forever. | Wiped at once, and after 15 minutes without a key press. |
 | F8 | Medium | Damaged storage looked like a new device and invited the user to overwrite it. | Shown as "Storage damaged". |
-| F9 | Medium | Token approvals one unit below the maximum were not marked unlimited. | Anything from 2^96 units up is "UNLIMITED", in red. |
+| F9 | Medium | Token approvals one unit below the maximum were not marked unlimited. | Anything from 2^96 units up is "UNLIMITED", in red. From a billion tokens up, the exact amount is shown in red with the same warning. |
 | F10 | Medium | Signatures were not checked before leaving. A glitched one can reveal the key. | Every Ethereum and Solana signature is verified first. |
 | F11 | Medium | Key operations were not blinded against power and timing leaks. | libsecp256k1 is re-randomised for every use. |
 | F12 | Medium | Found by fuzzing: an unknown command during an address check, then a bad request, crashed the device into a restart. No secret was exposed. | A refused message can no longer change the request on screen. |
@@ -36,13 +36,13 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 | Attack | What stops it |
 |---|---|
 | Someone loads their own firmware | The bootloader runs only images signed with both of your keys, Ed25519 and SLH-DSA, and checks code and signatures at every start. |
-| An old, weaker version is put back | Signed images carry a minimum version. The device refuses anything below it. |
+| An old, weaker version is put back | Signed images carry a minimum version. The device refuses anything below it. For anything older than what it runs, the update screen and the Windows app say so in red. |
 | Power is cut during an update | The old version stays until the new one is complete and checked. Then installing resumes. |
 | A stolen device, PIN guessing | 8 tries, counted inside the SE050, with growing waits. Then the wallet is erased. |
 | The flash is copied | It holds no copy of the seed, not even an encrypted one. The SE050 keeps that and gives it out only for the right PIN. It is AES-256-GCM encrypted under a key that needs the PIN, the SE050 and the ATECC608B. |
-| The wires to the SE050 are tapped | SCP03: encrypted and authenticated, keys per device. |
+| The wires to the SE050 are tapped | SCP03: encrypted and authenticated, keys per device. A customer build makes the chip refuse everything else during factory setup, and does not seal unless a plain command is really refused. |
 | The computer is infected | Every hash is computed on the device from what the screen showed. Unknown transactions are refused, never signed blind. |
-| The debug port or factory loader | Sealing sets RDP level 2, write-protects the bootloader and ignores the BOOT0 button. |
+| The debug port or factory loader | Sealing sets RDP level 2, write-protects the bootloader, ignores the BOOT0 button and fixes the start address. A chip with swapped flash banks is not sealed. |
 | A false Bitcoin amount or fee | The device reads every previous transaction itself and checks its hash. It works out the change address itself. |
 | A fake token with a known name | Only listed contracts get a name and decimals. Others show as unknown. |
 | A copied device | The genuine check: a key made inside the SE050 that cannot be read, certified by the maker. |
@@ -50,6 +50,8 @@ The auditor also wrote the code. That finds bugs, but it is not independent. Hav
 | A hacked Bluetooth chip | It only passes on encrypted packets. It can block the link, but it cannot read or change it, or approve anything. |
 | Two devices get the same seed | Seeds mix three independent hardware generators and stop if one fails. |
 | Another program on the computer answers in place of the device | A local connection may only be the simulator, which gets test networks only. Certifying a device works by USB only. |
+| The network's answer to a payment is lost | The app works out the payment's ID itself and writes it down before sending. It then says that the payment may have been sent, and can repeat the same signed one, which pays only once. |
+| The app's files are copied | The pairing key in them is locked by Windows (DPAPI), the iPhone's Keychain or the Android Keystore. |
 | A library file placed beside the app | The app loads Windows libraries from the system folder only. |
 
 ## Quantum computers
@@ -131,6 +133,8 @@ Reference points: [Trezor boot stages](https://docs.trezor.io/trezor-firmware/co
 | O16 | Must do | The encrypted seed in the SE050 has only met a model of the chip, written from NXP's documents. They allow it (files up to 32 KB, reading tied to a PIN object, at least 20 million writes), but do not say what a power cut does to a file being written. On a real board: make, erase and restore wallets with the power pulled at random, then check that space is freed. |
 | O13 | Must do | The alarm has only met a model of the chip. On a real board, check which alarm each number stands for, that no alarm comes in normal use (cold, warm, flat battery, plugging in USB, waking from sleep), and that the registers are erased. The limits are the chip's own, so slower or finer attacks can stay below them. |
 | O14 | Medium | The alarm has no power of its own: with the battery out it does not watch. A switch that notices an opened case needs a new board. |
+| O17 | Must do | Making the SE050 refuse plain commands cannot be undone without this device's keys, and it has only met a model of the chip. Try it on a spare board first: `CHANNEL=required firmware/build.sh`, see `docs/MANUFACTURING.md`. |
+| O18 | By choice | While the device is unlocked, any program that can reach it may read addresses, and the device's fixed number, without a question on the screen. It can never sign. A question for every connection would stop that and make daily use slower. |
 | O15 | Low | The main chip can also erase SRAM2 at every restart, a permanent setting. Not used until tried on a board. |
 
 ## The older ESP32 code (`chdez0528/coldvault`)

@@ -78,14 +78,16 @@ int flash_write(uint32_t a, const void *data, size_t n)
 
 /*
  * Permanent. Bootloader pages write-protected for good, the BOOT0 button
- * ignored so the chip always starts our bootloader, debug port and factory
+ * ignored and the start address set so the chip always starts our bootloader, debug port and factory
  * loader off (RDP level 2).
  */
 #define WRP_WANT (0U | ((FL_APP - FL_BOOT) / FL_PAGE - 1U) << FLASH_WRP1AR_WRP1A_PEND_Pos)
+#define BOOT_AT FL_BOOT                                 /* and the two banks not swapped */
 #define WRP_BITS (FLASH_WRP1AR_WRP1A_PSTRT | FLASH_WRP1AR_WRP1A_PEND | FLASH_WRP1AR_UNLOCK)
 bool flash_is_sealed(void)
 {
-    return rdp_level() == 2U && (FLASH->WRP1AR & WRP_BITS) == WRP_WANT &&
+    return rdp_level() == 2U && (FLASH->NSBOOTADD0R & FLASH_NSBOOTADD0R_NSBOOTADD0) == BOOT_AT &&
+           (FLASH->OPTR & FLASH_OPTR_SWAP_BANK) == 0U && (FLASH->WRP1AR & WRP_BITS) == WRP_WANT &&
            (FLASH->OPTR & (FLASH_OPTR_nSWBOOT0 | FLASH_OPTR_nBOOT0)) == FLASH_OPTR_nBOOT0;
 }
 #ifndef CV_BOOT
@@ -93,15 +95,17 @@ int flash_seal(void)
 {
 #ifdef CV_RELEASE
     /* A wrong word here is final: refuse unless the option bytes read back sane. */
-    if (rdp_level() != 0U || (FLASH->OPTR & FLASH_OPTR_TZEN) != 0U) { return -1; }
+    if (rdp_level() != 0U || (FLASH->OPTR & (FLASH_OPTR_TZEN | FLASH_OPTR_SWAP_BANK)) != 0U) { return -1; }
     unlock();
     if (wait() != 0) { lock(); return -1; }
     FLASH->OPTKEYR = 0x08192A3BU; FLASH->OPTKEYR = 0x4C5D6E7FU;
     /* First everything except the lock-down, then check it, then level 2. */
     uint32_t opt = (FLASH->OPTR & ~FLASH_OPTR_nSWBOOT0) | FLASH_OPTR_nBOOT0;
     FLASH->WRP1AR = (FLASH->WRP1AR & ~WRP_BITS) | WRP_WANT;
+    FLASH->NSBOOTADD0R = (FLASH->NSBOOTADD0R & ~FLASH_NSBOOTADD0R_NSBOOTADD0) | BOOT_AT;
     FLASH->OPTR = opt;
-    if ((FLASH->WRP1AR & WRP_BITS) != WRP_WANT || FLASH->OPTR != opt) { lock(); return -1; }
+    if ((FLASH->WRP1AR & WRP_BITS) != WRP_WANT || FLASH->OPTR != opt ||
+        (FLASH->NSBOOTADD0R & FLASH_NSBOOTADD0R_NSBOOTADD0) != BOOT_AT) { lock(); return -1; }
     FLASH->NSCR |= FLASH_NSCR_OPTSTRT;
     if (wait() != 0) { lock(); return -1; }
     FLASH->OPTR = (opt & ~FLASH_OPTR_RDP) | (0xCCUL << FLASH_OPTR_RDP_Pos);

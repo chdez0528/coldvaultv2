@@ -40,7 +40,7 @@ Release builds need clang, lld and llvm 18.1.3, as in Ubuntu 24.04. To move to a
 ## Each board
 
 1. Hold SW1, tap SW2, release SW1. Then `dfu-util -a 0 -s 0x08000000:leave -D azael-X.Y.Z-factory.bin`
-2. **Factory setup** appears. Hold OK. The device gives its two security chips their own keys. Permanent.
+2. **Factory setup** appears. Hold OK. The device gives its two security chips their own keys, and the SE050 stops answering anyone without them. Permanent. If it says that the SE050 still answers without its channel, do not use that board.
 3. **Seal device** appears. Hold OK for 5 seconds. Permanent: debug port, factory loader and bootloader changes are off for good.
 4. The device now shows **FACTORY: not certified yet. Do not ship.** Connect USB and run `azael-sign certify coldvault-genuine.key coldvault-genuine-slh.key`. This works once per device.
 5. The device shows New wallet. Pack it. Never set up a wallet for a customer.
@@ -60,6 +60,7 @@ Nothing has met real chips yet, so switch things on one at a time. Use developme
 3. Create a wallet, write the words down, lock, unlock. Enter one wrong PIN, then the right one. Pull the power and unlock again. Erase, and restore from the words. Then a small test payment, then Bluetooth.
 4. `firmware/build.sh`, and install its `.cvf` from the app. That tests an update too, and switches the alarm on. An alarm locks and restarts the device and says why; it never erases the wallet. After one, it is switched on again only once the PIN was entered. If it goes off in normal use, load the first build again and note the reason shown.
 5. Let it run cold, warm, on a low battery and through sleep before you trust the alarm. See O13 in `docs/AUDIT.md`.
+6. On a board you can spare: `CHANNEL=required firmware/build.sh`, and install its `.cvf`. From then on its SE050 refuses unencrypted commands, for good. Check that it starts, unlocks, pays, and passes the genuine check, also after pulling the power. Customer builds always do this, so do it before the first one.
 
 Use no real money on a development build.
 

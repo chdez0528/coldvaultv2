@@ -12,7 +12,7 @@ int  store_erase(int which);
 
 /* Per-device state, written during factory setup. */
 typedef struct {
-    uint32_t stage;                  /* 1 keys chosen, 2 SE050 keyed, 3 ATECC keyed, 4 all done */
+    uint32_t stage;                  /* 1 keys chosen, 2 SE050 keyed, 3 ATECC keyed, 4 identity made, 5 SE050 refuses plain commands */
     uint32_t pin_object;             /* SE050 object pair of the current wallet */
     uint8_t  scp[3][16];             /* this device's SE050 channel keys: ENC, MAC, DEK */
     uint32_t certified;
@@ -21,6 +21,7 @@ typedef struct {
 
 /* se050.c */
 int  se050_open(const uint8_t keys[3][16]);   /* encrypted, authenticated channel */
+int  se050_require_channel(void);          /* for good: the applet answers nobody without the keys */
 int  se050_replace_keys(const uint8_t old[3][16], const uint8_t new_[3][16]);
 void se050_sleep(void);                       /* power down until the next command */
 int  se050_random(uint8_t *out, size_t len);

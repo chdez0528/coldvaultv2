@@ -151,10 +151,18 @@ static void message(const cv_wire_msg_t *m)
         const cv_image_header_t *h = (const cv_image_header_t *)U.header;
         if (image_header_ok(h, 0U) != CV_FI_TRUE) { fail("This firmware is not signed by the maker."); return; }
         if (h->version < floor_get()) { fail("This firmware is too old for this device."); return; }
-        char t[96] = "Install version ", *p = t + strlen(t);
+        const cv_image_header_t *a = (const cv_image_header_t *)FL_APP;
+        char t[128] = "Install version ", *p = t + strlen(t);
         p = put_version(p, h->version);
-        memcpy(p, "? Your wallet stays on the device.", 35U);
-        screen("Update", AMBER, t, "hold < no      hold OK yes");
+        if (image_header_ok(a, 0U) == CV_FI_TRUE && h->version < a->version) {
+            memcpy(p, "? OLDER than your ", 19U);
+            p = put_version(p + 18U, a->version);
+            memcpy(p, ". It can have known security holes.", 36U);
+            screen("Older version", RED, t, "hold < no      hold OK yes");
+        } else {
+            memcpy(p, "? Your wallet stays on the device.", 35U);
+            screen("Update", AMBER, t, "hold < no      hold OK yes");
+        }
         U.confirm = true;
     } else if (m->cmd_id == CMD_CHUNK) {
         if (!U.receiving || n < 20U || n > 4U + CHUNK_MAX || ((n - 4U) % 16U) != 0U) { fail("Unexpected data"); return; }
@@ -244,14 +252,16 @@ static void __attribute__((noreturn)) start_app(void)
     __builtin_unreachable();
 }
 
-int main(void)
+__attribute__((noreturn)) int main(void)             /* never returns, so the guard may change inside it */
 {
     volatile uint32_t *flag = (volatile uint32_t *)BOOT_FLAG_ADDR;
     bool asked = flag[0] == BOOT_FLAG_A && flag[1] == BOOT_FLAG_B;
     flag[0] = 0U; flag[1] = 0U;
     sys_init();
     board_init();
-    (void)rng_init();                                  /* only times the double checks: without it they still run */
+    /* Times the double checks and guards the stack. Without it both still work, only predictably. */
+    uint32_t guard;
+    if (rng_init() == 0 && cv_platform_random((uint8_t *)&guard, sizeof(guard)) == 0) { __stack_chk_guard = guard; }
     sys_delay_ms(5U);
     bool key = buttons_read() == CV_BTN_SW3;
     uint32_t floor = floor_get();

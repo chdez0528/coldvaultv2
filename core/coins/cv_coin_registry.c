@@ -687,6 +687,11 @@ static cv_coin_err_t eth_parse_tx(
             char dec[80];
             const cv_token_t *tok = find_token(net, to);
             bool dec_ok = format_u256_be_dec(data + 36U, 32U, dec, sizeof(dec));
+            /* A billion tokens and more (18 decimals if the token is not in the list)
+             * is as good as unlimited. The amount stays readable. */
+            if (is_approve && dec_ok && strlen(dec) >= ((tok != NULL) ? tok->decimals : 18U) + 10U) {
+                summary->warning_flags |= CV_WARN_UNLIMITED_APPROVAL;
+            }
             if (dec_ok && tok != NULL &&
                 format_token(dec, tok, summary->amount, sizeof(summary->amount))) {
                 /* exact amount in whole tokens */
@@ -694,10 +699,10 @@ static cv_coin_err_t eth_parse_tx(
                 strlen(dec) + 12U < sizeof(summary->amount)) {
                 snprintf(summary->amount, sizeof(summary->amount), "%.36s units", dec);
             } else {
-                /* > 35 decimal digits: show unambiguous hex prefix + bitwidth */
-                char hex_hi[17];
-                bytes_to_hex(data + 36U, 8U, hex_hi, sizeof(hex_hi));
-                snprintf(summary->amount, sizeof(summary->amount), "0x%s.. (u256)", hex_hi);
+                /* More than 35 digits: how large it is, and never less than it is */
+                if (!dec_ok) { return CV_COIN_ERR_PARSE_FAIL; }
+                snprintf(summary->amount, sizeof(summary->amount), "HUGE: over %c.%c%c x 10^%u units",
+                         dec[0], dec[1], dec[2], (unsigned)strlen(dec) - 1U);
             }
         }
     } else {

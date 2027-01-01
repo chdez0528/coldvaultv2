@@ -189,8 +189,9 @@ def t_dead_chip(b):
     assert b.at.count == n, 'a chip fault used up PIN tries'; b.power_on(); b.want('failed its check', 60000); b.se.dead = False
     b.power_on(); pin(b, '86428642'); b.want('Ready', 60000); print('   a dead SE050 is reported and costs no PIN try; the wallet opens once it answers')
 
+def pins(b): return [k for k, o in b.se.obj.items() if o['kind'] == 'pin' and k != '7fff0207']     # without the chip's own user for the channel
 def t_eight_wrong(b):
-    b.press(R); b.press(OK); u, s = [k for k, o in b.se.obj.items() if o['kind'] == 'pin'][0], [k for k, o in b.se.obj.items() if o['kind'] == 'file']; assert len(s) == 2
+    b.press(R); b.press(OK); u, s = pins(b)[0], [k for k, o in b.se.obj.items() if o['kind'] == 'file']; assert len(s) == 2
     b.want('Enter PIN')
     for i in range(8):
         pin(b, '91919191' if i % 2 else '27272727')
@@ -200,7 +201,7 @@ def t_eight_wrong(b):
     assert u in b.se.obj and b.se.obj[u]['bad'] == 8, 'the PIN object must stay dead'
     assert bytes(b.flash[0xF0000:0xF4000]) == b'\xff' * 0x4000
     b.press(OK, 1700); b.want('New wallet'); w = create(b, '74107410')
-    assert len([o for o in b.se.obj.values() if o['kind'] == 'pin']) == 2, 'a new wallet must use a new PIN object'
+    assert len(pins(b)) == 2, 'a new wallet must use a new PIN object'
     assert len([o for o in b.se.obj.values() if o['kind'] == 'file']) == 2, 'files left behind'
     print('   eight wrong PINs erase flash and chip; a new wallet gets a fresh PIN object')
 
@@ -213,7 +214,7 @@ def t_mistakes_then_right():
             pin(b, '91919191' if i % 2 else '27272727'); b.want(f'{7 - i} tries left', 60000); b.run((1000 << i) + 300)
         pin(b, '86428642'); b.until(lambda: 'Ready' in b.screen or 'fault' in b.screen, 60000, 'answer')
         assert 'Ready' in b.screen, b.screen
-        assert [o['bad'] for o in b.se.obj.values() if o['kind'] == 'pin'] == [0], 'the right PIN must give all tries back'
+        assert [b.se.obj[k]['bad'] for k in pins(b)] == [0], 'the right PIN must give all tries back'
     print('   five wrong PINs, then the right one, twice without a restart: opens, all tries back')
 
 def t_flash_rollback():

@@ -16,7 +16,7 @@ def tap(c, name):
 tap(b.se, 'SE050'); tap(b.at, 'ATECC')
 factory(b); restore(b, ABANDON, '86428642')
 def ram(): return bytes(b.uc.mem_read(0x20000000, 0x40000))
-file = [o['v'] for o in b.se.obj.values() if o['kind'] == 'file'][0]; box = [o['v'] for o in b.se.obj.values() if o['kind'] == 'file'][1]; pinv = [o['v'] for o in b.se.obj.values() if o['kind'] == 'pin'][0]
+file = [o['v'] for o in b.se.obj.values() if o['kind'] == 'file'][0]; box = [o['v'] for o in b.se.obj.values() if o['kind'] == 'file'][1]; pinv = b.se.obj[pins(b)[0]]['v']
 secrets = {'seed': seed, 'half seed': seed[:16], 'words': b'abandon abandon', 'last words': b'abandon about', 'PIN text': b'86428642\0', 'PIN digits': b'\x08\x06\x04\x02', 'BIP32 master key': m[:32],
            'Solana key': solk, 'SE050 secret': file, 'encrypted seed': box[12:44], 'SE050 PIN value': pinv}
 # The PIN key, as anyone holding a copy of the flash and the right PIN would work it out.

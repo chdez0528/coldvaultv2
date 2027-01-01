@@ -1,4 +1,5 @@
 #include "cv_hal.h"
+#include "cv_layout.h"
 
 static volatile uint64_t g_ms;
 uint32_t SystemCoreClock = 4000000U;
@@ -60,8 +61,7 @@ void sys_init(void)
     (void)RCC->AHB2ENR1;
 }
 
-/* RAM and peripherals never execute; flash is never written by a plain store
- * except through the flash driver, which needs it writable. */
+/* Code cannot be written, and nothing that can be written is ever run as code. */
 void sys_mpu(void)
 {
 #define REGION(n, lo, hi, ap, xn, attr) do { MPU->RNR = (n); \
@@ -69,7 +69,8 @@ void sys_mpu(void)
     __DMB();
     MPU->CTRL = 0U;
     MPU->MAIR0 = 0x000400AAU;           /* 0: write-through memory  1: (unused)  2: device-nGnRE */
-    REGION(0U, 0x08000000U, 0x081FFFFFU, 0U, 0U, 0U);   /* code */
+    REGION(0U, FL_BOOT, FL_VAULT - 1U, 2U, 0U, 0U);     /* code, read only */
+    REGION(4U, FL_VAULT, FL_END - 1U, 0U, 1U, 0U);      /* data pages and staging area, no execute */
     REGION(1U, 0x20000000U, 0x200BFFFFU, 0U, 1U, 0U);   /* RAM, no execute */
     REGION(2U, 0x40000000U, 0x5FFFFFFFU, 0U, 1U, 2U);   /* peripherals */
     REGION(3U, 0x0BF80000U, 0x0BFFFFFFU, 2U, 1U, 2U);   /* chip ID area, read only */

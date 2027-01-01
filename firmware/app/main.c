@@ -217,6 +217,17 @@ static void factory(void)
         save_device();
     }
 }
+#if defined(CV_RELEASE) || defined(CV_CHANNEL_REQUIRED)
+static void require_channel(void)
+{
+    if (se050_require_channel() != 0) {
+        if (flash_is_sealed()) { return; }             /* with its owner already: as safe as it was, tried again next time */
+        stop("The SE050 still answers without its channel. Do not use this unit.");
+    }
+    g_dev.stage = 5U;
+    save_device();
+}
+#endif
 #ifdef CV_RELEASE
 static void seal(void)
 {
@@ -249,8 +260,14 @@ int main(void)
     int rc = store_load(STORE_DEVICE, &g_dev, sizeof(g_dev));
     if (rc < 0) { stop("The device keys are damaged."); }
     if (rc == 1) { memset(&g_dev, 0, sizeof(g_dev)); }
-    if (g_dev.stage != 4U) { factory(); }
+    if (g_dev.stage < 4U) { factory(); }
     g_slot = g_dev.pin_object;
+#if defined(CV_RELEASE) || defined(CV_CHANNEL_REQUIRED)
+    if (g_dev.stage < 5U) {
+        if (se050_open((const uint8_t (*)[16])g_dev.scp) != 0) { stop("Security chip SE050 failed its check."); }
+        require_channel();
+    }
+#endif
 #ifdef CV_RELEASE
     /* Certified after it was sealed, so a certified unit that looks open is under attack. */
     if (g_dev.certified == 1U && !flash_is_sealed()) { stop("This unit is no longer sealed. Do not use it."); }

@@ -934,6 +934,8 @@ static void host_message(const cv_wire_msg_t *m)
         return;
     }
     if (m->cmd_id == CV_APP_CANCEL) {
+        /* Only the app that asked may take its request back. */
+        if (A.pending != 0U && A.owner != A.link) { refuse(-5, "The device is busy"); return; }
         if (A.scr == S_REVIEW) { event(CV_EVT_BTN_CANCEL, 0U); enter_state(); }
         else if (A.scr == S_ADDRESS) { fail(-4, "Cancelled"); enter_state(); }
         reply(CV_APP_CANCEL | 0x8000U, NULL, 0U);

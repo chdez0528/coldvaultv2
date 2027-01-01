@@ -18,6 +18,8 @@
 #include "mbedtls/md.h"
 #include "mbedtls/sha256.h"
 #include "se05x_APDU_apis.h"
+#include "smCom.h"
+#include "phNxpEse_Api.h"
 
 /* Published by NXP for every SE050C1 (AN12436). Replaced during factory setup. */
 const uint8_t se050_factory_keys[3][16] = {
@@ -119,6 +121,7 @@ int se050_replace_keys(const uint8_t old[3][16], const uint8_t new_[3][16])
     g_open = false;
     return rc;
 }
+
 int se050_random(uint8_t *out, size_t len)
 {
     for (unsigned t = 0U; t < 2U; t++) {
@@ -155,6 +158,68 @@ static smStatus_t in_session(const uint8_t sid[8], const uint8_t *apdu, size_t n
     c[10] = 0x41U; c[11] = (uint8_t)n; memcpy(c + 12, apdu, n);
     smStatus_t rc = send(0x80U, 0x05U, 0x00U, 0x00U, c, 12U + n, r, rn);
     cv_secure_zeroize(c, sizeof(c));
+    return rc;
+}
+
+static bool reopen(void) { g_open = false; return ready(); }
+/* A command without the channel, as somebody with wires on the bus would send it.
+ * 1 = the chip refused it, 0 = it answered, -1 = no clear result. */
+static int plain_refused(void)
+{
+    static const uint8_t select[] = { 0x00U, 0xA4U, 0x04U, 0x00U, 16U, 0xA0U, 0U, 0U, 3U, 0x96U, 0x54U, 0x53U, 0U, 0U, 0U, 1U, 3U, 0U, 0U, 0U, 0U, 0U };
+    const uint8_t q[4] = { 0x41U, 2U, 0U, 8U };
+    size_t n = sizeof(g_s.apdu_buffer);
+    int rc = -1;
+    g_open = false;                                    /* the next command opens the channel again */
+    pin_write(GPIOB, 15U, false); sys_delay_ms(3U);
+    pin_write(GPIOB, 15U, true);  sys_delay_ms(10U);
+    memset(&g_s, 0, sizeof(g_s));
+    if (smComT1oI2C_Init(&g_s.conn_context, NULL) != SM_OK ||
+        smComT1oI2C_Open(g_s.conn_context, ESE_MODE_NORMAL, 0x00U, g_s.apdu_buffer, &n) != SM_OK) { return -1; }
+    memcpy(g_s.apdu_buffer, select, sizeof(select));
+    n = sizeof(g_s.apdu_buffer);
+    if (smComT1oI2C_TransceiveRaw(g_s.conn_context, g_s.apdu_buffer, sizeof(select), g_s.apdu_buffer, &n) == SM_OK &&
+        n >= 2U && g_s.apdu_buffer[n - 2U] == 0x90U && g_s.apdu_buffer[n - 1U] == 0U) {
+        smStatus_t s = send(0x80U, 0x04U, 0x00U, 0x49U, q, 4U, NULL, NULL);
+        rc = (s == SM_OK) ? 0 : ((s == 0x6982U || s == 0x6985U || s == 0x6986U) ? 1 : -1);
+    }
+    g_open = false;
+    return rc;
+}
+/*
+ * SetPlatformSCPRequest (AN12413), with the user the applet reserves for it. Its value
+ * comes from the channel keys, so this can be repeated after a power cut, and undone by
+ * nobody else. Believes only a plain command that is refused.
+ */
+#define ID_CHANNEL 0x7FFF0207U
+int se050_require_channel(void)
+{
+    static const uint8_t tag[] = "Azael-SE050-channel-v1";
+    uint8_t h[32], c[40], r[16], sid[8];
+    size_t rn = sizeof(r), p = 0U;
+    int rc = plain_refused();
+    if (rc != 0) { return (rc == 1 && reopen()) ? 0 : -1; }
+    rc = -1;
+    if (!ready() || mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), g_keys[0], sizeof(g_keys), tag, sizeof(tag) - 1U, h) != 0) { return -1; }
+    uint8_t q[6] = { 0x41U, 4U };
+    put32(q + 2, ID_CHANNEL);
+    if (send(0x80U, 0x04U, 0x00U, 0x27U, q, 6U, r, &rn) != SM_OK || rn != 3U) { goto out; }
+    if (r[2] != 1U) {
+        c[p++] = 0x11U; c[p++] = 9U; p += policy(c + p, ID_CHANNEL, POLICY_OBJ_ALLOW_DELETE);
+        c[p++] = 0x41U; c[p++] = 4U; put32(c + p, ID_CHANNEL); p += 4U;
+        c[p++] = 0x42U; c[p++] = 16U; memcpy(c + p, h, 16U); p += 16U;
+        if (send(0x80U, 0x41U, 0x07U, 0x00U, c, p, NULL, NULL) != SM_OK) { goto out; }
+    }
+    rn = sizeof(r);
+    if (send(0x80U, 0x04U, 0x00U, 0x1BU, q, 6U, r, &rn) != SM_OK || rn != 10U || r[0] != 0x41U || r[1] != 8U) { goto out; }
+    memcpy(sid, r + 2, 8U);
+    const uint8_t login[7] = { 0x80U, 0x04U, 0x00U, 0x2CU, 18U, 0x41U, 16U }, must[8] = { 0x80U, 0x04U, 0x00U, 0x52U, 3U, 0x41U, 1U, 1U };
+    memcpy(c, login, 7U); memcpy(c + 7, h, 16U);
+    if (in_session(sid, c, 23U, NULL, NULL) == SM_OK && in_session(sid, must, sizeof(must), NULL, NULL) == SM_OK &&
+        plain_refused() == 1 && reopen()) { rc = 0; }
+out:
+    if (rc != 0) { g_open = false; }
+    cv_secure_zeroize(h, sizeof(h)); cv_secure_zeroize(c, sizeof(c));
     return rc;
 }
 

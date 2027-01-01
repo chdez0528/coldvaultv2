@@ -2,6 +2,7 @@
 # Builds the bootloader and the signed app for the board.
 #   firmware/build.sh                      development build, public key, never seals
 #   ALARM=off firmware/build.sh            the same with the chip's alarm off, for the first start of a new board
+#   CHANNEL=required firmware/build.sh     the same, and the SE050 refuses unencrypted commands from then on (permanent)
 #   firmware/build.sh release <keyfile> <slh keyfile>    customer build, your keys, seals the chip
 #   firmware/build.sh check <file>         does this released .cvf or factory file match the source?
 # SRC=<dir holding mbedtls, secp256k1, libsodium> (scripts/get-libs.sh fills build/src)
@@ -24,6 +25,9 @@ V="$(sed -n 's/.*_\(MAJOR\|MINOR\|PATCH\) \([0-9]*\)U/\2/p' core/app/include/cv_
 FLOOR="${FLOOR:-1.4.0}"
 (cd app && go build -o "$O/sign" ./cmd/azael-sign)
 KIND="$MODE"
+# The key itself, whatever the file around it looks like. Compiled, because that is what gets used.
+keyhex() { clang --target=thumbv8m.main-none-eabi -ffreestanding -fdata-sections -w -c "$1" -o "$O/key.o" && llvm-objcopy -O binary --wildcard --only-section='.rodata*' "$O/key.o" "$O/key.raw" && od -An -v -tx1 "$O/key.raw" | tr -d ' \n'; rm -f "$O/key.o" "$O/key.raw"; }
+other() { a="$(keyhex "$1")"; b="$(keyhex "$2")"; [ ${#a} -ge 64 ] && [ ${#b} -ge 64 ] || { echo "Cannot read the key in $2"; exit 1; }; case "$b" in *"$a"*) return 1;; esac; }
 if [ "$MODE" = check ]; then if "$O/sign" check dev dev "$FILE" >/dev/null 2>&1; then KIND=dev; else KIND=release; fi; fi
 if [ "$KIND" = release ]; then
   if [ "$MODE" = check ]; then
@@ -31,17 +35,19 @@ if [ "$KIND" = release ]; then
   fi
   [ -n "$2" ] && [ -f "${PUB:=firmware/keys/release_key.c}" ] || { echo "Make your key first:  azael-sign keygen <private file> firmware/keys/release_key.c"; exit 1; }
   [ "$MODE" = check ] || [ -n "$3" ] && [ -f "${PUB_SLH:=firmware/keys/release_slh_key.c}" ] || { echo "Make your quantum-safe key first:  azael-sign keygen-slh <private file> firmware/keys/release_slh_key.c"; exit 1; }
-  "$O/sign" devkey-slh "$O/devs.c"; ! cmp -s "$O/devs.c" "$PUB_SLH" || { echo "That is the public development key"; exit 1; }
-  "$O/sign" devkey "$O/dev.c"; ! cmp -s "$O/dev.c" "$PUB" || { echo "That is the public development key"; exit 1; }
+  "$O/sign" devkey-slh "$O/devs.c"; other "$O/devs.c" "$PUB_SLH" || { echo "That is the public development key"; exit 1; }
+  "$O/sign" devkey "$O/dev.c"; other "$O/dev.c" "$PUB" || { echo "That is the public development key"; exit 1; }
   [ -f "${GENUINE:=firmware/keys/genuine_key.c}" ] || { echo "Make the certificate key first:  azael-sign genuine-key <private file> firmware/keys/genuine_key.c app/internal/genuine/maker.pub"; exit 1; }
   [ -f "${GENUINE_SLH:=firmware/keys/genuine_slh_key.c}" ] || { echo "Make the quantum-safe certificate key first:  azael-sign genuine-key-slh <private file> firmware/keys/genuine_slh_key.c app/internal/genuine/maker-slh.pub"; exit 1; }
-  "$O/sign" devgenuine-slh "$O/devgs.c"; ! cmp -s "$O/devgs.c" "$GENUINE_SLH" || { echo "That is the public development certificate key"; exit 1; }
-  "$O/sign" devgenuine "$O/devg.c"; ! cmp -s "$O/devg.c" "$GENUINE" || { echo "That is the public development certificate key"; exit 1; }
+  "$O/sign" devgenuine-slh "$O/devgs.c"; other "$O/devgs.c" "$GENUINE_SLH" || { echo "That is the public development certificate key"; exit 1; }
+  "$O/sign" devgenuine "$O/devg.c"; other "$O/devg.c" "$GENUINE" || { echo "That is the public development certificate key"; exit 1; }
   KEY="$PUB"; KEY_SLH="$PUB_SLH"; PRIV="$2"; PRIV_SLH="$3"; REL=-DCV_RELEASE
 else
   "$O/sign" devkey "$O/dev_key.c"; KEY="$O/dev_key.c"; KEY_SLH="$O/dev_slh_key.c"; "$O/sign" devkey-slh "$KEY_SLH"; PRIV=dev; PRIV_SLH=dev; REL=; GENUINE="$O/dev_genuine.c"; "$O/sign" devgenuine "$GENUINE"; GENUINE_SLH="$O/dev_genuine_slh.c"; "$O/sign" devgenuine-slh "$GENUINE_SLH"
 fi
 [ "${ALARM:-on}" = on ] || { [ "$KIND" != release ] || { echo "A customer build always has the alarm"; exit 1; }; REL=-DCV_ALARM_OFF; }
+# For good on that board's SE050: try it on a spare one first. A customer build always does it.
+[ "${CHANNEL:-}" != required ] || [ "$KIND" = release ] || REL="$REL -DCV_CHANNEL_REQUIRED"
 BASE="--target=thumbv8m.main-none-eabi -mcpu=cortex-m33 -mfloat-abi=soft -mthumb -Os -g -std=gnu11 -ffreestanding -nostdlibinc -fno-builtin-memcpy -ffunction-sections -fdata-sections -fno-common -DNDEBUG -DSTM32U585xx $REL"
 OWN="-Wall -Wextra -Werror -Wshadow -fstack-protector-strong"
 DEF="-DCV_USE_TREZOR_CRYPTO=1 -DCV_USE_SECP256K1=1 -DCV_USE_LIBSODIUM=1 -DUSE_KECCAK=1 -DUSE_BIP39_CACHE=0 -DCV_PIN_PBKDF2_ITERS=20000U -DCV_POOL_SIZE=12288U -DMBEDTLS_CONFIG_FILE=\"cv_mbedtls.h\" -DT1oI2C -DT1oI2C_UM11225 -DWITH_PLATFORM_SCP03 -Dsodium_misuse=abort"

@@ -59,6 +59,8 @@ def t_updates():
     b.want('Enter PIN', 60000); assert app_version(b) == VER         # same code, new header
     assert bytes(b.flash[0xF0000:0xF8000])[:0x4000] == vault[:0x4000]; unlock(b); b.want('Ready', 60000)
     assert b.flash[0x1000C:0x10010] == struct.pack('<I', 0x010500); print('   update installed, wallet still there')
+    bootmode(b); begin(b, sign('dev', '1.4.9', '1.4.0')); b.want('Older version'); assert 'Install version 1.4.9? OLDER than your 1.5.0.' in b.screen and 'security holes' in b.screen, b.screen
+    b.press(L, 1100); refused(b, 'Cancelled'); print('   an older version is called older')
     bootmode(b); begin(b, sign('dev', '1.0.9', '1.0.0')); refused(b, 'too old'); print('   downgrade below the floor refused')
 
 def t_cuts():

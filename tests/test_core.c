@@ -1263,6 +1263,12 @@ static void test_audit_v1(void)
     size_t n = approve_tx(tx, 0x7fU, 0U);
     CHECK(eth->parse_tx(tx, n, &sum) == CV_COIN_OK);
     CHECK((sum.warning_flags & CV_WARN_UNLIMITED_APPROVAL) != 0U && strcmp(sum.amount, "UNLIMITED") == 0);
+    n = approve_tx(tx, 0x10U, 20U);                     /* 2^92 units: not "everything", and yet far too much */
+    CHECK(eth->parse_tx(tx, n, &sum) == CV_COIN_OK && (sum.warning_flags & CV_WARN_UNLIMITED_APPROVAL) != 0U);
+    CHECK(strcmp(sum.amount, "4951760157141521099596496896 units") == 0);
+    n = approve_tx(tx, 0x0FU, 0U);                      /* the same bytes as a payment: readable, not hex */
+    for (size_t i = 0U; i + 4U <= n; i++) { if (memcmp(tx + i, "\x09\x5e\xa7\xb3", 4U) == 0) { memcpy(tx + i, "\xa9\x05\x9c\xbb", 4U); } }
+    CHECK(eth->parse_tx(tx, n, &sum) == CV_COIN_OK && strcmp(sum.amount, "HUGE: over 6.78 x 10^75 units") == 0);
     n = approve_tx(tx, 5U, 31U);
     CHECK(eth->parse_tx(tx, n, &sum) == CV_COIN_OK && (sum.warning_flags & CV_WARN_UNLIMITED_APPROVAL) == 0U);
 
