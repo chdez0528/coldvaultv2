@@ -28,6 +28,13 @@ enum Core {
             link: { text in
                 guard let text, let url = URL(string: String(cString: text)), url.scheme == "https" else { return }
                 DispatchQueue.main.async { UIApplication.shared.open(url) }
+            },
+            guard: { open, bytes, size, out, room in
+                guard let bytes, let out, size > 0 else { return -1 }
+                let data = Data(bytes: bytes, count: Int(size))
+                guard let result = open != 0 ? Safe.open(data) : Safe.lock(data), result.count <= Int(room) else { return -1 }
+                result.copyBytes(to: out, count: result.count)
+                return Int32(result.count)
             })
         #if targetEnvironment(simulator)
         let simulator: Int32 = 1 // no Bluetooth there: uses Azael Simulator on the Mac
@@ -37,7 +44,7 @@ enum Core {
         folder().withCString { AzaelStart(UnsafeMutablePointer(mutating: $0), host, simulator) }
     }
 
-    /// Holds the pairing key and the list of sent payments. Neither goes into a backup.
+    /// Holds the pairing key, locked by Safe, and the list of sent payments. Neither goes into a backup.
     private static func folder() -> String {
         let files = FileManager.default
         var url = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Azael", isDirectory: true)

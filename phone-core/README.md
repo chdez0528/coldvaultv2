@@ -13,7 +13,7 @@ Shared by `ios/` and `android/`. Go code, built as a library by each app's own b
 
 `go test ./...` runs everything against the device's own code in the simulator.
 
-Most of `internal` is a copy of `../app/internal` as of firmware 1.4.0, so that the Windows app stays as it is. **A fix there has to be made here too.** It then reaches both phone apps. The same goes for `maker.pub` and `maker-slh.pub`: until the maker's second key is in `maker-slh.pub`, the apps cannot call a device genuine.
+Most of `internal` is a copy of `../app/internal` as of firmware 1.4.0, so that the Windows app stays as it is. **A fix there has to be made here too**, and the other way round. It then reaches both phone apps. The same goes for `maker.pub` and `maker-slh.pub`: until the maker's second key is in `maker-slh.pub`, the apps cannot call a device genuine.
 
 Some texts in `device/secure.go`, `genuine` and `slh` hold the product's old name. They are never shown, and the firmware expects exactly these bytes.
 

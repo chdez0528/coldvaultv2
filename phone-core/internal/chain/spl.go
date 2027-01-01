@@ -133,10 +133,17 @@ func (s Spl) Request(ctx context.Context, d *Draft) ([]byte, error) {
 	}
 	return (&facts{}).u8(p.program).u8(flag(p.open)).raw(to[:]).raw(mint[:]).u64(d.Amount.Uint64()).u8(d.Token.Decimals).raw(bh[:]).b, nil
 }
+func (s Spl) ID(_ *Draft, ans []byte) (string, error) {
+	_, sig, pay, err := answer(ans, false)
+	if err != nil {
+		return "", err
+	}
+	return SolID(pay, sig)
+}
 func (s Spl) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	_, sig, pay, err := answer(ans, false)
-	if err != nil || len(pay) < 36 {
-		return "", errors.New("the device returned an unusable signature")
+	if err != nil {
+		return "", err
 	}
 	return s.Broadcast(ctx, pay, sig)
 }

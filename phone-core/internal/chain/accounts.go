@@ -3,6 +3,7 @@ package chain
 import (
 	"bytes"
 	"context"
+	"crypto/sha3"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/binary"
@@ -104,6 +105,10 @@ func atomEnvelope(ans []byte) ([]byte, error) {
 	}
 	return append(slices.Clone(pay[:p]), pb(3, sig[:64])...), nil
 }
+func (a *Atom) ID(_ *Draft, ans []byte) (string, error) {
+	tx, err := atomEnvelope(ans)
+	return strings.ToUpper(hex.EncodeToString(sha(tx))), err
+}
 func (a *Atom) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	tx, err := atomEnvelope(ans)
 	if err != nil {
@@ -116,13 +121,11 @@ func (a *Atom) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 			Log  string `json:"raw_log"`
 		} `json:"tx_response"`
 	}
-	if err := a.post(ctx, "/cosmos/tx/v1beta1/txs", map[string]string{"tx_bytes": base64.StdEncoding.EncodeToString(tx), "mode": "BROADCAST_MODE_SYNC"}, &r); err != nil {
-		return "", err
+	err = a.post(ctx, "/cosmos/tx/v1beta1/txs", map[string]string{"tx_bytes": base64.StdEncoding.EncodeToString(tx), "mode": "BROADCAST_MODE_SYNC"}, &r)
+	if err == nil && r.R.Code != 0 && r.R.Code != 19 { // 19: it has this payment already
+		err = fmt.Errorf("Cosmos refused this payment: %.160s", r.R.Log)
 	}
-	if r.R.Code != 0 {
-		return "", fmt.Errorf("Cosmos refused this payment: %.160s", r.R.Log)
-	}
-	return strings.ToUpper(hex.EncodeToString(sha(tx))), nil
+	return sent(strings.ToUpper(hex.EncodeToString(sha(tx))), err)
 }
 func (a *Atom) Confirmed(ctx context.Context, h, _ string) (bool, bool, error) {
 	var r struct {
@@ -230,13 +233,17 @@ func nearEnvelope(ans []byte) (tx []byte, hash string, err error) {
 	}
 	return bytes.Join([][]byte{pay, {0}, sig}, nil), Base58(sha(pay)), nil
 }
+func (n *Near) ID(_ *Draft, ans []byte) (string, error) {
+	_, h, err := nearEnvelope(ans)
+	return h, err
+}
 func (n *Near) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	tx, h, err := nearEnvelope(ans)
 	if err != nil {
 		return "", err
 	}
 	var r json.RawMessage
-	return h, n.rpc(ctx, &r, "send_tx", map[string]string{"signed_tx_base64": base64.StdEncoding.EncodeToString(tx), "wait_until": "INCLUDED"})
+	return sent(h, n.rpc(ctx, &r, "send_tx", map[string]string{"signed_tx_base64": base64.StdEncoding.EncodeToString(tx), "wait_until": "INCLUDED"}))
 }
 func (n *Near) Confirmed(ctx context.Context, h, ref string) (bool, bool, error) {
 	var r struct {
@@ -329,20 +336,20 @@ func aptEnvelope(ans []byte) ([]byte, error) {
 	}
 	return bytes.Join([][]byte{pay[32:], {0, 32}, pub, {64}, sig}, nil), nil
 }
-func (a *Apt) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
+func (a *Apt) ID(_ *Draft, ans []byte) (string, error) {
 	tx, err := aptEnvelope(ans)
+	tag := sha3.Sum256([]byte("APTOS::Transaction"))
+	h := sha3.Sum256(append(append(tag[:], 0), tx...)) // 0: a payment by a person
+	return "0x" + hex.EncodeToString(h[:]), err
+}
+func (a *Apt) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
+	id, err := a.ID(d, ans)
 	if err != nil {
 		return "", err
 	}
-	b, err := a.ask(ctx, "POST", "/transactions", "application/x.aptos.signed_transaction+bcs", tx)
-	if err != nil {
-		return "", err
-	}
-	var r struct{ Hash string }
-	if json.Unmarshal(b, &r) != nil || r.Hash == "" {
-		return "", a.unread()
-	}
-	return r.Hash, nil
+	tx, _ := aptEnvelope(ans)
+	_, err = a.ask(ctx, "POST", "/transactions", "application/x.aptos.signed_transaction+bcs", tx)
+	return sent(id, err)
 }
 func (a *Apt) Confirmed(ctx context.Context, h, _ string) (bool, bool, error) {
 	var r struct {
@@ -448,13 +455,17 @@ func algoEnvelope(ans []byte) (tx []byte, id string, err error) {
 	h := sha512.Sum512_256(pay)
 	return bytes.Join([][]byte{{0x82, 0xa3}, []byte("sig"), {0xc4, 64}, sig, {0xa3}, []byte("txn"), pay[2:]}, nil), b32.EncodeToString(h[:]), nil
 }
+func (a *Algo) ID(_ *Draft, ans []byte) (string, error) {
+	_, id, err := algoEnvelope(ans)
+	return id, err
+}
 func (a *Algo) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	tx, id, err := algoEnvelope(ans)
 	if err != nil {
 		return "", err
 	}
 	_, err = a.ask(ctx, "POST", "/v2/transactions", "application/x-binary", tx)
-	return id, err
+	return sent(id, err)
 }
 func (a *Algo) Confirmed(ctx context.Context, h, _ string) (bool, bool, error) {
 	var r struct {
@@ -578,6 +589,10 @@ func suiEnvelope(ans []byte) (tx, sig, digest string, err error) {
 	}
 	return base64.StdEncoding.EncodeToString(pay[3:]), base64.StdEncoding.EncodeToString(bytes.Join([][]byte{{0}, sg, pub}, nil)), Base58(blake2b(32, []byte("TransactionData::"), pay[3:])), nil
 }
+func (s *Sui) ID(_ *Draft, ans []byte) (string, error) {
+	_, _, id, err := suiEnvelope(ans)
+	return id, err
+}
 func (s *Sui) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	tx, sig, dg, err := suiEnvelope(ans)
 	if err != nil {
@@ -588,10 +603,7 @@ func (s *Sui) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 			Effects struct{ Digest, Status string }
 		}
 	}
-	if err := s.q(ctx, suiSend, map[string]any{"t": tx, "s": []string{sig}}, &r); err != nil {
-		return "", err
-	}
-	return dg, nil
+	return sent(dg, s.q(ctx, suiSend, map[string]any{"t": tx, "s": []string{sig}}, &r))
 }
 func (s *Sui) Confirmed(ctx context.Context, h, _ string) (bool, bool, error) {
 	var r struct {
@@ -731,19 +743,17 @@ type filCid struct {
 	Cid string `json:"/"`
 }
 
+func (f *Fil) ID(d *Draft, ans []byte) (string, error) {
+	_, id, err := filEnvelope(d, ans)
+	return id, err
+}
 func (f *Fil) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	m, id, err := filEnvelope(d, ans)
 	if err != nil {
 		return "", err
 	}
 	var r filCid
-	if err := f.rpc(ctx, &r, "Filecoin.MpoolPush", []any{m}); err != nil {
-		return "", err
-	}
-	if r.Cid == "" {
-		r.Cid = id
-	}
-	return r.Cid, nil
+	return sent(id, f.rpc(ctx, &r, "Filecoin.MpoolPush", []any{m}))
 }
 func (f *Fil) Confirmed(ctx context.Context, h, _ string) (bool, bool, error) {
 	var r *struct{ Receipt struct{ ExitCode int } }

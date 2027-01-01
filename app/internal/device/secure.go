@@ -12,7 +12,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -64,14 +63,6 @@ type Pairing struct {
 	file   string
 }
 
-func LoadPairing(dir string) *Pairing {
-	p := &Pairing{file: filepath.Join(dir, "bluetooth.json")}
-	b, err := os.ReadFile(p.file)
-	if err != nil || json.Unmarshal(b, p) != nil || len(p.Key) != 32 || len(p.Device) != 32 || len(p.Secret) != 32 {
-		p.Key, p.Device, p.Secret = nil, nil, nil
-	}
-	return p
-}
 func (p *Pairing) Known() bool { return p != nil && p.Key != nil }
 func (p *Pairing) Forget()     { p.Key, p.Device, p.Secret = nil, nil, nil; os.Remove(p.file) }
 
@@ -288,8 +279,7 @@ func PairAt(dir, simAddr string, search time.Duration, ask func(string) <-chan b
 			return nil, nil, err
 		}
 	}
-	b, _ := json.Marshal(p)
-	if err := os.WriteFile(p.file, b, 0o600); err != nil {
+	if err := p.store(); err != nil {
 		d.Close()
 		return nil, nil, err
 	}

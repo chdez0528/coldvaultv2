@@ -17,6 +17,9 @@ Kaspa signatures contain randomness, so its line holds the hash that must be sig
 Zcash hashes come from the zcash_primitives crate. Cardano's master key follows CIP-3's Ledger
 annex; the script first checks itself against that document's test data.
 
+`tests/ids.txt` holds payments with the ID each network's own software gives them, for the apps, which work it out before
+sending. `check-ids.mjs` makes it. `phone-core/testdata/ids.txt` is a copy.
+
 `tests/envelopes.txt` holds the finished transactions the app broadcasts for the same payments: line number in
 `vectors.txt`, public key (from `public-keys.mjs`), transaction, ID. To renew it:
 

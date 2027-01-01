@@ -94,6 +94,13 @@ func main() {
 			}
 			return s.Send(context.Background(), b.ID)
 		},
+		"POST /api/again": func(r *http.Request) (any, error) {
+			b, err := shell.Body[struct{ Hash string }](r)
+			if err != nil {
+				return nil, err
+			}
+			return s.SendAgain(context.Background(), b.Hash)
+		},
 		"POST /api/explorer": func(r *http.Request) (any, error) {
 			b, err := shell.Body[struct{ Hash string }](r)
 			if err != nil {

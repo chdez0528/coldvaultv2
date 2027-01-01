@@ -93,19 +93,19 @@ func (b *Btc) do(ctx context.Context, method, path string, body io.Reader, max i
 	if err != nil {
 		return nil, err
 	}
-	res, err := b.c.Do(r)
+	res, err := fetch(&b.c, r, "cannot reach the "+b.k.name+" network. Check your internet connection")
 	if err != nil {
-		return nil, errors.New("cannot reach the " + b.k.name + " network. Check your internet connection")
+		return nil, err
 	}
 	defer res.Body.Close()
 	d, err := io.ReadAll(io.LimitReader(res.Body, max+1))
 	switch {
 	case err != nil:
-		return nil, errors.New("the " + b.k.name + " server broke off its answer")
+		return nil, &Unclear{errors.New("the " + b.k.name + " server broke off its answer")}
 	case res.StatusCode == 429:
 		return nil, errors.New("the " + b.k.name + " server is limiting requests. Wait a minute and try again")
 	case res.StatusCode != 200:
-		return nil, fmt.Errorf("the %s server refused: %.120s", b.k.name, strings.TrimSpace(string(d)))
+		return nil, unsure(res.StatusCode, fmt.Errorf("the %s server refused: %.120s", b.k.name, strings.TrimSpace(string(d))))
 	case int64(len(d)) > max:
 		return nil, errors.New("the " + b.k.name + " server sent too much data")
 	}
@@ -319,6 +319,14 @@ func (a *BtcAccount) Owns(addr string) bool {
 	return false
 }
 
+// btcMost is how many addresses of each kind are looked at. Without an end, a server
+// that calls every address used would keep the app asking for ever.
+const btcMost = 2000
+
+func (b *Btc) tooMany() error {
+	return errors.New("the " + b.k.name + " server reports more used addresses than this app follows")
+}
+
 // Refresh updates coins and balance. Every ten minutes it looks past the known
 // addresses for ones another wallet with the same words may have used.
 func (a *BtcAccount) Refresh(ctx context.Context) (*big.Int, error) {
@@ -338,6 +346,9 @@ func (a *BtcAccount) Refresh(ctx context.Context) (*big.Int, error) {
 	used, coins, total := a.used, []Coin{}, new(big.Int)
 	for c := range used {
 		for i := 0; i < used[c]+gap; i++ {
+			if i >= btcMost {
+				return nil, a.b.tooMany()
+			}
 			k, err := a.key(c, i)
 			if err != nil {
 				return nil, err
@@ -390,6 +401,9 @@ func (a *BtcAccount) refreshChair(ctx context.Context, gap int) (*big.Int, error
 		var list []string
 		for c := range used {
 			for ; done[c] < used[c]+gap && len(list) < 100; done[c]++ {
+				if done[c] >= btcMost {
+					return nil, a.b.tooMany()
+				}
 				k, err := a.key(c, done[c])
 				if err != nil {
 					return nil, err
@@ -681,12 +695,12 @@ func (t *BtcTx) outputs() []byte {
 	return append(pay, ch...)
 }
 
-// Broadcast checks every signature against our own reading of the payment,
-// which would catch a device or a server that changed anything, and sends it.
-func (t *BtcTx) Broadcast(ctx context.Context, sig []byte) (string, error) {
+// finish checks every signature against our own reading of the payment, which
+// would catch a device or a server that changed anything, and puts it together.
+func (t *BtcTx) finish(sig []byte) (raw []byte, txid string, err error) {
 	bad := errors.New("the device returned an unusable signature")
 	if len(sig) != 97*len(t.In) {
-		return "", bad
+		return nil, "", bad
 	}
 	seq := []byte{0xfd, 0xff, 0xff, 0xff}
 	var points, seqs []byte
@@ -724,7 +738,7 @@ func (t *BtcTx) Broadcast(ctx context.Context, sig []byte) (string, error) {
 		}
 		h = append(h, 0, 0, 0, 0, k.hash, 0, 0, 0)
 		if !bytes.Equal(pub, t.pubs[i]) || !verify(pub, sha256d(h), rs) {
-			return "", bad
+			return nil, "", bad
 		}
 		unlock := pushSig(rs, k.hash, pub)
 		if k.old {
@@ -738,12 +752,22 @@ func (t *BtcTx) Broadcast(ctx context.Context, sig []byte) (string, error) {
 	whole := slices.Concat(core, body, []byte{0, 0, 0, 0})
 	id := sha256d(whole)
 	slices.Reverse(id)
-	want := hex.EncodeToString(id)
-	raw := whole
+	raw = whole
 	if !k.old {
 		raw = slices.Concat(core, []byte{0, 1}, body, wit, []byte{0, 0, 0, 0})
 	}
-	got, err := "", error(nil)
+	return raw, hex.EncodeToString(id), nil
+}
+
+// ID is the payment's number, known before it is sent.
+func (t *BtcTx) ID(sig []byte) (string, error) { _, id, err := t.finish(sig); return id, err }
+
+func (t *BtcTx) Broadcast(ctx context.Context, sig []byte) (string, error) {
+	raw, want, err := t.finish(sig)
+	if err != nil {
+		return "", err
+	}
+	var got string
 	if t.a.b.chair != nil {
 		got, err = t.a.b.chair.push(ctx, raw)
 	} else {
@@ -751,13 +775,10 @@ func (t *BtcTx) Broadcast(ctx context.Context, sig []byte) (string, error) {
 		r, err = t.a.b.do(ctx, "POST", "/tx", strings.NewReader(hex.EncodeToString(raw)), 1<<16)
 		got = strings.TrimSpace(string(r))
 	}
-	if err != nil {
-		return "", err
+	if err == nil && got != want {
+		err = &Unclear{errors.New("the " + t.a.b.k.name + " server gave an unexpected answer")}
 	}
-	if got != want {
-		return "", errors.New("the " + k.name + " server gave an unexpected answer. Check your activity before you try again")
-	}
-	return want, nil
+	return sent(want, err)
 }
 func der(n []byte) []byte {
 	b := new(big.Int).SetBytes(n).Bytes()

@@ -2,7 +2,7 @@
 const token = location.hash.slice(1), $ = s => document.querySelector(s);
 async function api(path, body) {
   const r = await fetch('/api/' + path, { method: path === 'state' ? 'GET' : 'POST', headers: { 'X-ColdVault': token }, body: path === 'state' ? undefined : JSON.stringify(body || {}) });
-  const j = await r.json();
+  const j = await r.json().catch(() => { throw new Error('The app had a problem. If you were sending, look at Activity first and do not pay twice.'); });
   if (!r.ok) throw new Error(j.error);
   return j;
 }
@@ -60,7 +60,7 @@ const screens = {
     h('ol', {}, ...['Choose New wallet, or Restore wallet if you already have your words.', 'Write the 24 words on paper, in order. Do not photograph them.', 'Pick the right word three times to prove your copy is good.', 'Choose a PIN of 8 to 50 digits. Longer is safer. Eight wrong tries erase the device.'].map(t => h('li', {}, t)))],
   unlock: () => [h('h1', {}, 'Unlock your Azael'), h('p', {}, 'Enter your PIN on the device. Left and right change the digit, OK adds it, and holding OK finishes.')],
 
-  wallet: () => [title('Wallet'), ['fake', 'uncertified', 'development'].includes(S.genuine) && h('p.err.alarm', { role: 'alert' }, GENUINE[S.genuine][1]), net(), ...lists(),
+  wallet: () => [title('Wallet'), net(), ...lists(),
     !S.assets.length && h('p.soft', {}, 'Reading your addresses…')],
 
   receive: () => {
@@ -93,19 +93,26 @@ const screens = {
     const q = view.q;
     return [h('h1', {}, 'Review the payment'), h('p', {}, 'After you continue, check the same details on your Azael. If they differ, reject it there.'),
       h('dl', {}, h('dt', {}, 'Amount'), h('dd.big', {}, q.amount + ' ' + q.symbol), h('dt', {}, 'To'), h('dd.addr', {}, q.to), memoLine(q), h('dt', {}, 'Network'), h('dd', {}, q.network), h('dt', {}, 'Fee, at most'), h('dd', {}, q.fee + ' ' + q.feeSymbol)),
+      q.dear && h('p.err', { role: 'alert' }, 'This fee is unusually high. Go back and try again later, or continue only if you accept it.'),
+      q.twice && h('p.err', { role: 'alert' }, 'You sent ' + q.symbol + ' to this address not long ago, and that payment is not confirmed yet. Look at Activity first. If you continue, you may pay twice.'),
       h('div.foot', {}, h('button.btn.main', { onclick: async () => { go({ name: 'signing', q }); try { const e = await api('send', { ID: q.id }); go({ name: 'sent', e }); } catch (x) { go({ name: 'nope', msg: x.message }); } } }, 'Continue on the device'),
         h('button.btn', { onclick: () => go({ name: 'send', id: view.id, to: view.to, memo: view.memo, amount: view.amount }) }, 'Change'))];
   },
   signing: () => [h('h1', {}, 'Check your Azael'), h('p', {}, 'Approve only if the device shows exactly this:'),
     h('dl', {}, h('dt', {}, 'Amount'), h('dd.big', {}, view.q.amount + ' ' + view.q.symbol), h('dt', {}, 'To'), h('dd.addr', {}, view.q.to), memoLine(view.q)),
     h('div.foot', {}, h('button.btn.danger', { onclick: () => api('cancel') }, 'Cancel payment'))],
-  sent: () => [h('h1', {}, 'Payment sent'), h('p', {}, `${view.e.amount} ${view.e.symbol} is on its way. ${SLOW[view.e.symbol] || 'It usually confirms within a minute.'}`), h('p.addr', {}, view.e.hash),
+  sent: () => view.e.unsure ? [h('h1', {}, 'It may have been sent'), h('p.err', { role: 'alert' }, 'The network did not answer, so nobody can say yet whether it has this payment. Do not make a new payment now, or you may pay twice.'),
+    h('p', {}, `${view.e.amount} ${view.e.symbol} to`), h('p.addr', {}, view.e.to), h('p', {}, 'Sending it again from here is safe: it is the same signed payment, and the network takes it only once. Activity shows when it is confirmed.'), h('p.addr', {}, view.e.hash),
+    h('div.foot', {}, view.e.again && h('button.btn.main', { onclick: e => act(e, async () => { const x = await api('again', { Hash: view.e.hash }); go({ name: 'sent', e: x }); }) }, 'Send the same payment again'),
+      h('button.btn', { onclick: () => go({ name: 'activity' }) }, 'Go to Activity'), h('button.link', { onclick: () => api('explorer', { Hash: view.e.hash }) }, 'Look on the public explorer'))]
+    : [h('h1', {}, 'Payment sent'), h('p', {}, `${view.e.amount} ${view.e.symbol} is on its way. ${SLOW[view.e.symbol] || 'It usually confirms within a minute.'}`), h('p.addr', {}, view.e.hash),
     h('div.foot', {}, h('button.btn.main', { onclick: () => go({ name: 'wallet' }) }, 'Done'), h('button.link', { onclick: () => api('explorer', { Hash: view.e.hash }) }, 'See it on the public explorer'))],
-  nope: () => [h('h1', {}, 'Not sent'), h('p.err', {}, cap(view.msg)), h('div.foot', {}, h('button.btn.main', { onclick: () => go({ name: 'wallet' }) }, 'Back to wallet'))],
+  nope: () => [h('h1', {}, /activity|fetch/i.test(view.msg) ? 'No clear answer' : 'Not sent'), h('p.err', {}, /fetch/i.test(view.msg) ? 'The app had a problem. Look at Activity first and do not pay twice.' : cap(view.msg)), h('div.foot', {}, h('button.btn.main', { onclick: () => go({ name: 'wallet' }) }, 'Back to wallet'))],
 
   activity: () => [title('Activity'), net(), S.activity.length ? h('div.list', {}, S.activity.map(e => h('div.row.tx', {},
       coin(e.symbol), h('div.who', {}, h('div.name', {}, 'Sent ', mask(e.amount), ' ' + e.symbol), h('div.sub', {}, 'To ' + e.to), e.memo && h('div.sub', {}, 'Memo ' + e.memo), h('div.sub', {}, new Date(e.time).toLocaleString())),
-      h('div.state', {}, h('div.tag.' + e.status, {}, { pending: 'Waiting', confirmed: 'Confirmed', failed: 'Failed' }[e.status]), h('button.link', { onclick: () => api('explorer', { Hash: e.hash }) }, 'Explorer')))))
+      h('div.state', {}, h('div.tag.' + e.status, {}, e.unsure ? 'May be sent' : { pending: 'Waiting', confirmed: 'Confirmed', failed: 'Failed' }[e.status]),
+        e.again && h('button.link', { onclick: x => act(x, async () => { const r = await api('again', { Hash: e.hash }); go({ name: 'sent', e: r }); }) }, 'Send the same one again'), h('button.link', { onclick: () => api('explorer', { Hash: e.hash }) }, 'Explorer')))))
     : h('p', {}, 'Payments you send from this app are listed here. Received payments show up in your balance.')],
 
   settings: () => [h('h1', {}, 'Settings'), h('section.card', {}, h('h2', {}, 'Network'), h('div.seg', { role: 'group', 'aria-label': 'Network' }, ...[['mainnet', 'Real money'], ['testnet', 'Test networks']].map(([k, t]) =>
@@ -141,9 +148,10 @@ screens.pairing = () => {
     ['done', 'failed'].includes(p.stage) && h('div.foot', {}, h('button.btn.main', { onclick: close }, 'Close'))];
 };
 const GENUINE = {
-  genuine: ['ok', 'This is a genuine Azael. Its security chip proved it.'],
+  genuine: ['ok', 'A genuine Azael security chip answered. Still compare every payment on the device itself.'],
   development: ['err', 'Development device, for testing only. Anyone can make one, so this does not prove that it is a real Azael. Do not put real money on it.'],
   uncertified: ['err', 'This device was never certified by the maker. Do not put money on it.'],
+  unchecked: ['err', 'This device has not proved that it is a real Azael. Disconnect it and connect it again. Until the check passes, do not send money to it and do not type your words into it.'],
   fake: ['err', 'This device could not prove that it is a real Azael. Do not type your words into it and do not send money to it.'],
 };
 async function update() {
@@ -154,10 +162,10 @@ async function update() {
 }
 screens.update = () => {
   const u = S.update, finish = () => act({ target: {} }, async () => { await api('updated'); await tick(); });
-  const text = { ask: 'Hold OK on the device. It restarts and waits for the new firmware.', confirm: `The device now shows version ${u.version}. Hold OK on it to install.`, sending: 'Sending the firmware. The old version stays until the new one is complete and checked.',
+  const text = { ask: (u.older ? 'This file is an older version than the one on your device. ' : '') + 'Hold OK on the device. It restarts and waits for the new firmware.', confirm: `${u.older ? 'This is an older version than the one on your device. Older versions can have known security holes, so go back only if the maker told you to. ' : ''}The device now shows version ${u.version}. Hold OK on it to install.`, sending: 'Sending the firmware. The old version stays until the new one is complete and checked.',
     installing: 'Installing. Keep the cable in. The device restarts by itself.', done: `Version ${u.version} is installed. Enter your PIN on the device as usual.` }[u.stage];
   return [h('h1', {}, u.stage === 'done' ? 'Update finished' : u.stage === 'failed' ? 'Not updated' : 'Update to ' + u.version),
-    u.stage === 'failed' ? h('p.err', {}, cap(u.error)) : h('p', { role: 'status' }, text),
+    u.stage === 'failed' ? h('p.err', {}, cap(u.error)) : h(u.older && ['ask', 'confirm'].includes(u.stage) ? 'p.err' : 'p', { role: 'status' }, text),
     ['sending', 'installing'].includes(u.stage) && h('progress', { max: 100, value: u.percent, 'aria-label': 'Update progress' }),
     ['done', 'failed'].includes(u.stage) && h('div.foot', {}, h('button.btn.main', { onclick: finish }, 'Close'))];
 };
@@ -183,7 +191,7 @@ const back = () => h('button.btn', { onclick: () => go({ name: 'wallet' }) }, 'B
 
 async function act(e, f) {
   const b = e.currentTarget || e.target; b.disabled = true; // the button, also when its icon was clicked
-  document.querySelectorAll('main > .err:not(.alarm)').forEach(x => x.remove());
+  document.querySelectorAll('main > .err').forEach(x => x.remove());
   try { await f(e); } catch (x) { $('#main').append(h('p.err', { role: 'alert' }, cap(x.message))); }
   b.disabled = false;
 }
@@ -193,6 +201,8 @@ function paint() {
   const [lcd, where, ask] = device();
   $('#lcd').textContent = lcd; $('#where').textContent = where; document.body.classList.toggle('ask', ask);
   $('#net').hidden = !S.network; $('#net').textContent = S.test ? 'Test networks' : 'Mainnet'; $('#net').classList.toggle('test', !!S.test);
+  const bad = S.connected && view.name !== 'settings' && GENUINE[S.genuine] && GENUINE[S.genuine][0] === 'err' ? GENUINE[S.genuine][1] : '';
+  $('#alarm').hidden = !bad; if ($('#alarm').textContent !== bad) $('#alarm').textContent = bad;
   const ready = S.connected && S.device.unlocked;
   $('#lock').hidden = !ready;
   const free = view.name === 'settings' || view.name === 'nope' || view.name === 'sent' || view.name === 'signing';
@@ -203,7 +213,7 @@ function paint() {
   if (S.update) name = 'update';
   else if (S.pairing) name = 'pairing';
   else if (S.connected && S.device.updater && name !== 'activity') { view = { name: 'settings' }; name = 'settings'; }
-  const live = { update: S.update, pairing: S.pairing, connect: S.paired, wallet: [S.assets, S.genuine], activity: S.activity, settings: [S.network, S.genuine, S.paired, S.wireless, S.connected, S.device && S.device.updater, S.device && S.device.firmware] }[name];
+  const live = { update: S.update, pairing: S.pairing, connect: S.paired, wallet: S.assets, activity: S.activity, settings: [S.network, S.genuine, S.paired, S.wireless, S.connected, S.device && S.device.updater, S.device && S.device.firmware] }[name];
   const key = JSON.stringify([name, view, live, S.test]);
   document.querySelectorAll('nav button').forEach(b => b.toggleAttribute('aria-current', b.dataset.v === (['activity', 'settings'].includes(view.name) ? view.name : 'wallet')));
   if (key === drawn) return;

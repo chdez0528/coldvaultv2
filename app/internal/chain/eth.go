@@ -58,12 +58,17 @@ func (e *Eth) num(ctx context.Context, method string, p ...any) (*big.Int, error
 	if err := e.call(ctx, &s, method, p...); err != nil {
 		return nil, err
 	}
+	if s == "0x" {
+		return new(big.Int), nil
+	}
+	return hexNum(s)
+}
+
+// hexNum reads what fits the network's own numbers: nothing negative, nothing above 256 bits.
+func hexNum(s string) (*big.Int, error) {
 	n, ok := new(big.Int).SetString(strings.TrimPrefix(s, "0x"), 16)
-	if !ok {
-		if s == "0x" {
-			return new(big.Int), nil
-		}
-		return nil, errors.New("the network node sent an unreadable answer")
+	if !ok || n.Sign() < 0 || n.BitLen() > 256 {
+		return nil, errUnread
 	}
 	return n, nil
 }
@@ -196,6 +201,24 @@ func (t *EthTx) Unsigned() []byte { return t.encode(nil) }
 
 func (t *EthTx) MaxFee() *big.Int { return new(big.Int).Mul(t.Gas, t.FeeCap) }
 
+// highFee is, in thousandths of a coin, where the device starts to warn (g_nets in
+// core/coins/cv_coin_registry.c).
+var highFee = map[int64]int64{1: 100, 56: 50, 137: 5000, 42161: 10, 43114: 500, 8453: 10, 11155111: 100, 10: 10, 59144: 10, 100: 5000, 146: 5000, 25: 10000, 999: 100}
+
+func (e *Eth) high() *big.Int {
+	m := highFee[e.ChainID]
+	if m == 0 {
+		m = 100
+	}
+	return new(big.Int).Mul(big.NewInt(m), big.NewInt(1e15))
+}
+
+// Dear tells that the fee is far above what is usual, or costs more than is sent.
+func (e *Eth) Dear(t *EthTx, token bool) bool {
+	f := t.MaxFee()
+	return f.Cmp(e.high()) > 0 || !token && f.Cmp(t.Value) > 0
+}
+
 // Prepare prices a transfer. amount "max" sends everything left after the fee.
 func (e *Eth) Prepare(ctx context.Context, from, to, amount string, tok *Token) (*EthTx, *big.Int, error) {
 	fail := func(err error) (*EthTx, *big.Int, error) { return nil, nil, err }
@@ -222,8 +245,8 @@ func (e *Eth) Prepare(ctx context.Context, from, to, amount string, tok *Token) 
 	if err := e.call(ctx, &head, "eth_getBlockByNumber", "latest", false); err != nil {
 		return fail(err)
 	}
-	base, ok := new(big.Int).SetString(strings.TrimPrefix(head.BaseFeePerGas, "0x"), 16)
-	if !ok {
+	base, err := hexNum(head.BaseFeePerGas)
+	if err != nil {
 		return fail(errors.New("the network node did not report a fee"))
 	}
 	tip, err := e.num(ctx, "eth_maxPriorityFeePerGas")
@@ -276,6 +299,9 @@ func (e *Eth) Prepare(ctx context.Context, from, to, amount string, tok *Token) 
 		t.Gas.Div(t.Gas.Mul(t.Gas, big.NewInt(12)), big.NewInt(10))
 	}
 	need := t.MaxFee()
+	if need.Cmp(new(big.Int).Mul(e.high(), big.NewInt(10))) > 0 { // no honest server asks for this
+		return fail(fmt.Errorf("the network node asks for an absurd fee, %s %s. Try again later", FormatUnits(need, 18), e.Coin))
+	}
 	if e.L1Fee {
 		extra, err := e.dataFee(ctx, t)
 		if err != nil {
@@ -296,13 +322,22 @@ func (e *Eth) Prepare(ctx context.Context, from, to, amount string, tok *Token) 
 	return t, sent, nil
 }
 
-func (e *Eth) Broadcast(ctx context.Context, t *EthTx, sig []byte) (string, error) {
+// ID is the payment's number, known before it is sent.
+func (t *EthTx) ID(sig []byte) (string, error) {
 	if len(sig) != 65 || sig[64] > 1 {
-		return "", errors.New("the device returned an unusable signature")
+		return "", errSig
+	}
+	h := Keccak256(t.encode(sig))
+	return "0x" + hex.EncodeToString(h[:]), nil
+}
+
+func (e *Eth) Broadcast(ctx context.Context, t *EthTx, sig []byte) (string, error) {
+	id, err := t.ID(sig)
+	if err != nil {
+		return "", err
 	}
 	var h string
-	err := e.call(ctx, &h, "eth_sendRawTransaction", "0x"+hex.EncodeToString(t.encode(sig)))
-	return h, err
+	return sent(id, e.call(ctx, &h, "eth_sendRawTransaction", "0x"+hex.EncodeToString(t.encode(sig))))
 }
 
 // Confirmed reports done=false while the transaction is still pending.

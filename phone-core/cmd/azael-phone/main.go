@@ -14,6 +14,9 @@ typedef struct {
 	int32_t (*send)(int32_t id, const uint8_t *packet);  // 1 once the device has it
 	void    (*close)(int32_t id);
 	void    (*link)(const char *url);
+	// Locks (open is 0) or opens what is stored, with a key that never leaves the phone's
+	// own safe. Writes at most room bytes and returns how many, or -1.
+	int32_t (*guard)(int32_t open, const uint8_t *in, int32_t size, uint8_t *out, int32_t room);
 } AzaelHost;
 
 typedef struct {
@@ -28,6 +31,7 @@ static int32_t host_open(AzaelHost *h, int32_t id, int32_t ms) { return h->open(
 static int32_t host_send(AzaelHost *h, int32_t id, const uint8_t *p) { return h->send(id, p); }
 static void host_close(AzaelHost *h, int32_t id) { h->close(id); }
 static void host_link(AzaelHost *h, const char *u) { h->link(u); }
+static int32_t host_guard(AzaelHost *h, int32_t open, const uint8_t *in, int32_t n, uint8_t *out, int32_t room) { return h->guard(open, in, n, out, room); }
 */
 import "C"
 
@@ -37,6 +41,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"runtime"
 	"strings"
 	"time"
 	"unsafe"
@@ -79,6 +85,17 @@ func AzaelStart(dir *C.char, h C.AzaelHost, simulator C.int32_t) {
 		},
 		Close: func(id int32) { C.host_close(&host, C.int32_t(id)) },
 	}
+	if runtime.GOOS == "android" {
+		// Without this, Go also trusts certificates that were added by hand, which the
+		// rest of an Android app does not.
+		os.Setenv("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts")
+	}
+	if simulator == 0 {
+		device.Protect(&device.Guard{
+			Lock: func(b []byte) ([]byte, error) { return guard(0, b) },
+			Open: func(b []byte) ([]byte, error) { return guard(1, b) },
+		})
+	}
 	d := C.GoString(dir)
 	service = wallet.New(d)
 	if simulator == 0 {
@@ -100,11 +117,28 @@ func AzaelStart(dir *C.char, h C.AzaelHost, simulator C.int32_t) {
 	go service.Run(context.Background())
 }
 
+func guard(open C.int32_t, in []byte) ([]byte, error) {
+	out := C.malloc(4096)
+	defer C.free(out)
+	b := C.CBytes(in)
+	defer C.free(b)
+	n := C.host_guard(&host, open, (*C.uint8_t)(b), C.int32_t(len(in)), (*C.uint8_t)(out), 4096)
+	if n <= 0 || n > 4096 {
+		return nil, errors.New("the phone refused")
+	}
+	return C.GoBytes(out, n), nil
+}
+
 // AzaelRequest answers one request of the pages. It can take minutes, while the
 // person checks a payment on the device, so never call it on the main thread.
 //
 //export AzaelRequest
-func AzaelRequest(method, path *C.char, body unsafe.Pointer, size C.int32_t) C.AzaelAnswer {
+func AzaelRequest(method, path *C.char, body unsafe.Pointer, size C.int32_t) (a C.AzaelAnswer) {
+	defer func() {
+		if recover() != nil { // nothing may end the app
+			a = C.AzaelAnswer{status: 500}
+		}
+	}()
 	p := C.GoString(path)
 	if service == nil || !strings.HasPrefix(p, "/") {
 		return C.AzaelAnswer{status: 400}

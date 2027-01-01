@@ -32,7 +32,11 @@ type Client interface {
 	Prepare(ctx context.Context, from, to, memo, amount string, tok *Token) (*Draft, error)
 	// Request is what the device reads, made just before signing.
 	Request(ctx context.Context, d *Draft) ([]byte, error)
-	// Send wraps the device's answer in the network's format and broadcasts it.
+	// ID is the number the network will know the payment by, worked out here from the
+	// device's answer, so that it is known before anything is sent.
+	ID(d *Draft, answer []byte) (string, error)
+	// Send wraps the device's answer in the network's format and broadcasts it. Doing it
+	// twice with the same answer pays once. See Unclear for what an error means.
 	Send(ctx context.Context, d *Draft, answer []byte) (hash string, err error)
 	Confirmed(ctx context.Context, hash, ref string) (done, ok bool, err error)
 }
@@ -100,23 +104,23 @@ func (w *web) ask(ctx context.Context, method, path, kind string, body []byte) (
 	if kind != "" {
 		r.Header.Set("Content-Type", kind)
 	}
-	res, err := w.c.Do(r)
+	res, err := fetch(&w.c, r, "cannot reach the "+w.Name+" network. Check your internet connection")
 	if err != nil {
-		return nil, fmt.Errorf("cannot reach the %s network. Check your internet connection", w.Name)
+		return nil, err
 	}
 	defer res.Body.Close()
 	const max = 8 << 20
 	d, err := io.ReadAll(io.LimitReader(res.Body, max+1))
 	if err != nil || len(d) > max {
-		return nil, fmt.Errorf("the %s server broke off its answer", w.Name)
+		return nil, &Unclear{fmt.Errorf("the %s server broke off its answer", w.Name)}
 	}
 	if res.StatusCode/100 != 2 {
-		return nil, &refusal{res.StatusCode, string(d), w.Name}
+		return nil, unsure(res.StatusCode, &refusal{res.StatusCode, string(d), w.Name})
 	}
 	return d, nil
 }
 func (w *web) unread() error {
-	return fmt.Errorf("the %s server sent an unreadable answer", w.Name)
+	return &Unclear{fmt.Errorf("the %s server sent an unreadable answer", w.Name)}
 }
 func (w *web) get(ctx context.Context, path string, out any) error {
 	d, err := w.ask(ctx, "GET", path, "", nil)
@@ -163,6 +167,9 @@ func spend(bal, keep, fee *big.Int, amount string, dec int, sym string) (*big.In
 			return nil, err
 		}
 	}
+	if n.BitLen() > 128 { // no coin has this many units
+		return nil, errUnread
+	}
 	if n.Sign() == 0 || n.Cmp(most) > 0 {
 		stay := ""
 		if keep.Sign() > 0 {
@@ -205,9 +212,9 @@ func (w *web) rpc(ctx context.Context, out any, method string, params any) error
 	}
 	if e.Error != nil {
 		if e.Error.Cause.Name != "" {
-			return errors.New(e.Error.Cause.Name)
+			return vague(e.Error.Cause.Name, errors.New(e.Error.Cause.Name))
 		}
-		return fmt.Errorf("the %s network refused: %.160s %.160s", w.Name, e.Error.Message, e.Error.Data)
+		return vague(e.Error.Message, fmt.Errorf("the %s network refused: %.160s %.160s", w.Name, e.Error.Message, e.Error.Data))
 	}
 	if json.Unmarshal(e.Result, out) != nil {
 		return w.unread()

@@ -129,13 +129,17 @@ func xtzEnvelope(ans []byte) (op, id string, err error) {
 	b := append(slices.Clone(pay[1:]), sig...)
 	return hex.EncodeToString(b), base58check(append([]byte{5, 0x74}, blake2b(32, b)...)), nil
 }
+func (x *Xtz) ID(_ *Draft, ans []byte) (string, error) {
+	_, id, err := xtzEnvelope(ans)
+	return id, err
+}
 func (x *Xtz) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	op, id, err := xtzEnvelope(ans)
 	if err != nil {
 		return "", err
 	}
 	var r string
-	return id, x.post(ctx, "/injection/operation", op, &r)
+	return sent(id, x.post(ctx, "/injection/operation", op, &r))
 }
 func (x *Xtz) Confirmed(ctx context.Context, h, _ string) (bool, bool, error) {
 	var ok *bool
@@ -257,6 +261,10 @@ func hbarEnvelope(ans []byte) ([]byte, error) {
 	pair := pb(1, append(pb(1, pub), pb(6, sig[:64])...))
 	return pb(5, append(pb(1, pay), pb(2, pair)...)), nil
 }
+func (h *Hbar) ID(d *Draft, ans []byte) (string, error) {
+	_, err := hbarEnvelope(ans)
+	return d.Ref, err
+}
 func (h *Hbar) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	tx, err := hbarEnvelope(ans)
 	if err != nil {
@@ -264,13 +272,13 @@ func (h *Hbar) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	}
 	b, err := h.Node.ask(ctx, "POST", "/proto.CryptoService/cryptoTransfer", "application/grpc-web+proto", append(binary.BigEndian.AppendUint32([]byte{0}, uint32(len(tx))), tx...))
 	if err != nil {
-		return "", err
+		return d.Ref, err
 	}
 	if len(b) < 5 || b[0] != 0 || uint64(binary.BigEndian.Uint32(b[1:])) > uint64(len(b)-5) {
-		return "", errors.New("the Hedera node gave no answer. Check your activity before you try again")
+		return d.Ref, &Unclear{errors.New("the Hedera node gave no answer")}
 	}
 	if m := b[5 : 5+binary.BigEndian.Uint32(b[1:])]; len(m) > 1 && m[0] == 8 {
-		if code, _ := binary.Uvarint(m[1:]); code != 0 {
+		if code, _ := binary.Uvarint(m[1:]); code != 0 && code != 11 { // 11: it has this payment already
 			return "", fmt.Errorf("Hedera refused this payment (code %d)", code)
 		}
 	}
@@ -428,13 +436,17 @@ func dotEnvelope(ans []byte) ([]byte, error) {
 	b := slices.Concat([]byte{0x84, 0}, pub, []byte{0}, sig, pay[call:extra], pay[:call])
 	return append(binary.LittleEndian.AppendUint16(nil, uint16(len(b)<<2|1)), b...), nil
 }
+func (p *Dot) ID(_ *Draft, ans []byte) (string, error) {
+	tx, err := dotEnvelope(ans)
+	return "0x" + hex.EncodeToString(blake2b(32, tx)), err
+}
 func (p *Dot) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	tx, err := dotEnvelope(ans)
 	if err != nil {
 		return "", err
 	}
 	var r string
-	return "0x" + hex.EncodeToString(blake2b(32, tx)), p.rpc(ctx, &r, "author_submitExtrinsic", []any{"0x" + hex.EncodeToString(tx)})
+	return sent("0x"+hex.EncodeToString(blake2b(32, tx)), p.rpc(ctx, &r, "author_submitExtrinsic", []any{"0x" + hex.EncodeToString(tx)}))
 }
 
 // Confirmed goes by the account's payment count: nodes do not look up hashes.
@@ -602,7 +614,7 @@ func (t *Ton) ok(ctx context.Context, path string, in any, out any) error {
 		err = t.post(ctx, path, in, &r)
 	}
 	if err == nil && !r.Ok {
-		err = fmt.Errorf("the TON server refused: %.160s", r.Error)
+		err = vague(r.Error, fmt.Errorf("the TON server refused: %.160s", r.Error))
 	}
 	if err == nil && json.Unmarshal(r.Result, out) != nil {
 		err = t.unread()
@@ -682,6 +694,14 @@ func tonEnvelope(from string, ans []byte) (*cell, error) {
 	out.bits, out.refs = out.bits+"1", append(out.refs, signed)
 	return out, nil
 }
+func (t *Ton) ID(d *Draft, ans []byte) (string, error) {
+	c, err := tonEnvelope(d.From, ans)
+	if err != nil {
+		return "", err
+	}
+	h, _ := c.hash()
+	return hex.EncodeToString(h), nil
+}
 func (t *Ton) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	c, err := tonEnvelope(d.From, ans)
 	if err != nil {
@@ -689,7 +709,7 @@ func (t *Ton) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	}
 	h, _ := c.hash()
 	var r json.RawMessage
-	return hex.EncodeToString(h), t.ok(ctx, "/sendBoc", map[string]string{"boc": base64.StdEncoding.EncodeToString(c.boc())}, &r)
+	return sent(hex.EncodeToString(h), t.ok(ctx, "/sendBoc", map[string]string{"boc": base64.StdEncoding.EncodeToString(c.boc())}, &r))
 }
 func (t *Ton) Confirmed(ctx context.Context, _, ref string) (bool, bool, error) {
 	var from string
@@ -840,13 +860,17 @@ func adaEnvelope(ans []byte) (tx []byte, id string, err error) {
 	}
 	return slices.Concat([]byte{0x84}, pay, []byte{0xa1, 0, 0xd9, 1, 2, 0x81, 0x82, 0x58, 32}, pub, []byte{0x58, 64}, sig, []byte{0xf5, 0xf6}), hex.EncodeToString(blake2b(32, pay)), nil
 }
+func (a *Ada) ID(_ *Draft, ans []byte) (string, error) {
+	_, id, err := adaEnvelope(ans)
+	return id, err
+}
 func (a *Ada) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	tx, id, err := adaEnvelope(ans)
 	if err != nil {
 		return "", err
 	}
 	_, err = a.ask(ctx, "POST", "/submittx", "application/cbor", tx)
-	return id, err
+	return sent(id, err)
 }
 func (a *Ada) Confirmed(ctx context.Context, h, _ string) (bool, bool, error) {
 	var r []struct {
@@ -929,6 +953,9 @@ func (k *Kas) Prepare(ctx context.Context, from, to, _, amount string, _ *Token)
 			return nil, k.unread()
 		}
 		in := uint64(u[i].Entry.Amount)
+		if in == 0 {
+			return nil, nil
+		}
 		fee := rate * kasMass(in, max(n, least))
 		if n == 0 {
 			if in < fee+least {
@@ -1005,7 +1032,38 @@ func kasEnvelope(p kasPlan, ans []byte) (map[string]any, error) {
 		"previousOutpoint": map[string]any{"transactionId": hex.EncodeToString(p.id), "index": p.index},
 		"signatureScript":  "41" + hex.EncodeToString(sig[:64]) + "01", "sequence": 0, "sigOpCount": 1}}}, nil
 }
+func (k *Kas) ID(d *Draft, ans []byte) (string, error) {
+	_, _, pay, err := answer(ans, true)
+	if err != nil {
+		return "", err
+	}
+	return kasID(d.x.(kasPlan), pay), nil
+}
+
+// kasID is the hash over the payment without its signature. pay lists the outputs:
+// amount, length of the script, script.
+func kasID(p kasPlan, pay []byte) string {
+	u64 := func(b []byte, v uint64) []byte { return binary.LittleEndian.AppendUint64(b, v) }
+	var outs []byte
+	n := uint64(0)
+	for len(pay) > 9 && len(pay) >= 9+int(pay[8]) {
+		end := 9 + int(pay[8])
+		outs = append(append(outs, pay[:8]...), 0, 0) // version of the script
+		outs = append(u64(outs, uint64(pay[8])), pay[9:end]...)
+		pay, n = pay[end:], n+1
+	}
+	b := append(u64([]byte{0, 0}, 1), p.id...)
+	b = binary.LittleEndian.AppendUint32(b, p.index)
+	b = u64(u64(b, 0), 0) // the signature's place, empty, and the sequence
+	b = append(u64(b, n), outs...)
+	b = append(u64(b, 0), make([]byte, 20+8+8)...) // lock time, subnetwork, gas, extra data
+	return hex.EncodeToString(blake2bKey([]byte("TransactionID"), 32, b))
+}
 func (k *Kas) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
+	id, err := k.ID(d, ans)
+	if err != nil {
+		return "", err
+	}
 	tx, err := kasEnvelope(d.x.(kasPlan), ans)
 	if err != nil {
 		return "", err
@@ -1014,13 +1072,14 @@ func (k *Kas) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 		ID    string `json:"transactionId"`
 		Error string
 	}
-	if err := k.post(ctx, "/transactions", map[string]any{"transaction": tx}, &r); err != nil {
-		return "", err
+	err = k.post(ctx, "/transactions", map[string]any{"transaction": tx}, &r)
+	if err == nil && r.ID == "" {
+		err = fmt.Errorf("Kaspa refused this payment: %.160s", r.Error)
+		if r.Error == "" {
+			err = k.unread()
+		}
 	}
-	if r.ID == "" {
-		return "", fmt.Errorf("Kaspa refused this payment: %.160s", r.Error)
-	}
-	return r.ID, nil
+	return sent(id, err)
 }
 func (k *Kas) Confirmed(ctx context.Context, h, _ string) (bool, bool, error) {
 	var r struct {
@@ -1153,12 +1212,38 @@ func pushSig(rs []byte, kind byte, pub []byte) []byte {
 	d = append(append([]byte{0x30, byte(len(d))}, d...), kind)
 	return slices.Concat([]byte{byte(len(d) + 35), byte(len(d))}, d, []byte{33}, pub)
 }
+func (z *Zec) ID(d *Draft, ans []byte) (string, error) {
+	p := d.x.(zecPlan)
+	if _, err := zecEnvelope(p, ans); err != nil {
+		return "", err
+	}
+	return zecID(p, ans[33+64*len(p.coins):]), nil
+}
+
+// zecID is the hash of ZIP 244 over a payment with nothing hidden. pay is its
+// header of 20 bytes and its outputs, as the device wrote them.
+func zecID(p zecPlan, pay []byte) string {
+	h := func(tag string, in ...[]byte) []byte { return blake2bTag(tag, 32, slices.Concat(in...)) }
+	var points, seqs []byte
+	for _, c := range p.coins {
+		o, _ := c.point()
+		points, seqs = append(points, o...), append(seqs, 0xff, 0xff, 0xff, 0xff)
+	}
+	outs := pay[21:] // after how many there are
+	id := blake2bTag("ZcashTxHash_"+string(pay[8:12]), 32, slices.Concat(h("ZTxIdHeadersHash", pay[:20]),
+		h("ZTxIdTranspaHash", h("ZTxIdPrevoutHash", points), h("ZTxIdSequencHash", seqs), h("ZTxIdOutputsHash", outs)),
+		h("ZTxIdSaplingHash"), h("ZTxIdOrchardHash")))
+	slices.Reverse(id)
+	return hex.EncodeToString(id)
+}
 func (z *Zec) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
-	tx, err := zecEnvelope(d.x.(zecPlan), ans)
+	id, err := z.ID(d, ans)
 	if err != nil {
 		return "", err
 	}
-	return z.push(ctx, tx)
+	tx, _ := zecEnvelope(d.x.(zecPlan), ans)
+	_, err = z.push(ctx, tx)
+	return sent(id, err)
 }
 func (z *Zec) Confirmed(ctx context.Context, h, _ string) (bool, bool, error) {
 	ok, err := z.done(ctx, h)

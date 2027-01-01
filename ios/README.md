@@ -28,10 +28,10 @@ On the iPhone: unlock the Azael, choose Bluetooth, then Pair an app. In the app,
 ## What was tested
 
 - `cd ../phone-core && go test ./...`: pairing, payments, reconnecting and letting go of the device, against the device's own code in a simulator.
-- `Core.swift` and `Radio.swift`, compiled on Linux with a stand-in for Apple's Bluetooth: pairing, an address check, and reconnecting.
+- `Core.swift`, `Radio.swift` and `Safe.swift`, compiled on Linux with stand-ins for Apple's Bluetooth, Keychain and encryption: pairing, an address check, and reconnecting, also after a restart with the locked pairing key.
 - The screens in a browser at iPhone size.
 
-Not tested: the build in Xcode, Apple's Bluetooth, the camera, leaving and returning to the app, and anything on a real iPhone or Azael.
+Not tested: the build in Xcode, Apple's Bluetooth, the real Keychain, the camera, leaving and returning to the app, and anything on a real iPhone or Azael.
 
 ## Before the App Store
 

@@ -33,14 +33,14 @@ func (r *rpc) call(ctx context.Context, out any, method string, params ...any) e
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	res, err := r.c.Do(req)
+	res, err := fetch(&r.c, req, "cannot reach the network. Check your internet connection")
 	if err != nil {
-		return errors.New("cannot reach the network. Check your internet connection")
+		return err
 	}
 	defer res.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
 	if err != nil {
-		return err
+		return &Unclear{errors.New("the network node broke off its answer")}
 	}
 	var e struct {
 		Result json.RawMessage
@@ -53,12 +53,15 @@ func (r *rpc) call(ctx context.Context, out any, method string, params ...any) e
 		if res.StatusCode == 429 {
 			return errors.New("the network node is limiting requests. Wait a minute and try again")
 		}
-		return fmt.Errorf("the network node answered with an error (%d)", res.StatusCode)
+		return unsure(res.StatusCode, fmt.Errorf("the network node answered with an error (%d)", res.StatusCode))
 	}
 	if e.Error != nil {
-		return errors.New(e.Error.Message)
+		return vague(e.Error.Message, errors.New(e.Error.Message))
 	}
-	return json.Unmarshal(e.Result, out)
+	if json.Unmarshal(e.Result, out) != nil {
+		return &Unclear{errUnread}
+	}
+	return nil
 }
 
 // ParseUnits turns "1.5" into base units, exactly.

@@ -80,8 +80,8 @@ func TestClients(t *testing.T) {
 		{line: 5, c: func(u string) Client { return NewXlm(u, false) }, clock: 1900000000 - 300, fee: "100", routes: [][2]string{
 			{"/accounts/GB3J", `{"sequence":"184467440737","subentry_count":1,"balances":[{"asset_type":"credit_alphanum4","balance":"3.0"},{"asset_type":"native","balance":"100.0000000","selling_liabilities":"0.0000000"}]}`},
 			{"/accounts/", `{"sequence":"1","balances":[{"asset_type":"native","balance":"5.0"}],"data":{}}`},
-			{"/fee_stats", `{"fee_charged":{"p95":"100"}}`}, {"!POST /transactions", `{"hash":"abc","successful":true}`}, {"/transactions/abc", `{"successful":true}`}},
-			body: func(v vector) string { return "tx=" }, hash: "abc", skip: []cut{{46, 54}}},
+			{"/fee_stats", `{"fee_charged":{"p95":"100"}}`}, {"!POST /transactions", `{"hash":"abc","successful":true}`}, {"/transactions/264a9acf27d54f16c424b3bb5ffdc8d31fb79be97c7efb53520450ca4870e586", `{"successful":true}`}},
+			body: func(v vector) string { return "tx=" }, hash: "264a9acf27d54f16c424b3bb5ffdc8d31fb79be97c7efb53520450ca4870e586", skip: []cut{{46, 54}}},
 		{line: 7, c: func(u string) Client { return NewTrx(u) }, fee: "400000", skip: []cut{{10, 26}}, routes: [][2]string{
 			{"/v1/accounts/", `{"data":[{"balance":100000000,"trc20":[]}]}`},
 			{"getnowblock", `{"blockID":"000000000000a1b20102030405060708` + hx("0", 32) + `","block_header":{"raw_data":{"timestamp":1800000000000}}}`},
@@ -110,7 +110,7 @@ func TestClients(t *testing.T) {
 			}},
 		{line: 24, c: func(u string) Client { return NewApt(u, false) }, clock: 1900000000 - 300, fee: "300000", skip: []cut{{49, 57}}, routes: [][2]string{
 			{"/balance/", `900000000`}, {"/estimate_gas_price", `{"gas_estimate":100}`}, {"GET /accounts/", `{"sequence_number":"5"}`},
-			{"!POST /transactions", `{"hash":"0xaa"}`}, {"/by_hash/", `{"type":"user_transaction","success":true}`}}, body: raw, hash: "0xaa"},
+			{"!POST /transactions", `{"hash":"0xaa"}`}, {"/by_hash/", `{"type":"user_transaction","success":true}`}}, body: raw, hash: "0x9ad462111be584a769b7f26e8a863cd437e302d5f142878ac8e4e04e5221c5d0"},
 		{line: 26, c: func(u string) Client { return NewAlgo(u, true) }, fee: "1000", skip: []cut{{57, 65}}, routes: [][2]string{
 			{"/v2/accounts/", `{"amount":9000000,"min-balance":100000}`}, {"/params", `{"min-fee":1000,"last-round":50000000}`},
 			{"!POST /v2/transactions", `{"txId":"x"}`}, {"/pending/", `{"confirmed-round":7,"pool-error":""}`}}, body: raw},
@@ -150,11 +150,11 @@ func TestClients(t *testing.T) {
 			{"/tip", `[{"abs_slot":169996400}]`}, {"!/submittx", `"x"`}, {"/tx_status", `[{"tx_hash":"x","num_confirmations":3}]`}}, body: raw},
 		{line: 43, c: func(u string) Client { return NewKas(u) }, fee: "@", skip: []cut{{85, 93}}, routes: [][2]string{
 			{"/utxos", `[{"outpoint":{"transactionId":"` + hx("07", 32) + `","index":3},"utxoEntry":{"amount":"1000000000"}},{"outpoint":{"transactionId":"` + hx("08", 32) + `","index":0},"utxoEntry":{"amount":"2000000000"}}]`},
-			{"/info/fee-estimate", `{"priorityBucket":{"feerate":1.0,"estimatedSeconds":1}}`}, {"!POST /transactions", `{"transactionId":"aa"}`}, {"GET /transactions/aa", `{"is_accepted":true}`}},
-			body: func(v vector) string { return `"41` + hex.EncodeToString(v.sig) }, hash: "aa"},
+			{"/info/fee-estimate", `{"priorityBucket":{"feerate":1.0,"estimatedSeconds":1}}`}, {"!POST /transactions", `{"transactionId":"aa"}`}, {"GET /transactions/0fd04e456a219e0187460674b65894c1767f86f49661b41300096e9dcdbdbe62", `{"is_accepted":true}`}},
+			body: func(v vector) string { return `"41` + hex.EncodeToString(v.sig) }, hash: "0fd04e456a219e0187460674b65894c1767f86f49661b41300096e9dcdbdbe62"},
 		{line: 45, c: func(u string) Client { return NewZec(u) }, fee: "10000", skip: []cut{{29, 37}}, routes: [][2]string{
 			{"/dashboards/address/", `{"data":{"@FROM":{"address":{"balance":100000000},"utxo":[{"block_id":-1,"transaction_hash":"` + hx("09", 32) + `","index":0,"value":900000000},{"block_id":5,"transaction_hash":"` + hx("01", 32) + `","index":2,"value":100000000}]}},"context":{"state":3699920}}`},
-			{"!/push/transaction", `{"data":{"transaction_hash":"` + hx("ab", 32) + `"}}`}, {"/dashboards/transaction/", `{"data":{"` + hx("ab", 32) + `":{"transaction":{"block_id":5}}}}`}}, body: func(v vector) string { return v.envelope }, hash: hx("ab", 32)},
+			{"!/push/transaction", `{"data":{"transaction_hash":"` + hx("ab", 32) + `"}}`}, {"/dashboards/transaction/", `{"data":{"420c340a1738d7fcd1f9e5f38832ff6518af0b14eb443c181190e79b9cd7fa89":{"transaction":{"block_id":5}}}}`}}, body: func(v vector) string { return v.envelope }, hash: "420c340a1738d7fcd1f9e5f38832ff6518af0b14eb443c181190e79b9cd7fa89"},
 	} {
 		v := vs[c.line]
 		screen := strings.Split(v.screen, "|")

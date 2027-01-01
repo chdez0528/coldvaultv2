@@ -135,7 +135,7 @@ func TestMoreCoins(t *testing.T) {
 		a := s.State().Activity
 		return len(a) == 1 && a[0].Status == "confirmed" && a[0].Memo == "77001"
 	})
-	if l, ok := s.Link("abc"); !ok || !strings.Contains(l, "stellar.expert/explorer/testnet") {
+	if l, ok := s.Link(s.State().Activity[0].Hash); !ok || !strings.Contains(l, "stellar.expert/explorer/testnet") {
 		t.Fatal(l)
 	}
 	p.press(ok)

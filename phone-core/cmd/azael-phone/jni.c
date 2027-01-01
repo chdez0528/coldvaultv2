@@ -8,7 +8,7 @@
 
 static JavaVM *vm;
 static jclass core;
-static jmethodID on_open, on_send, on_close, on_link;
+static jmethodID on_open, on_send, on_close, on_link, on_guard;
 static pthread_key_t attached;
 
 static void detach(void *unused) { (void)unused; (*vm)->DetachCurrentThread(vm); }
@@ -69,6 +69,24 @@ static void do_link(const char *url)
     if (s != NULL) { (*e)->DeleteLocalRef(e, s); }
 }
 
+static int32_t do_guard(int32_t open, const uint8_t *in, int32_t n, uint8_t *out, int32_t room)
+{
+    JNIEnv *e = env();
+    if (e == NULL) { return -1; }
+    jbyteArray b = (*e)->NewByteArray(e, n);
+    if (b == NULL) { (void)failed(e); return -1; }
+    (*e)->SetByteArrayRegion(e, b, 0, n, (const jbyte *)in);
+    jbyteArray r = (*e)->CallStaticObjectMethod(e, core, on_guard, (jboolean)(open != 0), b);
+    int32_t got = -1;
+    if (!failed(e) && r != NULL) {
+        got = (*e)->GetArrayLength(e, r);
+        if (got > room) { got = -1; } else { (*e)->GetByteArrayRegion(e, r, 0, got, (jbyte *)out); }
+    }
+    if (r != NULL) { (*e)->DeleteLocalRef(e, r); }
+    (*e)->DeleteLocalRef(e, b);
+    return got;
+}
+
 JNIEXPORT jboolean JNICALL Java_com_azael_companion_Core_start(JNIEnv *e, jclass c, jstring dir, jboolean simulator)
 {
     if (core != NULL) { return JNI_TRUE; }
@@ -77,11 +95,12 @@ JNIEXPORT jboolean JNICALL Java_com_azael_companion_Core_start(JNIEnv *e, jclass
     on_send = on_open == NULL ? NULL : (*e)->GetStaticMethodID(e, c, "onSend", "(I[B)Z");
     on_close = on_send == NULL ? NULL : (*e)->GetStaticMethodID(e, c, "onClose", "(I)V");
     on_link = on_close == NULL ? NULL : (*e)->GetStaticMethodID(e, c, "onLink", "(Ljava/lang/String;)V");
-    if (on_link == NULL) { return JNI_FALSE; }
+    on_guard = on_link == NULL ? NULL : (*e)->GetStaticMethodID(e, c, "onGuard", "(Z[B)[B");
+    if (on_guard == NULL) { return JNI_FALSE; }
     const char *d = (*e)->GetStringUTFChars(e, dir, NULL);
     if (d == NULL) { return JNI_FALSE; }
     core = (*e)->NewGlobalRef(e, c);
-    AzaelHost h = { do_open, do_send, do_close, do_link };
+    AzaelHost h = { do_open, do_send, do_close, do_link, do_guard };
     AzaelStart((char *)d, h, simulator ? 1 : 0);
     (*e)->ReleaseStringUTFChars(e, dir, d);
     return JNI_TRUE;

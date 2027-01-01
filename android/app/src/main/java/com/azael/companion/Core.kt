@@ -46,5 +46,6 @@ object Core {
     @JvmStatic fun onOpen(id: Int, milliseconds: Int): Int = radio.open(id, milliseconds)
     @JvmStatic fun onSend(id: Int, packet: ByteArray): Boolean = radio.send(id, packet)
     @JvmStatic fun onClose(id: Int) = radio.close(id)
+    @JvmStatic fun onGuard(open: Boolean, data: ByteArray): ByteArray? = if (open) Safe.open(data) else Safe.lock(data)
     @JvmStatic fun onLink(url: String) { if (url.startsWith("https://")) openLink(url) }
 }

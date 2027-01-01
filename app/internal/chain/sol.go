@@ -74,15 +74,24 @@ func (s *Sol) Message(ctx context.Context, t *SolTx) ([]byte, error) {
 	return binary.LittleEndian.AppendUint64(b, t.Lamports), nil
 }
 
+// SolID is the payment's number, known before it is sent: the signature itself.
+func SolID(msg, sig []byte) (string, error) {
+	if len(sig) != 64 || len(msg) < 36 || !ed25519.Verify(ed25519.PublicKey(msg[4:36]), msg, sig) {
+		return "", errSig
+	}
+	return Base58(sig), nil
+}
+
 func (s *Sol) Broadcast(ctx context.Context, msg, sig []byte) (string, error) {
-	if len(sig) != 64 || !ed25519.Verify(ed25519.PublicKey(msg[4:36]), msg, sig) {
-		return "", errors.New("the device returned an unusable signature")
+	id, err := SolID(msg, sig)
+	if err != nil {
+		return "", err
 	}
 	raw := append(append([]byte{1}, sig...), msg...)
 	var h string
-	err := s.call(ctx, &h, "sendTransaction", base64.StdEncoding.EncodeToString(raw),
+	err = s.call(ctx, &h, "sendTransaction", base64.StdEncoding.EncodeToString(raw),
 		map[string]string{"encoding": "base64", "preflightCommitment": "confirmed"})
-	return h, err
+	return sent(id, err)
 }
 
 func (s *Sol) Confirmed(ctx context.Context, sig string) (done, ok bool, err error) {

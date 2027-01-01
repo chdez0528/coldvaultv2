@@ -153,25 +153,32 @@ func xrpBlob(ans []byte) ([]byte, error) {
 	at := len(pay) - 44
 	return bytes.Join([][]byte{pay[4:at], {0x74, byte(len(s))}, s, pay[at:]}, nil), nil
 }
-func (x *Xrp) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
+func (x *Xrp) ID(_ *Draft, ans []byte) (string, error) {
 	blob, err := xrpBlob(ans)
+	h := sha512.Sum512(append([]byte("TXN\x00"), blob...))
+	return strings.ToUpper(hex.EncodeToString(h[:32])), err
+}
+func (x *Xrp) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
+	id, err := x.ID(d, ans)
 	if err != nil {
 		return "", err
 	}
-	h := sha512.Sum512(append([]byte("TXN\x00"), blob...))
-	id := strings.ToUpper(hex.EncodeToString(h[:32]))
+	blob, _ := xrpBlob(ans)
 	var r struct {
 		Result  string `json:"engine_result"`
 		Message string `json:"engine_result_message"`
 	}
 	e, err := x.cmd(ctx, "submit", map[string]any{"tx_blob": strings.ToUpper(hex.EncodeToString(blob))}, &r)
-	if err != nil {
-		return "", err
+	switch {
+	case err != nil:
+	case e == "" && r.Result == "":
+		err = x.unread()
+	case e == "" && strings.HasPrefix(r.Result, "tec"): // not final: another ledger may still accept it
+		err = &Unclear{fmt.Errorf("the XRP Ledger hesitates: %s", r.Message)}
+	case e != "" || !(strings.HasPrefix(r.Result, "tes") || strings.HasPrefix(r.Result, "ter") || r.Result == "tefALREADY"):
+		err = vague(e, fmt.Errorf("the XRP Ledger refused this payment: %s%s", e, r.Message))
 	}
-	if e != "" || !(strings.HasPrefix(r.Result, "tes") || strings.HasPrefix(r.Result, "ter")) {
-		return "", fmt.Errorf("the XRP Ledger refused this payment: %s%s", e, r.Message)
-	}
-	return id, nil
+	return sent(id, err)
 }
 func (x *Xrp) Confirmed(ctx context.Context, h, _ string) (bool, bool, error) {
 	var r struct {
@@ -313,12 +320,21 @@ func xlmEnvelope(ans []byte) ([]byte, error) {
 	}
 	return bytes.Join([][]byte{pay, {0, 0, 0, 1}, pub[28:], {0, 0, 0, 64}, sig}, nil), nil
 }
+func (x *Xlm) ID(_ *Draft, ans []byte) (string, error) {
+	_, _, pay, err := answer(ans, false)
+	net := "Public Global Stellar Network ; September 2015"
+	if x.Test {
+		net = "Test SDF Network ; September 2015"
+	}
+	return hex.EncodeToString(sha(append(sha([]byte(net)), pay...))), err
+}
 func (x *Xlm) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
-	env, err := xlmEnvelope(ans)
+	id, err := x.ID(d, ans)
 	if err != nil {
 		return "", err
 	}
-	b, err := x.ask(ctx, "POST", "/transactions", "application/x-www-form-urlencoded", []byte("tx="+url.QueryEscape(base64.StdEncoding.EncodeToString(env))))
+	env, _ := xlmEnvelope(ans)
+	_, err = x.ask(ctx, "POST", "/transactions", "application/x-www-form-urlencoded", []byte("tx="+url.QueryEscape(base64.StdEncoding.EncodeToString(env))))
 	var no *refusal
 	if errors.As(err, &no) && no.Status == 400 {
 		var e struct {
@@ -327,16 +343,9 @@ func (x *Xlm) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 			}
 		}
 		json.Unmarshal([]byte(no.Body), &e)
-		return "", fmt.Errorf("Stellar refused this payment: %.160s", e.Extras.Codes)
+		err = fmt.Errorf("Stellar refused this payment: %.160s", e.Extras.Codes)
 	}
-	if err != nil {
-		return "", err
-	}
-	var r struct{ Hash string }
-	if json.Unmarshal(b, &r) != nil || r.Hash == "" {
-		return "", x.unread()
-	}
-	return r.Hash, nil
+	return sent(id, err)
 }
 func (x *Xlm) Confirmed(ctx context.Context, h, _ string) (bool, bool, error) {
 	var r struct{ Successful bool }
@@ -525,6 +534,10 @@ func trxEnvelope(ans []byte) (tx []byte, id string, err error) {
 	s := append(append([]byte{}, sig[:64]...), sig[64]+27)
 	return append(pb(1, pay), pb(2, s)...), hex.EncodeToString(sha(pay)), nil
 }
+func (t *Trx) ID(_ *Draft, ans []byte) (string, error) {
+	_, id, err := trxEnvelope(ans)
+	return id, err
+}
 func (t *Trx) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 	tx, id, err := trxEnvelope(ans)
 	if err != nil {
@@ -534,16 +547,17 @@ func (t *Trx) Send(ctx context.Context, d *Draft, ans []byte) (string, error) {
 		Result        bool
 		Code, Message string
 	}
-	if err := t.post(ctx, "/wallet/broadcasthex", map[string]string{"transaction": hex.EncodeToString(tx)}, &r); err != nil {
-		return "", err
+	err = t.post(ctx, "/wallet/broadcasthex", map[string]string{"transaction": hex.EncodeToString(tx)}, &r)
+	if err == nil && !r.Result && r.Code == "" {
+		err = t.unread()
 	}
-	if !r.Result {
+	if err == nil && !r.Result && r.Code != "DUP_TRANSACTION_ERROR" {
 		if m, e := hex.DecodeString(r.Message); e == nil {
 			r.Message = string(m)
 		}
-		return "", fmt.Errorf("Tron refused this payment: %s %.160s", r.Code, r.Message)
+		err = vague(r.Code+r.Message, fmt.Errorf("Tron refused this payment: %s %.160s", r.Code, r.Message))
 	}
-	return id, nil
+	return sent(id, err)
 }
 func (t *Trx) Confirmed(ctx context.Context, h, _ string) (bool, bool, error) {
 	var r struct {

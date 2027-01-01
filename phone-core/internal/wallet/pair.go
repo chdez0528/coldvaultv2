@@ -1,6 +1,10 @@
 package wallet
 
-import "errors"
+import (
+	"errors"
+
+	"azael/core/internal/device"
+)
 
 // PairState: search, code, done or failed.
 type PairState struct {
@@ -24,10 +28,15 @@ func (s *Service) Pair() error {
 	s.pairing = &PairState{Stage: "search"}
 	set := func(p *PairState) { s.mu.Lock(); s.pairing = p; s.mu.Unlock() }
 	go func() {
-		d, p, err := s.PairAir(s.dir, func(c string) <-chan bool {
-			said := make(chan bool, 2) // same, then perhaps stop
-			set(&PairState{Stage: "code", Code: c, said: said})
-			return said
+		var d *device.Device
+		var p *device.Pairing
+		err := safely(func() (err error) {
+			d, p, err = s.PairAir(s.dir, func(c string) <-chan bool {
+				said := make(chan bool, 2) // same, then perhaps stop
+				set(&PairState{Stage: "code", Code: c, said: said})
+				return said
+			})
+			return err
 		})
 		if err != nil {
 			set(&PairState{Stage: "failed", Error: err.Error()})

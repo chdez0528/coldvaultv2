@@ -132,8 +132,10 @@ type Entry struct {
 	Hash    string    `json:"hash"`
 	Chain   string    `json:"chain,omitempty"` // which network of this kind; empty is Ethereum or Bitcoin
 	Memo    string    `json:"memo,omitempty"`
-	Ref     string    `json:"ref,omitempty"` // what the network needs to find it again
-	Status  string    `json:"status"`        // pending, confirmed, failed
+	Ref     string    `json:"ref,omitempty"`    // what the network needs to find it again
+	Status  string    `json:"status"`           // pending, confirmed, failed
+	Unsure  bool      `json:"unsure,omitempty"` // pending, and the network never said that it has it
+	Again   bool      `json:"again,omitempty"`  // the same signed payment can be sent once more; never stored
 	Explore string    `json:"-"`
 }
 
@@ -149,6 +151,9 @@ type Quote struct {
 
 	Memo     string `json:"memo,omitempty"`
 	MemoName string `json:"memoName,omitempty"`
+
+	Dear  bool `json:"dear,omitempty"`  // the fee is far above what is usual, or above the amount
+	Twice bool `json:"twice,omitempty"` // an earlier payment to this address may still be on its way
 
 	made  time.Time
 	from  string
@@ -166,6 +171,7 @@ type Progress struct {
 	Stage   string `json:"stage"`
 	Version string `json:"version"`
 	Percent int    `json:"percent"`
+	Older   bool   `json:"older,omitempty"` // than what the device runs now
 	Error   string `json:"error,omitempty"`
 }
 
@@ -183,7 +189,7 @@ type State struct {
 	Pairing   *PairState     `json:"pairing,omitempty"`
 	Paired    bool           `json:"paired"`   // this computer knows a device by Bluetooth
 	Wireless  bool           `json:"wireless"` // connected by Bluetooth now
-	Genuine   string         `json:"genuine"`  // genuine, development, uncertified, fake, or empty
+	Genuine   string         `json:"genuine"`  // genuine, development, uncertified, fake, unchecked, or empty
 }
 
 type Service struct {
@@ -216,11 +222,13 @@ type Service struct {
 	next    map[string]time.Time
 	asked   map[string]time.Time // when a payment was last looked for
 	force   bool                 // the person asked: look at everything now
+	again   map[string]*signed   // payments whose fate is unknown, by hash
+	since   time.Time            // connected to this device
 }
 
 func New(dir string) *Service {
 	s := &Service{Main: Mainnet(), Testing: Testnet(), Dial: device.OpenDefault, DialAir: device.OpenPaired, PairAir: device.Pair, paired: device.LoadPairing(dir), dir: dir, live: true,
-		refresh: make(chan struct{}, 1), next: map[string]time.Time{}, asked: map[string]time.Time{},
+		refresh: make(chan struct{}, 1), next: map[string]time.Time{}, asked: map[string]time.Time{}, again: map[string]*signed{},
 		ethPath: []uint32{44 | device.H, 60 | device.H, device.H, 0, 0},
 		solPath: []uint32{44 | device.H, 501 | device.H, device.H, device.H}}
 	os.MkdirAll(dir, 0o700)
@@ -250,6 +258,7 @@ func (s *Service) State() State {
 		Pairing: s.pairing, Paired: s.paired.Known(), Wireless: s.dev != nil && s.dev.Wireless()}
 	for i := len(s.entries) - 1; i >= 0; i-- {
 		if e := s.entries[i]; e.Net == n.Name && s.mine(e.From) {
+			e.Again = e.Unsure && s.again[e.Hash] != nil
 			r.Activity = append(r.Activity, e)
 		}
 	}
@@ -274,12 +283,24 @@ func (s *Service) mine(from string) bool {
 func (s *Service) Run(ctx context.Context) {
 	go s.chainLoop(ctx)
 	for ctx.Err() == nil {
-		s.poll()
+		s.step(s.poll)
 		select {
 		case <-ctx.Done():
 		case <-time.After(700 * time.Millisecond):
 		}
 	}
+}
+
+// step runs one round. Nonsense from a server or a device must not end the app.
+func (s *Service) step(f func()) { _ = safely(func() error { f(); return nil }) }
+
+func safely(f func() error) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = errors.New("the server sent something this app cannot use")
+		}
+	}()
+	return f()
 }
 
 func (s *Service) drop(problem string) {
@@ -319,7 +340,7 @@ func (s *Service) poll() {
 		}
 		d = n
 		s.mu.Lock()
-		s.dev = d
+		s.dev, s.since = d, time.Now()
 		s.mu.Unlock()
 	}
 	st, ok, err := d.Status()
@@ -337,12 +358,21 @@ func (s *Service) poll() {
 		s.forget()
 	}
 	need := st.Unlocked && !st.Busy && s.assets == nil
-	ask := s.genuine == "" && !st.Simulated && !st.Updater && !st.Busy
+	open := (s.genuine == "" || s.genuine == "unchecked") && !st.Simulated && !st.Updater
 	s.mu.Unlock()
-	if ask {
-		g := s.checkGenuine(d)
+	if open {
+		g := ""
+		if !st.Busy {
+			g = s.checkGenuine(d)
+		}
 		s.mu.Lock()
-		s.genuine = g
+		// A fake can keep the check from ever ending, so silence does not count as good.
+		if g == "" && s.genuine == "" && s.waiting == "" && time.Since(s.since) > genuineWait {
+			g = "unchecked"
+		}
+		if g != "" {
+			s.genuine = g
+		}
 		s.mu.Unlock()
 	}
 	if need {
@@ -441,6 +471,9 @@ func (s *Service) rows(n *Net, eth, sol, btc string) []Asset {
 	return l
 }
 
+// genuineWait is how long a device may take to prove itself before the app says so.
+var genuineWait = 15 * time.Second
+
 // checkGenuine never blocks the wallet; the window shows what it means.
 func (s *Service) checkGenuine(d *device.Device) string {
 	n := make([]byte, 32)
@@ -502,8 +535,8 @@ func (s *Service) chainLoop(ctx context.Context) {
 		case <-s.refresh:
 		case <-time.After(wait):
 		}
-		s.balances(ctx)
-		s.track(ctx)
+		s.step(func() { s.balances(ctx) })
+		s.step(func() { s.track(ctx) })
 	}
 }
 
@@ -523,6 +556,11 @@ func (s *Service) balances(ctx context.Context) {
 	if len(list) == 0 || acct == nil {
 		return
 	}
+	all := ctx
+	ctx, stop := context.WithTimeout(all, 40*time.Second) // a server that never ends its answer
+	defer stop()
+	long, stop := context.WithTimeout(all, 2*time.Minute) // for the coins with many addresses
+	defer stop()
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	bal, bad := map[string]string{}, map[string]string{}
@@ -530,7 +568,8 @@ func (s *Service) balances(ctx context.Context) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			v, err := f()
+			var v *big.Int
+			err := safely(func() (err error) { v, err = f(); return })
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -543,7 +582,7 @@ func (s *Service) balances(ctx context.Context) {
 	eth, sol, btc := list[0].Address, list[1].Address, list[2].Address
 	run("sol", 9, func() (*big.Int, error) { return n.Sol.Balance(ctx, sol) })
 	run("btc", 8, func() (*big.Int, error) {
-		v, err := acct.Refresh(ctx)
+		v, err := acct.Refresh(long)
 		if err == nil {
 			btc, _, err = acct.Receive()
 		}
@@ -556,7 +595,7 @@ func (s *Service) balances(ctx context.Context) {
 			continue
 		}
 		run(u.ID, 8, func() (*big.Int, error) {
-			v, err := a.Refresh(ctx)
+			v, err := a.Refresh(long)
 			if err == nil {
 				next, _, _ := a.Receive()
 				mu.Lock()
@@ -595,7 +634,9 @@ func (s *Service) balances(ctx context.Context) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			found, list, err := holdings(ctx, a, addr)
+			var found map[string]*big.Int
+			var list []chain.Token
+			err := safely(func() (err error) { found, list, err = holdings(ctx, a, addr); return })
 			mu.Lock()
 			defer mu.Unlock()
 			tokens(a.ID, list, found, err)
@@ -606,7 +647,8 @@ func (s *Service) balances(ctx context.Context) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			found, err := e.TokenBalances(ctx, eth)
+			var found map[string]*big.Int
+			err := safely(func() (err error) { found, err = e.TokenBalances(ctx, eth); return })
 			mu.Lock()
 			defer mu.Unlock()
 			tokens(e.ID, e.Tokens, found, err)
@@ -639,6 +681,8 @@ func (s *Service) balances(ctx context.Context) {
 }
 
 func (s *Service) track(ctx context.Context) {
+	ctx, stop := context.WithTimeout(ctx, time.Minute)
+	defer stop()
 	s.mu.Lock()
 	n, list := s.net(), append([]Entry{}, s.entries...)
 	s.mu.Unlock()
@@ -677,7 +721,8 @@ func (s *Service) track(ctx context.Context) {
 		s.mu.Lock()
 		for i := range s.entries {
 			if s.entries[i].Hash == e.Hash {
-				s.entries[i].Status = map[bool]string{true: "confirmed", false: "failed"}[ok]
+				s.entries[i].Status, s.entries[i].Unsure = map[bool]string{true: "confirmed", false: "failed"}[ok], false
+				delete(s.again, e.Hash)
 				delete(s.next, e.Chain) // see the new balance soon
 			}
 		}
@@ -781,8 +826,14 @@ func (s *Service) Prepare(ctx context.Context, id, to, memo, amount string) (*Qu
 			return nil, err
 		}
 		q.Network, q.FeeSym, q.Fee, q.Amount = net.Name, net.Coin, chain.FormatUnits(q.eth.MaxFee(), 18), chain.FormatUnits(sent, dec)
+		q.Dear = net.Dear(q.eth, t != nil)
 	}
 	s.mu.Lock()
+	for _, e := range s.entries {
+		if e.Status == "pending" && e.Net == n.Name && e.Symbol == q.Symbol && e.To == q.To && (e.Unsure || e.Amount == q.Amount) && time.Since(e.Time) < 24*time.Hour {
+			q.Twice = true
+		}
+	}
 	s.quote = q
 	s.mu.Unlock()
 	return q, nil
@@ -818,64 +869,13 @@ func (s *Service) Send(ctx context.Context, id string) (*Entry, error) {
 		return nil, errors.New("a different wallet is connected now. Review the payment again")
 	}
 	s.wait("sign")
-	defer s.wait("")
-	var hash, on, ref string
-	if q.alt != nil {
-		if hash, err = q.sendAlt(ctx, d, func() { s.wait("") }); err != nil {
-			return nil, err
-		}
-		on, ref = q.alt.ID, q.draft.Ref
-	} else if q.btc != nil {
-		on = q.utxo.ID
-		for i, c := range q.btc.In { // the device believes no amount it has not checked
-			prev, err := q.btc.Previous(ctx, i)
-			if err != nil {
-				return nil, err
-			}
-			if err := d.Previous(i == 0, c.Vout, prev); err != nil {
-				return nil, friendly(d, err)
-			}
-		}
-		sig, err := d.Sign(q.utxo.Coin, q.utxo.Path, q.btc.Request())
-		if err != nil {
-			return nil, friendly(d, err)
-		}
-		s.wait("")
-		if hash, err = q.btc.Broadcast(ctx, sig); err != nil {
-			return nil, err
-		}
-	} else if q.sol != nil {
-		msg, err := n.Sol.Message(ctx, q.sol)
-		if err != nil {
-			return nil, err
-		}
-		sig, err := d.Sign(device.SOL, s.solPath, msg)
-		if err != nil {
-			return nil, friendly(d, err)
-		}
-		s.wait("")
-		if hash, err = n.Sol.Broadcast(ctx, msg, sig); err != nil {
-			return nil, err
-		}
-	} else {
-		sig, err := d.Sign(device.ETH, s.ethPath, q.eth.Unsigned())
-		if err != nil {
-			return nil, friendly(d, err)
-		}
-		s.wait("")
-		if hash, err = q.evm.Broadcast(ctx, q.eth, sig); err != nil {
-			return nil, err
-		}
-		on = q.evm.ID
+	p, err := s.sign(ctx, n, d, q)
+	s.wait("")
+	if err != nil {
+		return nil, err
 	}
-	e := Entry{Time: time.Now(), Net: n.Name, Coin: a.Coin, Symbol: q.Symbol, Amount: q.Amount, From: a.Address, To: q.To, Hash: hash, Status: "pending", Chain: on, Memo: q.Memo, Ref: ref}
-	s.mu.Lock()
-	s.entries = append(s.entries, e)
-	delete(s.next, on)
-	s.save()
-	s.mu.Unlock()
-	s.poke()
-	return &e, nil
+	p.entry = Entry{Time: time.Now(), Net: n.Name, Coin: a.Coin, Symbol: q.Symbol, Amount: q.Amount, From: a.Address, To: q.To, Hash: p.id, Status: "pending", Chain: p.chain, Memo: q.Memo, Ref: p.ref}
+	return s.handOver(ctx, p)
 }
 
 func friendly(d *device.Device, err error) error {

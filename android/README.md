@@ -46,6 +46,7 @@ The QR scanner is [ZXing Android Embedded](https://github.com/journeyapps/zxing-
 - `Core.kt`, `Radio.kt` and the bridge to Go, run on a desktop Java with a stand-in for Android's Bluetooth: pairing, an address check, and reconnecting.
 - The screens in a desktop browser at phone size, through a stand-in for the bridge in `MainActivity.kt`.
 - The build, Android's lint, and the app in an Android 12 emulator: it installs, opens and loads the wallet.
+- The lock on the stored pairing key, with the Android Keystore of that emulator: an older open file is locked at the next start, and a changed one is refused.
 
 Not tested: the screens inside the Android app, because the emulator at hand could not show any web page, not even in Android's own test browser. Also not Android's Bluetooth, the permission question, the camera, leaving and returning to the app, and anything on a real phone or Azael.
 

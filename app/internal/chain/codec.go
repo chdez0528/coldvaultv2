@@ -12,9 +12,18 @@ import (
 )
 
 // blake2b without a key, as in RFC 7693.
+var b2IV = [8]uint64{0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1, 0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179}
+
 func blake2b(out int, in ...[]byte) []byte {
-	iv := [8]uint64{0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1, 0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179}
-	return blake2bWith(iv, out, bytes.Join(in, nil))
+	return blake2bWith(0, [2]uint64{}, out, bytes.Join(in, nil))
+}
+
+// blake2bKey is the same with a key, blake2bTag with the 16-byte label Zcash uses.
+func blake2bKey(key []byte, out int, d []byte) []byte {
+	return blake2bWith(uint64(len(key))<<8, [2]uint64{}, out, append(append(bytes.Clone(key), make([]byte, 128-len(key))...), d...))
+}
+func blake2bTag(tag string, out int, d []byte) []byte {
+	return blake2bWith(0, [2]uint64{binary.LittleEndian.Uint64([]byte(tag)), binary.LittleEndian.Uint64([]byte(tag)[8:])}, out, d)
 }
 
 var b2Sigma = [10][16]byte{
@@ -24,9 +33,10 @@ var b2Sigma = [10][16]byte{
 	{12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11}, {13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10},
 	{6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5}, {10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0}}
 
-func blake2bWith(iv [8]uint64, out int, d []byte) []byte {
-	h := iv
-	h[0] ^= 0x01010000 ^ uint64(out)
+func blake2bWith(key uint64, tag [2]uint64, out int, d []byte) []byte {
+	h := b2IV
+	h[0] ^= 0x01010000 ^ uint64(out) ^ key
+	h[6], h[7] = h[6]^tag[0], h[7]^tag[1]
 	for t := 0; ; {
 		var b [128]byte
 		n := copy(b[:], d)
@@ -39,7 +49,7 @@ func blake2bWith(iv [8]uint64, out int, d []byte) []byte {
 		}
 		var v [16]uint64
 		copy(v[:], h[:])
-		copy(v[8:], iv[:])
+		copy(v[8:], b2IV[:])
 		v[12] ^= uint64(t)
 		if last {
 			v[14] = ^v[14]

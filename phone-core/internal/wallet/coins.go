@@ -218,19 +218,6 @@ func (q *Quote) take(a *Alt, d *chain.Draft) {
 	q.FeeSym, q.Fee, q.Amount = a.Symbol, chain.FormatUnits(d.Fee, a.Dec), chain.FormatUnits(d.Amount, dec)
 }
 
-func (q *Quote) sendAlt(ctx context.Context, d *device.Device, signed func()) (string, error) {
-	req, err := q.alt.Request(ctx, q.draft)
-	if err != nil {
-		return "", err
-	}
-	ans, err := d.Sign(q.alt.Coin, q.alt.Path, req)
-	if err != nil {
-		return "", friendly(d, err)
-	}
-	signed()
-	return q.alt.Send(ctx, q.draft, ans)
-}
-
 func holdings(ctx context.Context, a *Alt, addr string) (map[string]*big.Int, []chain.Token, error) {
 	h, ok := a.Client.(chain.Holder)
 	if !ok {

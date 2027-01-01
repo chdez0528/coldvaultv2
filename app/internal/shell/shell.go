@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net"
 	"net/http"
@@ -45,7 +46,7 @@ func Serve(addr string, ui fs.FS, api map[string]Handler, raw map[string]http.Ha
 	}
 	for p, h := range api {
 		mux.HandleFunc(p, guard(func(w http.ResponseWriter, r *http.Request) {
-			v, err := h(r)
+			v, err := answer(h, r)
 			w.Header().Set("Content-Type", "application/json")
 			if err != nil {
 				w.WriteHeader(http.StatusBadRequest)
@@ -67,6 +68,16 @@ func Serve(addr string, ui fs.FS, api map[string]Handler, raw map[string]http.Ha
 		mux.ServeHTTP(w, r)
 	}))
 	return "http://" + host + "/#" + token, nil
+}
+
+// answer turns a breakdown, such as one a server's nonsense caused, into an error.
+func answer(h Handler, r *http.Request) (v any, err error) {
+	defer func() {
+		if recover() != nil {
+			v, err = nil, errors.New("something this app cannot use came back. Look at your activity before you try again")
+		}
+	}()
+	return h(r)
 }
 
 func Body[T any](r *http.Request) (v T, err error) {
