@@ -1,0 +1,226 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		A2AE10000000000000000001 /* Azael.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Azael.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A2AE10000000000000000002 /* build-go.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "build-go.sh"; sourceTree = "<group>"; };
+		A2AE10000000000000000003 /* Support */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Support; sourceTree = "<group>"; };
+		A2AE10000000000000000004 /* Azael */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Azael; sourceTree = "<group>"; };
+		A2AE10000000000000000005 = {
+			isa = PBXGroup;
+			children = (
+				A2AE10000000000000000004 /* Azael */,
+				A2AE10000000000000000003 /* Support */,
+				A2AE10000000000000000002 /* build-go.sh */,
+				A2AE10000000000000000006 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A2AE10000000000000000006 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A2AE10000000000000000001 /* Azael.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A2AE10000000000000000007 /* Azael */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A2AE10000000000000000008;
+			buildPhases = (
+				A2AE10000000000000000009 /* Build the Go code */,
+				A2AE1000000000000000000A /* Sources */,
+				A2AE1000000000000000000B /* Frameworks */,
+				A2AE1000000000000000000C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A2AE10000000000000000004 /* Azael */,
+			);
+			name = Azael;
+			productName = Azael;
+			productReference = A2AE10000000000000000001 /* Azael.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A2AE1000000000000000000D /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = A2AE1000000000000000000E;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A2AE10000000000000000005;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = A2AE10000000000000000006 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A2AE10000000000000000007 /* Azael */,
+			);
+		};
+		A2AE10000000000000000009 /* Build the Go code */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Build the Go code";
+			outputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/go/libazael.a",
+				"$(BUILT_PRODUCTS_DIR)/go/libazael.h",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "exec \"$SRCROOT/build-go.sh\"\n";
+		};
+		A2AE1000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A2AE1000000000000000000B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A2AE1000000000000000000C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A2AE1000000000000000000F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		A2AE10000000000000000010 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A2AE10000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(BUILT_PRODUCTS_DIR)/go";
+				INFOPLIST_KEY_CFBundleDisplayName = Azael;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Azael talks to your hardware wallet over Bluetooth. Everything sent is encrypted.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Azael reads the QR code of the address you want to pay. No picture is kept.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_BackgroundColor = Background;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIStatusBarStyle = UIStatusBarStyleLightContent;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				LIBRARY_SEARCH_PATHS = "$(BUILT_PRODUCTS_DIR)/go";
+				MARKETING_VERSION = 1.4.0;
+				OTHER_LDFLAGS = ("-lazael", "-lresolv", "-framework", CoreFoundation, "-framework", Security);
+				PRODUCT_BUNDLE_IDENTIFIER = com.azael.companion;
+				PRODUCT_NAME = Azael;
+				SWIFT_OBJC_BRIDGING_HEADER = Support/Bridging.h;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A2AE10000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(BUILT_PRODUCTS_DIR)/go";
+				INFOPLIST_KEY_CFBundleDisplayName = Azael;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Azael talks to your hardware wallet over Bluetooth. Everything sent is encrypted.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Azael reads the QR code of the address you want to pay. No picture is kept.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_BackgroundColor = Background;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIStatusBarStyle = UIStatusBarStyleLightContent;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				LIBRARY_SEARCH_PATHS = "$(BUILT_PRODUCTS_DIR)/go";
+				MARKETING_VERSION = 1.4.0;
+				OTHER_LDFLAGS = ("-lazael", "-lresolv", "-framework", CoreFoundation, "-framework", Security);
+				PRODUCT_BUNDLE_IDENTIFIER = com.azael.companion;
+				PRODUCT_NAME = Azael;
+				SWIFT_OBJC_BRIDGING_HEADER = Support/Bridging.h;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		A2AE1000000000000000000E = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A2AE1000000000000000000F /* Debug */,
+				A2AE10000000000000000010 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A2AE10000000000000000008 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A2AE10000000000000000011 /* Debug */,
+				A2AE10000000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	};
+	rootObject = A2AE1000000000000000000D /* Project object */;
+}
