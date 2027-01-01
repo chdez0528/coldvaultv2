@@ -18,13 +18,11 @@ require (
 )
 
 // Vendored copies are committed under vendor/. These paths are only used to refresh them.
-// golang.org/x/sys is still the v0.30.0 code: circl asks for a newer number, not for newer code.
 replace (
 	github.com/go-ole/go-ole => ../build/src/go-ole
 	github.com/jchv/go-webview2 => ../build/src/go-webview2
 	github.com/jchv/go-winloader => ../build/src/go-winloader
 	github.com/saltosystems/winrt-go => ../build/src/winrt-go
 	github.com/tetratelabs/wazero => ../build/src/wazero
-	golang.org/x/sys => ../build/src/sys
 	tinygo.org/x/bluetooth => ../build/src/bluetooth
 )

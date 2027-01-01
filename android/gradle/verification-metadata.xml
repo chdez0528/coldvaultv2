@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<verification-metadata xmlns="https://schema.gradle.org/dependency-verification" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://schema.gradle.org/dependency-verification https://schema.gradle.org/dependency-verification/dependency-verification-1.3.xsd">
+   <!-- The QR scanner is the only library from outside that goes into the app. Gradle stops if its file is not the one that was checked. -->
+   <configuration>
+      <verify-metadata>false</verify-metadata>
+      <verify-signatures>false</verify-signatures>
+      <trusted-artifacts>
+         <trust group="^(?!com[.]google[.]zxing$|com[.]journeyapps$).*$" regex="true"/>
+      </trusted-artifacts>
+   </configuration>
+   <components>
+      <component group="com.google.zxing" name="core" version="3.4.1">
+         <artifact name="core-3.4.1.jar">
+            <sha256 value="acfa30338c26267b6cab665509c2251bb96e8350bfcad89d59b949ba77011f8d"/>
+         </artifact>
+      </component>
+      <component group="com.journeyapps" name="zxing-android-embedded" version="4.3.0">
+         <artifact name="zxing-android-embedded-4.3.0.aar">
+            <sha256 value="4ab03353127c34e55cbb80fbc9a34031decbcfb1ec5e8f991944d2d494621a33"/>
+         </artifact>
+      </component>
+   </components>
+</verification-metadata>

@@ -78,8 +78,8 @@ golang.org/x/crypto/blake2s
 golang.org/x/crypto/cryptobyte
 golang.org/x/crypto/cryptobyte/asn1
 golang.org/x/crypto/sha3
-# golang.org/x/sys v0.47.0 => ../build/src/sys
-## explicit; go 1.18
+# golang.org/x/sys v0.47.0
+## explicit; go 1.25.0
 golang.org/x/sys/cpu
 golang.org/x/sys/windows
 # tinygo.org/x/bluetooth v0.0.0 => ../build/src/bluetooth
@@ -91,5 +91,4 @@ tinygo.org/x/bluetooth/ble
 # github.com/jchv/go-winloader => ../build/src/go-winloader
 # github.com/saltosystems/winrt-go => ../build/src/winrt-go
 # github.com/tetratelabs/wazero => ../build/src/wazero
-# golang.org/x/sys => ../build/src/sys
 # tinygo.org/x/bluetooth => ../build/src/bluetooth
